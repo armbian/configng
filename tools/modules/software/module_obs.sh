@@ -3,7 +3,7 @@ module_options+=(
 	["module_obs,maintainer"]="@HeyMeco"
 	["module_obs,feature"]="module_obs"
 	["module_obs,example"]="install remove status supported help"
-	["module_obs,desc"]="OBS Studio, hardware encoding auto-selected (Rockchip MPP, NVENC, VAAPI)"
+	["module_obs,desc"]="OBS Studio with hardware encoding where available (Rockchip MPP, NVENC, VAAPI)"
 	["module_obs,status"]="Preview"
 	["module_obs,doc_link"]="https://obsproject.com/"
 	["module_obs,group"]="Media"
@@ -14,9 +14,9 @@ module_options+=(
 	["module_obs,help_supported"]="Return success on an architecture OBS Studio is available for"
 )
 
-# OBS Studio with hardware acceleration auto-selected for the board, the same
-# idea as module_jellyfin (Rockchip / NVIDIA / VAAPI where the hardware is
-# present):
+# OBS Studio in the build that suits the board, the same idea as
+# module_jellyfin. Hardware encoders are available where the hardware is
+# present (Rockchip / NVIDIA / VAAPI). The user selects the encoder in OBS:
 #
 #   arm64 Rockchip RK3588 (vendor kernel, supported release)
 #       -> obs-studio-rockchip: MPP H.264/HEVC encoders, RK3588 HDMI input and
