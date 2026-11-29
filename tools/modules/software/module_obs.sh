@@ -85,7 +85,8 @@ module_obs_accel() {
 		fi
 	elif lspci 2>/dev/null | grep -qiE 'vga.*nvidia|3d.*nvidia|display.*nvidia'; then
 		echo "NVIDIA NVENC available (needs the proprietary driver); select it in Settings → Output"
-	elif [[ -e /dev/dri/renderD128 ]]; then
+	elif [[ "$(dpkg --print-architecture)" == "amd64" && -e /dev/dri/renderD128 ]]; then
+		# A render node alone (for example Mali on arm64) does not mean VAAPI.
 		echo "VAAPI (Intel/AMD) available; select it in Settings → Output"
 	else
 		echo "x264 (software)"
