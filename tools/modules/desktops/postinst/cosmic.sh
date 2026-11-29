@@ -45,22 +45,12 @@ for app in google-chrome chromium chromium-browser \
 "
 done
 
-# New users get the files from /etc/skel. Existing users keep their own settings.
-for home in /etc/skel /home/*; do
-	[ -d "$home" ] || continue
-	dst="$home/.config/cosmic"
-	mkdir -p "$dst"
-	[ -d "$config_src" ] && cp -rn "$config_src/." "$dst/"
-	fav="$dst/com.system76.CosmicAppList/v1/favorites"
-	if [ ! -f "$fav" ]; then
-		mkdir -p "${fav%/*}"
-		cat > "$fav" <<- RON
-		[
-		${dock}]
-		RON
-	fi
-	if [ "$home" != /etc/skel ]; then
-		user=$(basename "$home")
-		chown -R "$user:$user" "$home/.config" 2> /dev/null
-	fi
-done
+# Defaults for new users. module_update_skel copies missing files to
+# existing users, as each user. Root does not write into home folders.
+dst=/etc/skel/.config/cosmic
+mkdir -p "$dst/com.system76.CosmicAppList/v1"
+[ -d "$config_src" ] && cp -r "$config_src/." "$dst/"
+cat > "$dst/com.system76.CosmicAppList/v1/favorites" <<- RON
+[
+${dock}]
+RON

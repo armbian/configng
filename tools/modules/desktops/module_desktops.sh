@@ -1194,7 +1194,9 @@ function module_desktops() {
 					printf '[Service]\nExecStart=\nExecStart=greetd --config /etc/greetd/armbian-autologin.toml\n' \
 						> "/etc/systemd/system/cosmic-greeter.service.d/armbian-autologin.conf"
 					systemctl daemon-reload 2>/dev/null || true
-					# The marker of the first greetd start in this boot.
+					# The marker of the first greetd start in this boot. Stop greetd
+					# first: a starting greetd can write the marker again.
+					_desktop_in_container || systemctl stop display-manager 2>/dev/null || true
 					rm -f /run/greetd.run
 				;;
 				lightdm)
@@ -1603,6 +1605,11 @@ _module_desktops_change_tier() {
 			if [[ ${#ACTUALLY_INSTALLED[@]} -gt 0 ]]; then
 				mkdir -p /etc/armbian/desktop
 				printf '%s\n' "${ACTUALLY_INSTALLED[@]}" >> "/etc/armbian/desktop/${de}.packages"
+			fi
+			# Configure the new packages, as an install does (for example the
+			# COSMIC Store backends at the mid tier).
+			if [[ -f "${desktops_dir}/postinst/${de}.sh" ]]; then
+				bash "${desktops_dir}/postinst/${de}.sh" || true
 			fi
 		fi
 	else
