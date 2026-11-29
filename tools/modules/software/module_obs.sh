@@ -61,15 +61,17 @@ module_obs_package() {
 	if module_obs_use_rockchip; then echo "$module_obs_rk_package"; else echo "$module_obs_std_package"; fi
 }
 
-# True when the install entry applies. On Rockchip it stays until the
-# hardware build is installed: apt metadata may predate its publication.
+# True when the install entry applies. On Rockchip it stays while apt can
+# install the hardware build, so the distribution obs-studio can change to it.
+# Without that candidate, it goes when OBS is installed. Else every install
+# would put obs-studio on again and the entry would never go.
 module_obs_install_offered() {
 	module_obs_supported || return 1
-	if module_obs_is_rockchip; then
-		! pkg_installed "$module_obs_rk_package"
-	else
-		! module_obs_status
+	if module_obs_is_rockchip && ! pkg_installed "$module_obs_rk_package" &&
+		module_obs_has_candidate "$module_obs_rk_package"; then
+		return 0
 	fi
+	! module_obs_status
 }
 
 # Human description of the acceleration OBS will use here (for help/summary).
