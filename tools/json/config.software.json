@@ -2045,6 +2045,31 @@
                             "help": "Nextcloud purge with data folder"
                         },
                         {
+                            "id": "OBS001",
+                            "description": "OBS Studio with hardware acceleration",
+                            "short": "OBS Studio",
+                            "module": "module_obs",
+                            "command": [
+                                "module_obs install"
+                            ],
+                            "status": "Preview",
+                            "author": "@HeyMeco",
+                            "condition": "module_obs_install_offered",
+                            "help": "Install OBS Studio with hardware encoding where available"
+                        },
+                        {
+                            "id": "OBS002",
+                            "description": "Remove OBS Studio",
+                            "module": "module_obs",
+                            "command": [
+                                "module_obs remove"
+                            ],
+                            "status": "Preview",
+                            "author": "@HeyMeco",
+                            "condition": "module_obs status",
+                            "help": "Remove OBS Studio. Settings in the home directory stay"
+                        },
+                        {
                             "id": "OMV001",
                             "description": "Deploy NAS using OpenMediaVault",
                             "short": "OMV",
