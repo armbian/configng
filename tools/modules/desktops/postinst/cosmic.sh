@@ -4,22 +4,6 @@ set +e
 # Armbian user defaults: orange accent, wallpaper, dock.
 config_src="$(dirname "$(readlink -f "$0")")/../branding/cosmic/config"
 
-# cosmic-session pulls in cosmic-greeter. Its postinst points
-# display-manager.service to cosmic-greeter. Armbian uses SDDM:
-# armbian-firstlogin and the autologin menu know SDDM, not greetd.
-# cosmic-greeter reads /etc/X11/default-display-manager on upgrade.
-# Image builds remove the link: armbian-firstlogin enables SDDM later.
-dm_link=/etc/systemd/system/display-manager.service
-if [ -f /usr/lib/systemd/system/sddm.service ]; then
-	echo /usr/bin/sddm > /etc/X11/default-display-manager
-	echo "sddm shared/default-x-display-manager select sddm" | debconf-set-selections 2> /dev/null
-	if [ "$(readlink "$dm_link")" = /lib/systemd/system/cosmic-greeter.service ]; then
-		systemctl stop cosmic-greeter.service 2> /dev/null
-		ln -sf /usr/lib/systemd/system/sddm.service "$dm_link"
-		systemctl daemon-reload 2> /dev/null
-	fi
-fi
-
 # COSMIC Store: apps from Flathub and from the apt repositories.
 if command -v cosmic-store > /dev/null; then
 	# appstream-data-pop lists Pop!_OS apt packages. Armbian does not have them.
