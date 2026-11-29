@@ -1,0 +1,50 @@
+name: cosmic
+description: "COSMIC - Rust desktop from System76"
+display_manager: cosmic-greeter
+status: supported
+
+# Packages come from the Pop!_OS archive through armbian/external
+# (cosmic-noble, cosmic-resolute). cosmic-session pulls in the shell
+# components and cosmic-greeter, the COSMIC login screen on greetd.
+tiers:
+  minimal:
+    packages:
+      - cosmic-session
+      - cosmic-term
+      - cosmic-edit
+      - xwayland
+      - xdg-user-dirs
+      - accountsservice
+      - pipewire-audio
+      - pipewire-pulse
+      - wireplumber
+      - bluez
+      - power-profiles-daemon
+      - gvfs-backends
+      - fonts-noto-core
+      - fonts-noto-color-emoji
+      # Unlocks the keyring at login (pam.d/cosmic-greeter).
+      - libpam-gnome-keyring
+
+  mid:
+    # COSMIC ships its own text editor and image viewer.
+    packages_remove:
+      - gnome-text-editor
+      - loupe
+    packages:
+      - cosmic-viewer
+      - cosmic-player
+      - cosmic-store
+      # Store backends: Flathub (postinst adds the remote) and apt
+      # through PackageKit. appstream downloads the apt app catalog.
+      - flatpak
+      - packagekit
+      - appstream
+      - cosmic-wallpapers
+      - cosmic-monitor
+
+releases:
+  noble:
+    architectures: [arm64, amd64]
+  resolute:
+    architectures: [arm64, amd64]

@@ -774,6 +774,9 @@ function module_desktops() {
 				if [[ "$mode" == "build" ]]; then
 					srv_disable "$DESKTOP_DM" 2>/dev/null || true
 					srv_disable display-manager 2>/dev/null || true
+					# A display manager without [Install] (cosmic-greeter)
+					# links itself here. systemctl disable keeps that link.
+					rm -f /etc/systemd/system/display-manager.service
 					srv_disable psd.service 2>/dev/null || true
 				fi
 			fi
@@ -1180,6 +1183,22 @@ function module_desktops() {
 						echo "Session=${DESKTOP_SESSION}.desktop" >> /etc/sddm.conf.d/autologin.conf
 					fi
 				;;
+				cosmic-greeter)
+					# greetd starts [initial_session] once per boot. The package
+					# config stays unchanged: a drop-in points greetd to a copy.
+					{
+						cat /etc/greetd/cosmic-greeter.toml
+						printf '\n[initial_session]\ncommand = "start-cosmic"\nuser = "%s"\n' "$user"
+					} > /etc/greetd/armbian-autologin.toml
+					mkdir -p /etc/systemd/system/cosmic-greeter.service.d
+					printf '[Service]\nExecStart=\nExecStart=greetd --config /etc/greetd/armbian-autologin.toml\n' \
+						> "/etc/systemd/system/cosmic-greeter.service.d/armbian-autologin.conf"
+					systemctl daemon-reload 2>/dev/null || true
+					# The marker of the first greetd start in this boot. Stop greetd
+					# first: a starting greetd can write the marker again.
+					_desktop_in_container || systemctl stop display-manager 2>/dev/null || true
+					rm -f /run/greetd.run
+				;;
 				lightdm)
 					# map DE name to actual xsession file in /usr/share/xsessions/
 					local session="$de"
@@ -1213,6 +1232,10 @@ function module_desktops() {
 				;;
 				sddm)    rm -f /etc/sddm.conf.d/autologin.conf ;;
 				lightdm) rm -f /etc/lightdm/lightdm.conf.d/22-armbian-autologin.conf ;;
+				cosmic-greeter)
+					rm -f /etc/systemd/system/cosmic-greeter.service.d/armbian-autologin.conf /etc/greetd/armbian-autologin.toml
+					systemctl daemon-reload 2>/dev/null || true
+				;;
 			esac
 			_desktop_in_container || systemctl restart display-manager 2>/dev/null || true
 		;;
@@ -1237,6 +1260,7 @@ function module_desktops() {
 				;;
 				sddm)    [[ -f /etc/sddm.conf.d/autologin.conf ]] && return 0 ;;
 				lightdm) [[ -f /etc/lightdm/lightdm.conf.d/22-armbian-autologin.conf ]] && return 0 ;;
+				cosmic-greeter) [[ -f /etc/systemd/system/cosmic-greeter.service.d/armbian-autologin.conf ]] && return 0 ;;
 			esac
 			return 1
 		;;
@@ -1581,6 +1605,11 @@ _module_desktops_change_tier() {
 			if [[ ${#ACTUALLY_INSTALLED[@]} -gt 0 ]]; then
 				mkdir -p /etc/armbian/desktop
 				printf '%s\n' "${ACTUALLY_INSTALLED[@]}" >> "/etc/armbian/desktop/${de}.packages"
+			fi
+			# Configure the new packages, as an install does (for example the
+			# COSMIC Store backends at the mid tier).
+			if [[ -f "${desktops_dir}/postinst/${de}.sh" ]]; then
+				bash "${desktops_dir}/postinst/${de}.sh" || true
 			fi
 		fi
 	else

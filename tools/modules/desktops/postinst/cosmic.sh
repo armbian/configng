@@ -1,0 +1,56 @@
+#!/bin/bash
+set +e
+
+# Armbian user defaults: orange accent, wallpaper, dock.
+config_src="$(dirname "$(readlink -f "$0")")/../branding/cosmic/config"
+
+# COSMIC Store: apps from Flathub and from the apt repositories.
+if command -v cosmic-store > /dev/null; then
+	# appstream-data-pop lists Pop!_OS apt packages. Armbian does not have them.
+	for f in /usr/share/app-info/yaml/pop_*.yml.gz; do
+		[ -f "$f" ] || continue
+		dpkg-divert --quiet --local --rename --divert "$f.disabled" --add "$f"
+	done
+	# Icons for apt apps. appstream downloads only the metadata by default.
+	icons_conf=/etc/apt/apt.conf.d/60armbian-appstream-icons
+	if [ ! -f "$icons_conf" ]; then
+		cat > "$icons_conf" <<- APT
+		Acquire::IndexTargets::deb::DEP-11-icons::DefaultEnabled "true";
+		Acquire::IndexTargets::deb::DEP-11-icons-hidpi::DefaultEnabled "true";
+		APT
+		apt-get update -qq > /dev/null 2>&1
+	fi
+	if command -v flatpak > /dev/null; then
+		flatpak remote-add --system --if-not-exists flathub \
+			https://dl.flathub.org/repo/flathub.flatpakrepo 2> /dev/null
+	fi
+fi
+
+# Dock: the browser, then the COSMIC apps. Only installed apps:
+# the dock shows a placeholder icon for a missing app.
+dock=""
+browser_found=""
+for app in google-chrome chromium chromium-browser \
+	com.system76.CosmicFiles com.system76.CosmicEdit com.system76.CosmicTerm \
+	com.system76.CosmicStore com.system76.CosmicSettings; do
+	[ -f "/usr/share/applications/${app}.desktop" ] || continue
+	case $app in
+		com.system76.*) ;;
+		*)
+			[ -n "$browser_found" ] && continue
+			browser_found=yes
+			;;
+	esac
+	dock="${dock}    \"${app}\",
+"
+done
+
+# Defaults for new users. module_update_skel copies missing files to
+# existing users, as each user. Root does not write into home folders.
+dst=/etc/skel/.config/cosmic
+mkdir -p "$dst/com.system76.CosmicAppList/v1"
+[ -d "$config_src" ] && cp -r "$config_src/." "$dst/"
+cat > "$dst/com.system76.CosmicAppList/v1/favorites" <<- RON
+[
+${dock}]
+RON
