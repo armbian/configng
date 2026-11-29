@@ -342,6 +342,26 @@ function _module_desktops_rockchip_multimedia() {
 # resolution, same as module_desktop_branding.
 #
 #
+# HiDPI panel (wider than 1920 px): double the greeter and Xfce scale.
+# armbian-firstlogin does this for images. A desktop installed after
+# the first login needs it here. Not in build mode: /sys shows the
+# build host there.
+#
+function _module_desktops_hidpi() {
+	local width xsettings=/etc/skel/.config/xfce4/xfconf/xfce-perchannel-xml/xsettings.xml
+	width=$(cut -d, -f1 /sys/class/graphics/fb0/virtual_size 2> /dev/null)
+	[[ "$width" =~ ^[0-9]+$ ]] && (( width > 1920 )) || return 0
+
+	if [[ -f /etc/lightdm/slick-greeter.conf ]] &&
+		! grep -q '^enable-hidpi *= *on' /etc/lightdm/slick-greeter.conf; then
+		echo "enable-hidpi = on" >> /etc/lightdm/slick-greeter.conf
+	fi
+	if [[ -f "$xsettings" ]]; then
+		sed -i 's|\(name="WindowScalingFactor" type="int" value="\)[0-9]*"|\12"|' "$xsettings"
+	fi
+}
+
+#
 # Wire fprintd into PAM so fingerprint login / sudo / screen-unlock
 # works as soon as the user enrols a finger. libpam-fprintd installs
 # the PAM module but does NOT enable it by default - pam-auth-update
@@ -352,16 +372,11 @@ function _module_desktops_rockchip_multimedia() {
 # fragment falls back to password auth when no finger is enrolled,
 # so machines without a reader still log in normally.
 #
-# Skipped in build mode (no real users yet) and on hosts where the
-# fprintd userspace didn't actually install (older releases / arches
-# stripped via tier_overrides).
+# Also runs in build mode: the PAM stack is system-wide, so images
+# need it too. Skipped on hosts where the fprintd userspace did not
+# install (older releases / arches stripped via tier_overrides).
 #
 function _module_desktops_configure_fprintd() {
-	local mode="${1:-}"
-	if [[ "$mode" == "build" ]]; then
-		debug_log "_module_desktops_configure_fprintd: mode=build, skipping pam-auth-update"
-		return 0
-	fi
 	if ! command -v fprintd-enroll > /dev/null 2>&1; then
 		debug_log "_module_desktops_configure_fprintd: fprintd not installed, skipping"
 		return 0
@@ -372,6 +387,85 @@ function _module_desktops_configure_fprintd() {
 	fi
 	debug_log "_module_desktops_configure_fprintd: enabling fprintd PAM module"
 	DEBIAN_FRONTEND=noninteractive pam-auth-update --enable fprintd 2> /dev/null || true
+}
+
+# Do not hold up the boot for services that the login screen does not need.
+# intel_lpmd (Type=dbus) takes about 4 s to get on D-Bus, and multi-user.target
+# waits for it. It still starts at boot, without the wait.
+function _module_desktops_configure_boot_services() {
+	if [[ -f /usr/lib/systemd/system/intel_lpmd.service ]]; then
+		mkdir -p /etc/systemd/system/intel_lpmd.service.d
+		cat > /etc/systemd/system/intel_lpmd.service.d/zz-armbian-no-wait.conf <<- EOF
+			# Written by armbian-config: do not hold up the boot until intel_lpmd is on D-Bus.
+			[Service]
+			Type=exec
+		EOF
+	fi
+}
+
+#
+# profile-sync-daemon (psd) copies the browser profiles back to disk when
+# the user session stops. Ubuntu's systemd caps that stop at 5 s
+# (user@.service.d/timeout.conf) and kills a longer copy-back, so the
+# profiles go through crash recovery at the next login. Raise the cap to
+# 60 s where that Ubuntu file exists; Debian keeps its 120 s default.
+# armbian-hyprland-shell (Omarchy) ships a 5 s cap too: 10-faster-shutdown.conf.
+# The "zz-" name sorts after both. See configng#1072.
+#
+# psd is enabled for all users. Do not run it for system users such as
+# the display manager's greeter: they have no browser profiles, and psd
+# delays their session start and stop.
+#
+# _module_desktops_configure_psd <mode> [user]
+#   With a user: psd 6.x mounts its overlays through psd-overlay-helper as
+#   root, so grant it in a sudoers drop-in. psd 7 and later have no helper
+#   and need no sudo.
+#
+function _module_desktops_configure_psd() {
+	local mode="${1:-}" user="${2:-}"
+	command -v psd > /dev/null 2>&1 || return 0
+
+	local unit
+	for unit in psd.service psd-resync.service; do
+		mkdir -p "/etc/systemd/user/${unit}.d"
+		cat > "/etc/systemd/user/${unit}.d/zz-armbian-real-users.conf" <<- EOF
+			# Written by armbian-config: system users have no browser profiles.
+			[Unit]
+			ConditionUser=!@system
+		EOF
+	done
+
+	if [[ -f /usr/lib/systemd/system/user@.service.d/timeout.conf ||
+		-f /etc/systemd/system/user@.service.d/10-faster-shutdown.conf ]]; then
+		mkdir -p /etc/systemd/system/user@.service.d
+		cat > /etc/systemd/system/user@.service.d/zz-armbian-psd-timeout.conf <<- EOF
+			# Written by armbian-config: psd copies browser profiles back at logout.
+			[Service]
+			TimeoutStopSec=60
+		EOF
+		[[ "$mode" != "build" ]] && ! _desktop_in_container && systemctl daemon-reload 2> /dev/null
+	fi
+
+	[[ -n "$user" && -x /usr/bin/psd-overlay-helper ]] || return 0
+	local sudoers=/etc/sudoers.d/armbian-psd tmp uid
+	# Use the UID: sudo reads a user named ALL as all users.
+	uid="$(id -u "$user" 2> /dev/null)" || return 0
+	local rule="#${uid} ALL=(ALL) NOPASSWD: /usr/bin/psd-overlay-helper"
+	grep -qsxF -- "$rule" "$sudoers" && return 0
+	# sudo skips names with a dot, so the temporary file is never read.
+	tmp="$(mktemp /etc/sudoers.d/.armbian-psd.XXXXXX)" || return 0
+	# Keep the grants of other users. Stop if the file exists but cannot be read.
+	if [[ -e "$sudoers" ]] && ! cat "$sudoers" > "$tmp"; then
+		rm -f "$tmp"
+		return 0
+	fi
+	echo "$rule" >> "$tmp"
+	chmod 440 "$tmp"
+	if visudo -cqf "$tmp" > /dev/null 2>&1; then
+		mv "$tmp" "$sudoers"
+	else
+		rm -f "$tmp"
+	fi
 }
 
 function _module_desktops_configure_networking() {
@@ -417,6 +511,11 @@ function _module_desktops_configure_networking() {
 	# slow" at every boot. The NM tile in the DE catches up within
 	# seconds of login anyway.
 	srv_disable NetworkManager-wait-online.service 2>/dev/null || true
+
+	# systemd-networkd stays enabled (netplan needs it), but it manages
+	# no link after the renderer flip. Its wait-online then holds boot
+	# until the timeout of the minimal image's drop-in, and fails.
+	srv_disable systemd-networkd-wait-online.service 2>/dev/null || true
 
 	# systemd-resolved is typically already enabled on minimal images;
 	# ensure it stays that way. NetworkManager uses it as the DNS
@@ -626,10 +725,39 @@ function module_desktops() {
 			# archive.spacemit.com. Flag is a no-op for DEs without a
 			# pin, since apt only picks a downgrade when explicitly
 			# directed to.
-			if ! pkg_install --allow-downgrades -o Dpkg::Options::="--force-confdef" -o Dpkg::Options::="--force-confold" ${DESKTOP_PACKAGES}; then
+			# A release block can ask for Recommends and keep out packages
+			# that they pull in (DESKTOP_INSTALL_RECOMMENDS,
+			# DESKTOP_PACKAGES_EXCLUDE). apt reads "pkg-" as "do not install".
+			local apt_extra=()
+			# Say it explicitly: image builds install the desktop before the
+			# BSP package turns Recommends off in the apt config.
+			if [[ "$DESKTOP_INSTALL_RECOMMENDS" == "yes" ]]; then
+				apt_extra+=(--install-recommends)
+			else
+				apt_extra+=(--no-install-recommends)
+			fi
+			local exclude
+			for exclude in $DESKTOP_PACKAGES_EXCLUDE; do
+				apt_extra+=("${exclude}-")
+			done
+			# Packages from the Armbian repository only. Skip them when apt has no
+			# candidate: no Armbian source, or the repository does not have them yet.
+			local -a desktop_packages=()
+			local pkg
+			for pkg in ${DESKTOP_PACKAGES}; do
+				if [[ "$pkg" == update-manager || "$pkg" == software-properties-gtk ]] && ! apt-cache show "$pkg" > /dev/null 2>&1; then
+					echo "Warning: ${pkg} is not in the configured repositories; skipping it" >&2
+					continue
+				fi
+				desktop_packages+=("$pkg")
+			done
+			if ! pkg_install --allow-downgrades -o Dpkg::Options::="--force-confdef" -o Dpkg::Options::="--force-confold" "${apt_extra[@]}" "${desktop_packages[@]}"; then
 				echo "Error: ${de} package install failed; aborting before any system state is changed" >&2
 				return 1
 			fi
+			# apt gets AppStream metadata only when the appstream package is installed.
+			# Refresh now, so Discover and GNOME Software list the applications at the first start.
+			pkg_update || true
 
 			# install and register display manager
 			if [[ -n "$DESKTOP_DM" && "$DESKTOP_DM" != "none" ]]; then
@@ -706,7 +834,13 @@ function module_desktops() {
 			# the user enrols a finger via `fprintd-enroll`. Inert on
 			# hosts without a reader (libpam-fprintd falls back to
 			# password) and on tiers/arches that stripped fprintd.
-			_module_desktops_configure_fprintd "$mode"
+			_module_desktops_configure_fprintd
+
+			# Give psd time to copy the browser profiles back at logout.
+			_module_desktops_configure_psd "$mode"
+
+			# intel_lpmd: no wait at boot.
+			_module_desktops_configure_boot_services
 
 			# Wire up the Rockchip 3D + multimedia stack on
 			# rk3588-family / vendor-kernel boards: panthor-gpu DT
@@ -733,10 +867,11 @@ function module_desktops() {
 				local user_home
 				user_home=$(getent passwd "$user" | cut -d: -f6)
 				if command -v psd > /dev/null 2>&1; then
-					grep -q overlay-helper /etc/sudoers 2>/dev/null || \
-						echo "${user} ALL=(ALL) NOPASSWD: /usr/bin/psd-overlay-helper" >> /etc/sudoers
+					_module_desktops_configure_psd "$mode" "$user"
 					touch "${user_home}/.activate_psd"
 				fi
+
+				_module_desktops_hidpi
 
 				# update skel to existing users
 				module_update_skel install
@@ -930,6 +1065,26 @@ function module_desktops() {
 			# customisation too. Safe to rm unconditionally.
 			rm -f /etc/chromium.d/armbian-rk3588-multimedia
 
+			# Drop the psd stop timeout and sudoers drop-ins written by
+			# _module_desktops_configure_psd.
+			rm -f /etc/systemd/system/user@.service.d/zz-armbian-psd-timeout.conf /etc/sudoers.d/armbian-psd \
+				/etc/sudoers.d/armbian-firstlogin-psd \
+				/etc/systemd/user/psd.service.d/zz-armbian-real-users.conf \
+				/etc/systemd/user/psd-resync.service.d/zz-armbian-real-users.conf
+			rmdir /etc/systemd/user/psd.service.d /etc/systemd/user/psd-resync.service.d 2> /dev/null || true
+			# The intel_lpmd drop-in of _module_desktops_configure_boot_services.
+			rm -f /etc/systemd/system/intel_lpmd.service.d/zz-armbian-no-wait.conf
+			rmdir /etc/systemd/system/intel_lpmd.service.d 2> /dev/null || true
+			# Older installs appended the psd grant to /etc/sudoers.
+			if grep -qs 'NOPASSWD: /usr/bin/psd-overlay-helper$' /etc/sudoers; then
+				local sudoers_tmp
+				sudoers_tmp="$(mktemp /etc/.sudoers.XXXXXX)" &&
+					sed '\|^[[:alnum:]_][[:alnum:]._-]* ALL=(ALL) NOPASSWD: /usr/bin/psd-overlay-helper$|d' /etc/sudoers > "$sudoers_tmp" &&
+					chmod 440 "$sudoers_tmp" && visudo -cqf "$sudoers_tmp" > /dev/null 2>&1 &&
+					mv "$sudoers_tmp" /etc/sudoers
+				rm -f "$sudoers_tmp"
+			fi
+
 			# Reclaim disk space: clear apt's downloaded .deb cache. A full
 			# DE removal frees hundreds of MB of installed files; the
 			# matching .deb archives in /var/cache/apt/archives are no
@@ -1020,6 +1175,10 @@ function module_desktops() {
 					[Autologin]
 					User=${user}
 					EOF
+					# Without Session= SDDM can start another installed session.
+					if [[ -n "$DESKTOP_SESSION" ]]; then
+						echo "Session=${DESKTOP_SESSION}.desktop" >> /etc/sddm.conf.d/autologin.conf
+					fi
 				;;
 				lightdm)
 					# map DE name to actual xsession file in /usr/share/xsessions/
@@ -1401,7 +1560,20 @@ _module_desktops_change_tier() {
 			# install path: the per-DE pin (still in effect during a
 			# tier upgrade) can resolve some packages to an older
 			# vendor-archive version, and apt -y refuses without it.
-			if ! pkg_install --allow-downgrades -o Dpkg::Options::="--force-confdef" -o Dpkg::Options::="--force-confold" "${to_install[@]}"; then
+			# Same Recommends and exclusions as the first install.
+			local apt_extra=()
+			# Say it explicitly: image builds install the desktop before the
+			# BSP package turns Recommends off in the apt config.
+			if [[ "$DESKTOP_INSTALL_RECOMMENDS" == "yes" ]]; then
+				apt_extra+=(--install-recommends)
+			else
+				apt_extra+=(--no-install-recommends)
+			fi
+			local exclude
+			for exclude in $DESKTOP_PACKAGES_EXCLUDE; do
+				apt_extra+=("${exclude}-")
+			done
+			if ! pkg_install --allow-downgrades -o Dpkg::Options::="--force-confdef" -o Dpkg::Options::="--force-confold" "${apt_extra[@]}" "${to_install[@]}"; then
 				echo "Error: pkg_install failed during upgrade" >&2
 				return 1
 			fi

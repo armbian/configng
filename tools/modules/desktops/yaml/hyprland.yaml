@@ -1,0 +1,325 @@
+name: hyprland
+description: "Hyprland - dynamic tiling Wayland compositor"
+display_manager: sddm
+# Wayland session for autologin: the Omarchy session from armbian-hyprland-shell.
+session: omarchy
+status: supported
+
+# The Omarchy port: armbian-hyprland-shell (armbian/external) brings the
+# complete configuration. The full tier lists the Omarchy package set.
+tiers:
+  minimal:
+    packages:
+      - hyprland
+      - uwsm
+      - xdg-desktop-portal-hyprland
+      - xdg-desktop-portal-gtk
+      - hyprland-qtutils
+      - foot
+      - wl-clipboard
+      - grim
+      - slurp
+      - brightnessctl
+      - playerctl
+      - qt6-wayland
+      - qtwayland5
+      - fonts-font-awesome
+      - fonts-noto-core
+      - fonts-jetbrains-mono
+      - gnome-themes-extra
+      - papirus-icon-theme
+      - libglib2.0-bin
+      - sddm
+      - xwayland
+      - xdg-user-dirs
+      - pipewire-audio
+      - pipewire-pulse
+      - wireplumber
+      - accountsservice
+      - armbian-hyprland-shell
+      # The shell calls these: app and terminal launch, menus,
+      # notifications, Bluetooth, power, volume, night light, color picker.
+      - libgtk-3-bin
+      - xdg-terminal-exec
+      - gum
+      - libnotify-bin
+      - wtype
+      - bluez
+      - power-profiles-daemon
+      - pamixer
+      - hyprsunset
+      - hyprpicker
+      # Default file manager, image and video viewer, keyring, automount.
+      - nautilus
+      - gvfs-backends
+      - imv
+      - mpv
+      - gnome-keyring
+      # Unlocks the keyring at SDDM login (pam.d/sddm calls it).
+      - libpam-gnome-keyring
+      - udiskie
+      # man pages use bat as pager. fzf: menu and shell search.
+      - bat
+      - fzf
+      # Screensaver text effects.
+      - ttfx
+      # .local names and network printers.
+      - avahi-daemon
+      - libnss-mdns
+      # Emoji in the picker and on web pages.
+      - fonts-noto-color-emoji
+      # Firewall with Docker protection, as upstream. The first-boot setup
+      # enables it. Docker starts on first use (socket).
+      - ufw
+      - ufw-docker
+      - docker.io
+      # The docker command: docker.io only recommends it. ufw-docker needs it.
+      - docker-cli
+      - docker-buildx
+      - docker-compose
+      # Snapshots before updates. omarchy-snapshot skips quietly without btrfs.
+      - snapper
+      # Terminal workspace. Autostart runs "herdr server", and Super+Ctrl+Return
+      # and Super+Ctrl+K open it.
+      - herdr
+    packages_remove:
+      - terminator
+  mid:
+    # Chromium on every architecture, as upstream Omarchy.
+    packages:
+      - chromium
+      # SD-card image flasher.
+      - armbian-imager
+      # Terminal tools the Omarchy shell config uses when present.
+      - btop
+      - fastfetch
+      - starship
+      - zoxide
+      - eza
+      - fd-find
+      - ripgrep
+      - plocate
+    # Not in Omarchy: it has imv, mpv and its own tools.
+    packages_remove:
+      - browser
+      - gnome-text-editor
+      - gnome-calculator
+      - loupe
+      - vlc
+      - file-roller
+      - transmission-gtk
+      - mesa-utils
+      - vulkan-tools
+      - glmark2-wayland
+      - glmark2-es2-wayland
+      - glmark2-x11
+      - glmark2-es2-x11
+  full:
+    # The Omarchy base set (upstream install/omarchy-base.packages, Debian
+    # names from the armbian-hyprland-shell deps.map) and the tools that the
+    # shell scripts call. No Recommends: they add 5 GB. Optional Omarchy
+    # apps install from the Omarchy menu.
+    # Not in Omarchy. Code installs from the Omarchy menu.
+    packages_remove:
+      - gimp
+      - inkscape
+      - thunderbird
+      - audacity
+      - code
+    packages:
+      - aether
+      - alsa-topology-conf
+      - alsa-ucm-conf
+      - alsa-utils
+      - at-spi2-core
+      - avahi-daemon
+      - bash-completion
+      - bat
+      - bluez
+      - bluez-tools
+      - bolt
+      - btop
+      - build-essential
+      - cliamp
+      - cryptsetup-bin
+      - cups
+      - cups-filters
+      - cups-pk-helper
+      - ddcutil
+      - disktree
+      - docker-buildx
+      - docker-cli
+      - docker-compose
+      - docker.io
+      - dosfstools
+      - exfatprogs
+      - eza
+      - fakeroot
+      - fastfetch
+      - fcitx5
+      - fcitx5-chewing
+      - fcitx5-chinese-addons
+      # Settings window for Fcitx 5 (fcitx5-configtool calls it).
+      - fcitx5-config-qt
+      - fcitx5-frontend-gtk4
+      - fcitx5-frontend-qt6
+      - fcitx5-hangul
+      - fcitx5-mozc
+      - fcitx5-table-extra
+      - fd-find
+      - ffmpeg
+      - ffmpegthumbnailer
+      - fido2-tools
+      - fontconfig
+      - fonts-ia-writer
+      - fonts-jetbrains-mono-nerd
+      - fonts-noto-cjk
+      - fonts-noto-color-emoji
+      - fwupd
+      - fzf
+      - gir1.2-atspi-2.0
+      - gir1.2-gtk-4.0
+      - gir1.2-gtk4layershell-1.0
+      - git
+      - gliff
+      - gnome-disk-utility
+      - gnome-keyring
+      # Unlocks the keyring at SDDM login (pam.d/sddm calls it).
+      - libpam-gnome-keyring
+      - gnome-sushi
+      - gpu-screen-recorder
+      - gstreamer1.0-pipewire
+      - gum
+      - gvfs-backends
+      - hype
+      - hyprland-guiutils
+      - hyprland-preview-share-picker
+      - hyprpicker
+      - hyprsunset
+      - imagemagick
+      - imv
+      - inetutils-tools
+      - inotify-tools
+      - inxi
+      - jq
+      - lazygit
+      - less
+      - libayatana-appindicator3-1
+      - libgtk4-layer-shell0
+      - libmariadb3
+      - libnotify-bin
+      - libnss-mdns
+      - libpam-u2f
+      - libpq5
+      - libreoffice
+      - librsvg2-common
+      - libsecret-1-0
+      - libvips-tools
+      - libyaml-0-2
+      - localsend
+      - lua5.1
+      - lua5.5
+      - luarocks
+      - man-db
+      - mesa-vulkan-drivers
+      - minisign
+      - mise
+      - monologue
+      - moonlight-qt
+      - mpv
+      - mpv-mpris
+      - nautilus
+      - neovim
+      - netcat-openbsd
+      - network-manager
+      - omacalc
+      - omacut
+      - omarchy-hyprland-titlebars
+      - omarchy-nvim
+      # Client for the speed test panel in the network menu.
+      - omarchy-speedtest
+      - omasnap
+      - omawrite
+      - owe
+      - pamixer
+      - papers
+      - pinta
+      - pipewire-jack
+      - pipewire-libcamera
+      - plocate
+      - plymouth
+      - power-profiles-daemon
+      - pulseaudio-utils
+      - python3-gi
+      - python3-gi-cairo
+      - python3-gpg
+      - python3-nautilus
+      - python3-poetry-core
+      - qemu-user-binfmt
+      - qml6-module-qtmultimedia
+      - qml6-module-qtquick
+      - qrencode
+      - qt6-image-formats-plugins
+      - qt6-qpa-plugins
+      - qt6-svg-plugins
+      - quickshell
+      - rfkill
+      - ripgrep
+      - rtkit
+      - ruby
+      - signed
+      # Snapshots before updates. Upstream installs it on btrfs only;
+      # omarchy-snapshot skips quietly without btrfs.
+      - snapper
+      - socat
+      - starship
+      - system-config-printer
+      - tealdeer
+      - tesseract-ocr
+      - tesseract-ocr-eng
+      - tmux
+      - tobi-try
+      - tree-sitter-cli
+      - ttfx
+      - tzupdate
+      - udiskie
+      - ufw
+      - ufw-docker
+      - unzip
+      - usage
+      - v4l2loopback-utils
+      - vim-tiny
+      - wamerican
+      - webp-pixbuf-loader
+      - whois
+      - wireless-regdb
+      - wtype
+      - x11-xserver-utils
+      - xdg-terminal-exec
+      - yaru-theme-icon
+      - yt-dlp
+      - zbar-tools
+      - zoxide
+      - zstd
+
+tier_overrides:
+  minimal:
+    # Hyprland does not use update-manager or software-properties-gtk from common.
+    architectures:
+      amd64: { packages_remove: [update-manager, software-properties-gtk] }
+      arm64: { packages_remove: [update-manager, software-properties-gtk] }
+  full:
+    architectures:
+      amd64:
+        # Obsidian is mirrored for amd64 only. Intel video and power come from common.
+        packages:
+          - obsidian
+
+# Only Debian forky: armbian-hyprland-shell is built for forky.
+releases:
+  forky:
+    architectures: [arm64, amd64]
+    # nautilus recommends xdg-desktop-portal-gnome, which pulls in GNOME
+    # Shell and gdm3: keep it out.
+    packages_exclude:
+      - xdg-desktop-portal-gnome

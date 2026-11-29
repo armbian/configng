@@ -41,7 +41,7 @@ partitioner_root_disk() {
 	local root_uuid root_part disk medium
 	root_uuid=$(sed -e 's/^.*root=//' -e 's/ .*$//' </proc/cmdline)
 	root_part=$(blkid | tr -d '":' | grep -w "${root_uuid#UUID=}" | awk '{print $1}' | head -1)
-	[[ -z "$root_part" ]] && root_part=$(findmnt -no SOURCE / 2>/dev/null)
+	[[ -z "$root_part" ]] && root_part=$(findmnt -no SOURCE --nofsroot / 2>/dev/null)
 	disk=$(lsblk -ndo pkname "$root_part" 2>/dev/null | head -1)
 	# Live ISO: / is an overlay over a squashfs, with no backing disk, so the above
 	# is empty. Exclude the boot MEDIUM instead - the USB/disk the ISO is running
@@ -65,7 +65,22 @@ partitioner_disk_label() {
 	local info="$role"
 	[[ -n "$bus" && "$bus" != "null" && "$bus" != "-" ]] && info="$bus $role"
 	[[ -n "$model" && "$model" != "null" && "$model" != "-" ]] && info="$model"
+	# lsblk reports no transport for UFS, so name it here.
+	[[ "$role" == ufs && "$info" != ufs ]] && info="UFS $info"
 	printf '%-10s %8s  %s' "/dev/$name" "$human" "$info"
+}
+
+# Short kind of a detected disk for the menus: SD, eMMC, NVMe, SATA, USB, UFS.
+partitioner_disk_kind() {
+	case "$2" in
+		mmc)
+			if [[ "/dev/$1" == "$(partitioner_emmc_device)" ]]; then echo eMMC; else echo SD; fi ;;
+		nvme) echo NVMe ;;
+		sata) echo SATA ;;
+		usb) echo USB ;;
+		ufs) echo UFS ;;
+		*) echo disk ;;
+	esac
 }
 
 # Echo the eMMC whole-disk device (empty if none). eMMC exposes a boot0 hardware
@@ -94,13 +109,17 @@ partitioner_emmc_device() {
 # platform_install.sh): the engine calls it as
 #   write_uboot_platform_mtd "$DIR" "/dev/<first-entry>" "$LOG" "$INSTALL_MTD_LIST"
 # i.e. the FIRST list entry (with any ":label" stripped) is the primary boot
-# device, and the FULL list is passed as the last argument. Implementations
+# device, and the FULL list is passed as the 4th argument. Implementations
 # should accept both the "mtdblockN" and "mtdN:label" forms and pick the right
-# partition(s) to flash from the full list.
+# partition(s) to flash from the full list. When the board declares
+# BOOTLOADER_MTD_IMAGE (and optionally BOOTLOADER_MTD_IMAGE_SATA), the engine
+# passes the image for the install target as a 5th argument; write only that.
 # platform_install.sh may also set BOOTLOADER_NAME (default "u-boot") to name
 # the firmware it writes in the bootloader flash messages, and
 # BOOTLOADER_BOOTS_FROM to list the disk roles (nvme sata usb) its bootloader
-# loads /boot from, which enables the "standalone" mode for those targets.
+# loads /boot from, which enables the "standalone" mode for those targets
+# and, when set, limits "spi" to them. A board can also list only mmc, as
+# the Turris Omnia does, to offer neither.
 partitioner_mtd_list() {
 	local list chr
 	list="$(grep 'mtdblock' /proc/partitions 2>/dev/null | awk '{print $NF}' | xargs)"
@@ -147,7 +166,7 @@ partitioner_modes_for() {
 				local have_mtd=""; have_mtd="$(partitioner_mtd_list)"
 				if [[ "$(type -t write_uboot_platform_mtd)" == function && -n "$have_mtd" ]]; then
 					m+=(mtd)
-				elif [[ -n "$have_mtd" ]]; then
+				elif [[ -n "$have_mtd" && ( -z "${BOOTLOADER_BOOTS_FROM:-}" || " ${BOOTLOADER_BOOTS_FROM:-} " == *" $role "* ) ]]; then
 					# SPI/MTD flash is present but the board has no installer
 					# hook to write u-boot into it (e.g. SpacemiT K3: u-boot is
 					# flashed once via fastboot/DFU, not from the OS). The board
@@ -155,16 +174,22 @@ partitioner_modes_for() {
 					# NVMe/SATA/USB for /boot/boot.scr - so a fully self-contained
 					# install here (local /boot + root, no dependency on the
 					# removable media) is bootable. Offer it FIRST (top / default).
+					# A set BOOTLOADER_BOOTS_FROM must list this role (Turris Omnia: eMMC first).
 					m+=(spi)
 				fi
 				# u-boot on SD/eMMC loads /boot from this role: full install, media untouched.
 				[[ " ${BOOTLOADER_BOOTS_FROM:-} " == *" $role "* ]] && m+=(standalone)
 				m+=(sd)                       # keep boot on current media, root here
-				# ...or from an internal eMMC (if present and not the target).
+				# ...or from an internal eMMC (if present, not the target, nothing on it mounted).
 				local emmc; emmc="$(partitioner_emmc_device)"
-				[[ -n "$emmc" && "/dev/$disk" != "$emmc" ]] && m+=(split-emmc)
+				[[ -n "$emmc" && "/dev/$disk" != "$emmc" ]] && ! install_disk_in_use "$emmc" && m+=(split-emmc)
 				;;
-			ufs)           m+=(ufs) ;;
+			ufs)
+				# u-boot idblock on the UFS boot LU, rootfs and /boot here.
+				[[ "$(type -t write_uboot_platform_ufs)" == function && -n "$(install_ufs_boot_lun "$disk")" ]] && m+=(ufs)
+				# Or u-boot on SPI/MTD, for boards set to boot from SPI.
+				[[ "$(type -t write_uboot_platform_mtd)" == function && -n "$(partitioner_mtd_list)" ]] && m+=(mtd)
+				;;
 		esac
 	fi
 	# x86 legacy BIOS: neither EFI firmware nor a u-boot board.
@@ -190,9 +215,13 @@ partitioner_modes_for() {
 	echo "${m[@]}"
 }
 
+partitioner_ufs_blank_msg() {
+	echo "The UFS module has no usable logical unit, it is not provisioned yet. Provision it with Armbian Imager, or over EDL with edl-ng and the board's provision XML from github.com/armbian/qcombin, then run armbian-install again."
+}
+
 partitioner_mode_desc() {
 	case "$1" in
-		uefi-dualboot) echo "Dual-boot: shrink Windows, install Armbian alongside it" ;;
+		uefi-dualboot) echo "Dual-boot: keep Windows, install Armbian next to it" ;;
 		uefi) echo "UEFI install with GRUB (ERASES the disk)" ;;
 		bios) echo "Legacy BIOS install with GRUB (ERASES the disk)" ;;
 		emmc) echo "Full install to this device (boot + system)" ;;
@@ -207,21 +236,106 @@ partitioner_mode_desc() {
 	esac
 }
 
-# Ensure mkfs.<fs> is available (the engine refuses to wipe without it). Offers
-# to install the providing package. interactive=1 uses dialogs, 0 prints/plain.
-# Returns 0 when the tool is usable.
+# Ensure the packages for a <fs> root are on the running system: mkfs.<fs>
+# (the engine refuses to wipe without it) and, for btrfs, armbian-snapshots
+# (the rootfs copy carries it to the target). Installs the missing ones,
+# without a question. interactive=1 shows an infobox, 0 prints. Returns 0
+# when all are there.
+partitioner_fs_packages() {
+	case "$1" in
+		btrfs)
+			command -v mkfs.btrfs >/dev/null 2>&1 || echo btrfs-progs
+			# Not pkg_installed: a failed configure leaves "half-configured".
+			dpkg -s armbian-snapshots 2>/dev/null | grep -q '^Status: install ok installed' || echo armbian-snapshots
+			;;
+		f2fs) command -v mkfs.f2fs >/dev/null 2>&1 || echo f2fs-tools ;;
+	esac
+	return 0
+}
+
+# Install packages on the running system. Refresh the package lists first:
+# armbian-install does not refresh them, and old lists can lack a new
+# package. A failed refresh does not stop: the caller checks the result.
+partitioner_install_pkgs() {
+	pkg_update >>"${INSTALL_LOG:-/dev/null}" 2>&1 || true
+	pkg_install "$@" >>"${INSTALL_LOG:-/dev/null}" 2>&1
+}
+
 partitioner_ensure_fs_tool() {
-	local fs="$1" interactive="${2:-1}" pkg=""
-	command -v "mkfs.$fs" >/dev/null 2>&1 && return 0
-	case "$fs" in btrfs) pkg="btrfs-progs" ;; f2fs) pkg="f2fs-tools" ;; *) return 1 ;; esac
+	local fs="$1" interactive="${2:-1}" missing
+	case "$fs" in btrfs|f2fs) ;; *) command -v "mkfs.$fs" >/dev/null 2>&1; return ;; esac
+	missing="$(partitioner_fs_packages "$fs" | xargs)"
+	[[ -z "$missing" ]] && return 0
 	if [[ "$interactive" == 1 ]]; then
-		dialog_yesno " Install $pkg " "\nmkfs.$fs is not installed.\n\nInstall $pkg now?" "Install" "Cancel" 9 60 || return 1
-		dialog_infobox " Armbian installer " "\nInstalling $pkg ..." 5 44 2>/dev/null
+		dialog_infobox " Armbian installer " "\nInstalling $missing ..." 5 60 2>/dev/null
 	else
-		echo "Installing $pkg ..."
+		echo "Installing $missing ..."
 	fi
-	pkg_install "$pkg" >>"${INSTALL_LOG:-/dev/null}" 2>&1
-	command -v "mkfs.$fs" >/dev/null 2>&1
+	# shellcheck disable=SC2086 # one word per package
+	partitioner_install_pkgs $missing
+	[[ -z "$(partitioner_fs_packages "$fs")" ]]
+}
+
+# Ensure the packages for an encrypted root are on the running system: the
+# rootfs copy carries them to the target. Same contract as
+# partitioner_ensure_fs_tool.
+partitioner_ensure_crypt_tools() {
+	local interactive="${1:-1}" missing
+	missing="$(install_crypt_packages | xargs)"
+	[[ -z "$missing" ]] && return 0
+	if [[ "$interactive" == 1 ]]; then
+		dialog_yesno " Install packages " "\nAn encrypted root needs: $missing\n\nInstall now?" "Install" "Cancel" 10 64 || return 1
+		dialog_infobox " Armbian installer " "\nInstalling $missing ..." 5 60 2>/dev/null
+	else
+		echo "Installing $missing ..."
+	fi
+	# shellcheck disable=SC2086 # one word per package
+	partitioner_install_pkgs $missing
+	[[ -z "$(install_crypt_packages)" ]]
+}
+
+# Ask for root encryption. Sets the CRYPTROOT_* switches. Returns 1 on cancel.
+partitioner_crypt_tui() {
+	local title="$1" disk="$2" unlock pw pw2 port
+	CRYPTROOT_ENABLE=no
+	dialog_yesno " $title " "\nEncrypt the root filesystem of /dev/$disk (LUKS)?\n\n/boot stays unencrypted on its own partition." "Encrypt" "No" 10 64 || return 0
+	unlock=$(dialog_menu " $title " "\nHow does the root unlock at boot?" 0 76 4 -- \
+		passphrase "Type the passphrase at the console" \
+		ssh "Type the passphrase at the console or over SSH" \
+		auto "Keyfile in /boot: no protection if the disk is stolen")
+	[[ -n "$unlock" ]] || return 1
+	CRYPTROOT_ENABLE=yes
+	CRYPTROOT_AUTOUNLOCK=no
+	CRYPTROOT_SSH_UNLOCK=no
+	if [[ "$unlock" == auto ]]; then
+		CRYPTROOT_AUTOUNLOCK=yes
+	else
+		while :; do
+			pw=$(dialog_passwordbox " $title " "Passphrase for /dev/$disk" 8 60) || return 1
+			pw2=$(dialog_passwordbox " $title " "Type the passphrase again" 8 60) || return 1
+			pw="${pw#$'\n'}"; pw2="${pw2#$'\n'}"
+			[[ -n "$pw" && "$pw" == "$pw2" ]] && break
+			dialog_msgbox " $title " "\nThe passphrases are empty or differ. Try again."
+		done
+		CRYPTROOT_PASSPHRASE="$pw"
+	fi
+	if [[ "$unlock" == ssh ]]; then
+		CRYPTROOT_SSH_UNLOCK=yes
+		port=$(dialog_inputbox " $title " "\nSSH port for the unlock (not the port of the system's sshd):" "2022") || return 1
+		CRYPTROOT_SSH_UNLOCK_PORT="$port"
+		install_crypt_defaults
+		if ! grep -qE '^(ssh|ecdsa|sk-)' "$CRYPTROOT_SSH_UNLOCK_KEYS" 2>/dev/null; then
+			dialog_msgbox " $title " "\nSSH unlock needs public keys in $CRYPTROOT_SSH_UNLOCK_KEYS.\n\nAdd your key there and try again."
+			return 1
+		fi
+	fi
+	install_crypt_defaults
+	if ! partitioner_ensure_crypt_tools 1; then
+		dialog_msgbox " $title " "\nThe packages for an encrypted root are not installed."
+		return 1
+	fi
+	export CRYPTROOT_ENABLE CRYPTROOT_PASSPHRASE CRYPTROOT_AUTOUNLOCK CRYPTROOT_SSH_UNLOCK CRYPTROOT_SSH_UNLOCK_PORT CRYPTROOT_SSH_UNLOCK_KEYS CRYPTROOT_MAPPER CRYPTROOT_PARAMETERS
+	return 0
 }
 
 # ---- interactive TUI --------------------------------------------------------
@@ -234,8 +348,11 @@ partitioner_tui() {
 
 	# 1) target disk
 	local records; records="$(install_detect_targets "$root_disk")"
+	if install_ufs_unprovisioned; then
+		dialog_msgbox " $title " "\n$(partitioner_ufs_blank_msg)"
+	fi
 	if [[ -z "$records" ]]; then
-		dialog_msgbox " $title " "\nNo installation targets were found.\n\nAttach an eMMC/NVMe/SATA/USB disk and try again."
+		dialog_msgbox " $title " "\nNo installation targets were found.\n\nAttach an eMMC/NVMe/SATA/USB/UFS disk and try again."
 		return "$INSTALL_EX_NODEV"
 	fi
 	local -a menu=() names=() roles=()
@@ -251,6 +368,10 @@ partitioner_tui() {
 	[[ -z "$disk" ]] && return "$INSTALL_EX_OK"
 	local disk_role="mmc" i
 	for i in "${!names[@]}"; do [[ "${names[$i]}" == "$disk" ]] && disk_role="${roles[$i]}"; done
+	if install_disk_in_use "/dev/$disk"; then
+		dialog_msgbox " $title " "\n/dev/$disk is in use: it is mounted, holds swap, or lsblk failed on it.\n\nUnmount it or turn its swap off, and try again."
+		return "$INSTALL_EX_USAGE"
+	fi
 
 	# 2) boot mode (dual-boot is offered when Windows is detected on the disk)
 	local -a modes; read -r -a modes <<<"$(partitioner_modes_for "$disk_role" "$disk")"
@@ -286,48 +407,84 @@ partitioner_tui() {
 	fs=$(dialog_menu " $title " "\nRoot filesystem for /dev/$disk:" 0 60 6 -- "${fsmenu[@]}")
 	[[ -z "$fs" ]] && return "$INSTALL_EX_OK"
 	if ! partitioner_ensure_fs_tool "$fs" 1; then
-		dialog_msgbox " $title " "\nCannot format as $fs: mkfs.$fs is unavailable.\n\nInstall the package and try again."
+		dialog_msgbox " $title " "\nCannot format as $fs: $(partitioner_fs_packages "$fs" | xargs) not installed.\n\nInstall the packages and try again."
 		return "$INSTALL_EX_TOOL"
 	fi
 
+	# 3b) root encryption, for the modes that keep /boot apart.
+	CRYPTROOT_ENABLE=no
+	if install_crypt_mode_ok "$boot"; then
+		partitioner_crypt_tui "$title" "$disk" || return "$INSTALL_EX_OK"
+	fi
+	local fs_desc="$fs"
+	[[ "$CRYPTROOT_ENABLE" == yes ]] && fs_desc="$fs, encrypted"
+
 	# 4) dual-boot needs a size; other modes erase the whole disk.
-	local want_bytes=0
+	local want_bytes=0 replace_part=""
 	if [[ "$boot" == uefi-dualboot ]]; then
-		# Tell the user up-front (and before touching the disk) if Windows can't be
-		# shrunk - BitLocker or an unclean/hibernated NTFS - with the exact fix.
-		local blocker
-		if ! blocker="$(install_dualboot_blocker "/dev/$disk")"; then
-			# dialog honours literal "\n" but collapses real newlines - convert so
-			# the numbered steps render on separate lines.
-			dialog_msgbox " Cannot dual-boot yet " "\n${blocker//$'\n'/\\n}"
-			return "$INSTALL_EX_USAGE"
+		# Where Armbian goes: in place of another Linux install, or a new partition.
+		local -a smenu=()
+		local lp lsize lfs space=new free_gib
+		while IFS=$'\t' read -r lp lsize lfs; do
+			[[ -n "$lp" ]] || continue
+			smenu+=("$lp" "Replace: $(( lsize / 1073741824 )) GiB ${lfs//-/no filesystem}")
+		done < <(install_linux_groups "/dev/$disk")
+		free_gib=$(( $(install_largest_free_mib "/dev/$disk") / 1024 ))
+		smenu+=(new "New partition: free space ($free_gib GiB) first, then shrink Windows")
+		if [[ ${#smenu[@]} -gt 2 ]]; then
+			space=$(dialog_menu " $title " "\nWhere does Armbian go on /dev/$disk? Windows is not changed." 0 76 8 -- "${smenu[@]}")
+			[[ -z "$space" ]] && return "$INSTALL_EX_OK"
 		fi
-		local gib
-		gib=$(dialog_inputbox " $title " "\nGiB to give Armbian (taken by shrinking Windows):" "32")
-		[[ "$gib" =~ ^[0-9]+$ && "$gib" -gt 0 ]] || { dialog_msgbox " $title " "\nInvalid size."; return "$INSTALL_EX_USAGE"; }
-		want_bytes=$(( gib * 1024 * 1024 * 1024 ))
-		if ! dialog_yesno " WARNING " "\nThis will SHRINK Windows on /dev/$disk and install Armbian ($fs, ${gib}GiB) alongside it.\n\nBack up first. Proceed?" "Shrink and install" "Cancel" 11 72; then
-			return "$INSTALL_EX_OK"
+		if [[ "$space" != new ]]; then
+			replace_part="$space"
+			if ! dialog_yesno " WARNING " "\nThis will ERASE ${replace_part//,/ and } and install Armbian ($fs_desc) in its place.\n\nWindows is not changed. Proceed?" "Erase and install" "Cancel" 11 72; then
+				return "$INSTALL_EX_OK"
+			fi
+		else
+			local gib
+			gib=$(dialog_inputbox " $title " "\nGiB to give Armbian:" "32")
+			[[ "$gib" =~ ^[0-9]+$ && "$gib" -gt 0 ]] || { dialog_msgbox " $title " "\nInvalid size."; return "$INSTALL_EX_USAGE"; }
+			want_bytes=$(( gib * 1024 * 1024 * 1024 ))
+			if install_dualboot_needs_shrink "/dev/$disk" "$want_bytes"; then
+				# Tell the user up-front (and before touching the disk) if Windows can't be
+				# shrunk - BitLocker or an unclean/hibernated NTFS - with the exact fix.
+				local blocker
+				if ! blocker="$(install_dualboot_blocker "/dev/$disk")"; then
+					# dialog honours literal "\n" but collapses real newlines - convert so
+					# the numbered steps render on separate lines.
+					dialog_msgbox " Cannot dual-boot yet " "\n${blocker//$'\n'/\\n}"
+					return "$INSTALL_EX_USAGE"
+				fi
+				if ! dialog_yesno " WARNING " "\nThis will SHRINK Windows on /dev/$disk and install Armbian ($fs_desc, ${gib}GiB) alongside it.\n\nBack up first. Proceed?" "Shrink and install" "Cancel" 11 72; then
+					return "$INSTALL_EX_OK"
+				fi
+			elif ! dialog_yesno " $title " "\nArmbian ($fs_desc, ${gib}GiB) goes to free space on /dev/$disk.\n\nWindows is not changed. Proceed?" "Install" "Cancel" 11 72; then
+				return "$INSTALL_EX_OK"
+			fi
 		fi
 	elif [[ "$boot" == split-emmc ]]; then
 		local emmc; emmc="$(partitioner_emmc_device)"
-		if ! dialog_yesno " WARNING " "\nThis will ERASE BOTH devices:\n  $emmc (eMMC) -> u-boot + /boot + /emmc_storage\n  /dev/$disk -> Armbian root ($fs)\n\nProceed?" "Erase and install" "Cancel" 12 74; then
+		if ! dialog_yesno " WARNING " "\nThis will ERASE BOTH devices:\n  $emmc (eMMC) -> u-boot + /boot + /emmc_storage\n  /dev/$disk -> Armbian root ($fs_desc)\n\nProceed?" "Erase and install" "Cancel" 12 74; then
 			return "$INSTALL_EX_OK"
 		fi
 	elif [[ "$boot" == mtd ]]; then
-		if ! dialog_yesno " WARNING " "\nThis will ERASE /dev/$disk (Armbian root, $fs) AND overwrite the bootloader on SPI/MTD flash:\n  [ $(partitioner_mtd_list) ]\n\nProceed?" "Erase and install" "Cancel" 12 74; then
+		if ! dialog_yesno " WARNING " "\nThis will ERASE /dev/$disk (Armbian root, $fs_desc) AND overwrite the bootloader on SPI/MTD flash:\n  [ $(partitioner_mtd_list) ]\n\nProceed?" "Erase and install" "Cancel" 12 74; then
+			return "$INSTALL_EX_OK"
+		fi
+	elif [[ "$boot" == ufs ]]; then
+		if ! dialog_yesno " WARNING " "\nThis will ERASE /dev/$disk (Armbian root, $fs_desc) AND overwrite the bootloader on the UFS boot LU:\n  [ $(install_ufs_boot_lun "$disk") ]\n\nProceed?" "Erase and install" "Cancel" 12 74; then
 			return "$INSTALL_EX_OK"
 		fi
 	elif [[ "$boot" == spi ]]; then
-		if ! dialog_yesno " WARNING " "\nThis will ERASE /dev/$disk and install a self-contained Armbian ($fs): boot + system both on this disk.\n\nu-boot is NOT touched - the board boots from its on-board SPI flash and loads /boot from this disk. The install stays bootable on its own (no dependency on removable media).\n\nProceed?" "Erase and install" "Cancel" 13 74; then
+		if ! dialog_yesno " WARNING " "\nThis will ERASE /dev/$disk and install a self-contained Armbian ($fs_desc): boot + system both on this disk.\n\nu-boot is NOT touched - the board boots from its on-board SPI flash and loads /boot from this disk. The install stays bootable on its own (no dependency on removable media).\n\nProceed?" "Erase and install" "Cancel" 13 74; then
 			return "$INSTALL_EX_OK"
 		fi
 	elif [[ "$boot" == standalone ]]; then
-		if ! dialog_yesno " WARNING " "\nThis will ERASE /dev/$disk and install a self-contained Armbian ($fs): boot + system both on this disk.\n\n${BOOTLOADER_NAME:-u-boot} and the current boot media are NOT touched - the bootloader loads /boot from this disk, and the current system stays bootable as a fallback.\n\nProceed?" "Erase and install" "Cancel" 13 74; then
+		if ! dialog_yesno " WARNING " "\nThis will ERASE /dev/$disk and install a self-contained Armbian ($fs_desc): boot + system both on this disk.\n\n${BOOTLOADER_NAME:-u-boot} and the current boot media are NOT touched - the bootloader loads /boot from this disk, and the current system stays bootable as a fallback.\n\nProceed?" "Erase and install" "Cancel" 13 74; then
 			return "$INSTALL_EX_OK"
 		fi
 	else
-		if ! dialog_yesno " WARNING " "\nThis will ERASE /dev/$disk and install Armbian ($boot, $fs).\n\nProceed?" "Erase and install" "Cancel" 10 70; then
+		if ! dialog_yesno " WARNING " "\nThis will ERASE /dev/$disk and install Armbian ($boot, $fs_desc).\n\nProceed?" "Erase and install" "Cancel" 10 70; then
 			return "$INSTALL_EX_OK"
 		fi
 	fi
@@ -336,12 +493,13 @@ partitioner_tui() {
 	local rc_file; rc_file="$(mktemp)"
 	{
 		if [[ "$boot" == uefi-dualboot ]]; then
-			install_run_dualboot "/dev/$disk" "$fs" "$INSTALL_EXCLUDE" "$want_bytes"
+			install_run_dualboot "/dev/$disk" "$fs" "$INSTALL_EXCLUDE" "$want_bytes" "$replace_part"
 		elif [[ "$boot" == split-emmc ]]; then
 			install_run_split "$(partitioner_emmc_device)" "/dev/$disk" "$fs" "$INSTALL_EXCLUDE"
 		else
 			# mtd mode writes u-boot to SPI/MTD; hand the engine the device list.
 			[[ "$boot" == mtd ]] && export INSTALL_MTD_LIST="$(partitioner_mtd_list)"
+			[[ "$boot" == ufs ]] && export INSTALL_UFS_BOOT_LUN="$(install_ufs_boot_lun "$disk")"
 			install_run_scenario "$boot" "/dev/$disk" "$fs" "$INSTALL_EXCLUDE"
 		fi
 		echo "$?" >"$rc_file"
@@ -379,6 +537,20 @@ partitioner_uboot_block_targets() {
 	done
 }
 
+# UFS general LU (bare name) u-boot can be flashed to: the board has a UFS
+# writer and the module a boot LU. Empty otherwise.
+partitioner_ufs_flash_target() {
+	[[ "$(type -t write_uboot_platform_ufs)" == function ]] || return 0
+	local blk cls
+	while read -r blk cls; do
+		[[ "$cls" == general && -n "$(install_ufs_boot_lun "$blk")" ]] && { echo "$blk"; return 0; }
+	done < <(install_ufs_luns)
+}
+
+partitioner_ufs_no_room_msg() {
+	echo "/dev/$1 holds no Armbian install with room for u-boot: it has no partitions, or one starts inside the area reserved for u-boot (16MiB, or BOOTLOADER_RESERVED_MIB when larger), as installs made before that reserve do. Install Armbian to the UFS: that writes the bootloader too."
+}
+
 # Standalone "flash the bootloader only" flow: write the RUNNING system's u-boot
 # to SPI/MTD or an SD/eMMC device, without partitioning or touching any rootfs.
 # For bringup scenarios (e.g. running from NVMe, initial boot via Maskrom/ramboot)
@@ -396,6 +568,8 @@ partitioner_flash_uboot_tui() {
 	local -a menu=()
 	[[ "$(type -t write_uboot_platform_mtd)" == function && -n "$mtd_list" ]] \
 		&& menu+=("mtd" "SPI / on-board flash ($bl)")
+	local ufs_disk; ufs_disk="$(partitioner_ufs_flash_target)"
+	[[ -n "$ufs_disk" ]] && menu+=("ufs" "UFS: idblock on $(install_ufs_boot_lun "$ufs_disk"), $bl on /dev/$ufs_disk")
 	if [[ "$(type -t write_uboot_platform)" == function ]]; then
 		local name size note
 		while IFS=$'\t' read -r name size note; do
@@ -405,7 +579,7 @@ partitioner_flash_uboot_tui() {
 	fi
 
 	if [[ ${#menu[@]} -eq 0 ]]; then
-		dialog_msgbox " $title " "\nThis board has no writable u-boot target: no SPI/MTD flash, and no board u-boot hook for SD/eMMC."
+		dialog_msgbox " $title " "\nThis board has no writable u-boot target: no SPI/MTD flash, no UFS boot LU, and no board u-boot hook for SD/eMMC."
 		return "$INSTALL_EX_BOOTLOADER"
 	fi
 
@@ -413,9 +587,16 @@ partitioner_flash_uboot_tui() {
 	sel=$(dialog_menu " $title " "\nWrite the running system's $bl (bootloader) to:" 0 78 10 -- "${menu[@]}")
 	[[ -z "$sel" ]] && return "$INSTALL_EX_OK"
 
-	local mode target warn
+	local mode target warn ufs_boot=""
 	if [[ "$sel" == "mtd" ]]; then
 		mode="mtd"; target="/dev/${mtd_list%% *}"; warn="the on-board SPI / MTD flash"
+	elif [[ "$sel" == "ufs" ]]; then
+		if ! install_ufs_uboot_room "$ufs_disk"; then
+			dialog_msgbox " $title " "\n$(partitioner_ufs_no_room_msg "$ufs_disk")"
+			return "$INSTALL_EX_USAGE"
+		fi
+		ufs_boot="$(install_ufs_boot_lun "$ufs_disk")"
+		mode="ufs"; target="/dev/$ufs_disk"; warn="the UFS ($ufs_boot and /dev/$ufs_disk)"
 	else
 		mode="sd"; target="/dev/$sel"; warn="$target"
 	fi
@@ -426,7 +607,7 @@ partitioner_flash_uboot_tui() {
 
 	local rc_file; rc_file="$(mktemp)"
 	{
-		install_write_bootloader "$mode" "$target" "/" "${DIR:-/usr/lib/u-boot}" "$mtd_list"
+		install_write_bootloader "$mode" "$target" "/" "${DIR:-/usr/lib/u-boot}" "$mtd_list" "$ufs_boot"
 		echo "$?" >"$rc_file"
 	} 2>>"$INSTALL_LOG" | dialog_gauge " $title " "\nWriting $bl to $warn - please wait..." 9 74
 	local rc; rc="$(cat "$rc_file")"; rm -f "$rc_file"
@@ -437,6 +618,18 @@ partitioner_flash_uboot_tui() {
 		dialog_msgbox " $title " "\nFlashing FAILED (code $rc).\n\nSee ${INSTALL_LOG:-the install log} for details."
 	fi
 	return "$rc"
+}
+
+# Kinds of the detected install targets in detection order, e.g. "UFS / SD",
+# for the install entry of the action picker.
+partitioner_target_kinds() {
+	local name role kind out=""
+	while IFS=$'\t' read -r name role _; do
+		[[ -n "$name" ]] || continue
+		kind="$(partitioner_disk_kind "$name" "$role")"
+		[[ " / $out / " == *" / $kind / "* ]] || out="${out:+$out / }$kind"
+	done <<<"$1"
+	echo "$out"
 }
 
 # Top-level action picker for the interactive installer: full install vs the
@@ -450,10 +643,12 @@ partitioner_menu() {
 	local root_disk; root_disk="$(partitioner_root_disk)"
 
 	local -a menu=(); local nact=0
-	if [[ -n "$(install_detect_targets "$root_disk")" ]]; then
-		menu+=("install" "Install Armbian to a disk (SD / eMMC / NVMe / SATA / USB)"); ((nact++))
+	local records; records="$(install_detect_targets "$root_disk")"
+	if [[ -n "$records" ]]; then
+		menu+=("install" "Install Armbian to a disk ($(partitioner_target_kinds "$records"))"); ((nact++))
 	fi
-	if [[ "$(type -t write_uboot_platform)" == function || "$(type -t write_uboot_platform_mtd)" == function ]]; then
+	if [[ "$(type -t write_uboot_platform)" == function || "$(type -t write_uboot_platform_mtd)" == function \
+		|| "$(type -t write_uboot_platform_ufs)" == function ]]; then
 		menu+=("bootloader" "Flash / update the bootloader (${BOOTLOADER_NAME:-u-boot}) only"); ((nact++))
 	fi
 
@@ -476,8 +671,10 @@ partitioner_menu() {
 # ---- non-interactive CLI ----------------------------------------------------
 
 partitioner_cli_install() {
-	# partitioner_cli_install --target /dev/X --boot MODE --fs FS [--size GiB] [--yes]
-	local target="" boot="" fs="ext4" assume_yes=0 size_gib=0
+	# partitioner_cli_install --target /dev/X --boot MODE --fs FS [--size GiB] [--replace /dev/Xn[,/dev/Xm]] [crypt flags] [--yes]
+	# The crypt flags set the build framework's CRYPTROOT_* switches; those
+	# can also come from the environment.
+	local target="" boot="" fs="ext4" assume_yes=0 size_gib=0 pwfile="" replace=""
 	INSTALL_LOG="/var/log/armbian-install.log"
 	while [[ $# -gt 0 ]]; do
 		case "$1" in
@@ -485,12 +682,54 @@ partitioner_cli_install() {
 			--boot)   [[ $# -ge 2 ]] || { echo "armbian-install: --boot requires a value" >&2; return "$INSTALL_EX_USAGE"; }; boot="$2"; shift 2 ;;
 			--fs)     [[ $# -ge 2 ]] || { echo "armbian-install: --fs requires a value" >&2; return "$INSTALL_EX_USAGE"; }; fs="$2"; shift 2 ;;
 			--size)   [[ $# -ge 2 ]] || { echo "armbian-install: --size requires a value" >&2; return "$INSTALL_EX_USAGE"; }; size_gib="$2"; shift 2 ;;
+			--replace) [[ $# -ge 2 ]] || { echo "armbian-install: --replace requires a value" >&2; return "$INSTALL_EX_USAGE"; }; replace="$2"; shift 2 ;;
+			--encrypt) CRYPTROOT_ENABLE=yes; shift ;;
+			--autounlock) CRYPTROOT_AUTOUNLOCK=yes; shift ;;
+			--ssh-unlock) CRYPTROOT_SSH_UNLOCK=yes; shift ;;
+			--passphrase-file|--ssh-unlock-port|--ssh-unlock-keys|--mapper|--luks-params)
+				[[ $# -ge 2 ]] || { echo "armbian-install: $1 requires a value" >&2; return "$INSTALL_EX_USAGE"; }
+				case "$1" in
+					--passphrase-file) pwfile="$2" ;;
+					--ssh-unlock-port) CRYPTROOT_SSH_UNLOCK_PORT="$2" ;;
+					--ssh-unlock-keys) CRYPTROOT_SSH_UNLOCK_KEYS="$2" ;;
+					--mapper)          CRYPTROOT_MAPPER="$2" ;;
+					--luks-params)     CRYPTROOT_PARAMETERS="$2" ;;
+				esac
+				shift 2 ;;
 			--yes|-y) assume_yes=1; shift ;;
 			*) echo "armbian-install: unknown argument '$1'" >&2; return "$INSTALL_EX_USAGE" ;;
 		esac
 	done
 
 	[[ -b "$target" ]] || { echo "armbian-install: --target must be a block device" >&2; return "$INSTALL_EX_NODEV"; }
+	[[ -z "$replace" || "$boot" == uefi-dualboot ]] || { echo "armbian-install: --replace works only with --boot uefi-dualboot" >&2; return "$INSTALL_EX_USAGE"; }
+	if [[ "${CRYPTROOT_ENABLE:-no}" == yes ]]; then
+		install_crypt_mode_ok "$boot" \
+			|| { echo "armbian-install: --encrypt does not work with --boot $boot: it needs /boot apart from the root" >&2; return "$INSTALL_EX_USAGE"; }
+		if [[ -n "$pwfile" ]]; then
+			# The whole file is the passphrase, less one trailing newline.
+			[[ -r "$pwfile" ]] || { echo "armbian-install: cannot read $pwfile" >&2; return "$INSTALL_EX_USAGE"; }
+			CRYPTROOT_PASSPHRASE="$(cat "$pwfile")"
+		fi
+		install_crypt_defaults
+		if [[ "$CRYPTROOT_AUTOUNLOCK" != yes && -z "${CRYPTROOT_PASSPHRASE:-}" ]]; then
+			if [[ -t 0 ]]; then
+				local pw2
+				read -r -s -p "LUKS passphrase: " CRYPTROOT_PASSPHRASE; echo >&2
+				read -r -s -p "Again: " pw2; echo >&2
+				[[ -n "$CRYPTROOT_PASSPHRASE" && "$CRYPTROOT_PASSPHRASE" == "$pw2" ]] \
+					|| { echo "armbian-install: the passphrases are empty or differ" >&2; return "$INSTALL_EX_USAGE"; }
+			else
+				echo "armbian-install: --encrypt needs --passphrase-file, CRYPTROOT_PASSPHRASE or --autounlock" >&2
+				return "$INSTALL_EX_USAGE"
+			fi
+		fi
+		export CRYPTROOT_ENABLE CRYPTROOT_PASSPHRASE CRYPTROOT_AUTOUNLOCK CRYPTROOT_SSH_UNLOCK CRYPTROOT_SSH_UNLOCK_PORT CRYPTROOT_SSH_UNLOCK_KEYS CRYPTROOT_MAPPER CRYPTROOT_PARAMETERS
+	fi
+	# The checks and the engine use kernel names, so resolve /dev/disk/by-id
+	# or by-path links.
+	local given="$target"
+	target="$(readlink -f "$target")"
 	case "$boot" in uefi|uefi-dualboot|bios|emmc|sd|mtd|spi|standalone|ufs|native|split-emmc) ;; *) echo "armbian-install: --boot must be one of uefi|uefi-dualboot|bios|emmc|sd|mtd|spi|standalone|ufs|native|split-emmc" >&2; return "$INSTALL_EX_USAGE" ;; esac
 	case "$fs"   in ext4|btrfs|f2fs) ;;     *) echo "armbian-install: --fs must be one of ext4|btrfs|f2fs" >&2; return "$INSTALL_EX_USAGE" ;; esac
 	[[ -f "$INSTALL_EXCLUDE" ]] || { echo "armbian-install: exclude list $INSTALL_EXCLUDE missing" >&2; return "$INSTALL_EX_TRANSFER"; }
@@ -499,33 +738,68 @@ partitioner_cli_install() {
 		echo "armbian-install: refusing to modify $target without --yes" >&2
 		return "$INSTALL_EX_USAGE"
 	fi
-	if [[ "$boot" == standalone ]]; then
+	! install_disk_in_use "$target" || { echo "armbian-install: $target is in use (mounted, swap, or lsblk failed) - refusing to modify it" >&2; return "$INSTALL_EX_USAGE"; }
+	if [[ "$boot" == standalone || ( "$boot" == spi && -n "${BOOTLOADER_BOOTS_FROM:-}" ) ]]; then
 		# Same gate as the TUI: u-boot must load /boot from the target's role.
-		local role; role="$(install_detect_targets "$(partitioner_root_disk)" | awk -F'\t' -v d="${target#/dev/}" '$1 == d { print $2 }')"
+		local records role
+		records="$(install_detect_targets "$(partitioner_root_disk)")" \
+			|| { echo "armbian-install: could not list the install targets" >&2; return "$INSTALL_EX_NODEV"; }
+		role="$(awk -F'\t' -v d="${target#/dev/}" '$1 == d { print $2 }' <<<"$records")"
 		if [[ -z "$role" || " ${BOOTLOADER_BOOTS_FROM:-} " != *" $role "* ]]; then
-			echo "armbian-install: --boot standalone needs a disk ${BOOTLOADER_NAME:-u-boot} boots from (BOOTLOADER_BOOTS_FROM='${BOOTLOADER_BOOTS_FROM:-}', $target is '${role:-not a target}')" >&2
+			echo "armbian-install: --boot $boot needs a disk ${BOOTLOADER_NAME:-u-boot} boots from (BOOTLOADER_BOOTS_FROM='${BOOTLOADER_BOOTS_FROM:-}', $target is '${role:-not a target}')" >&2
 			return "$INSTALL_EX_USAGE"
 		fi
 	fi
-	if ! partitioner_ensure_fs_tool "$fs" 0; then
-		echo "armbian-install: mkfs.$fs unavailable; install its package and retry" >&2
-		return "$INSTALL_EX_TOOL"
-	fi
-
-	if [[ "$boot" == uefi-dualboot ]]; then
-		[[ "$size_gib" =~ ^[0-9]+$ && "$size_gib" -gt 0 ]] || { echo "armbian-install: --size <GiB> is required for uefi-dualboot" >&2; return "$INSTALL_EX_USAGE"; }
-		# Explain up-front (before touching the disk) if Windows can't be shrunk.
-		local blocker
-		if ! blocker="$(install_dualboot_blocker "$target")"; then
-			echo "$blocker" >&2
-			return "$INSTALL_EX_USAGE"
-		fi
-		echo "Installing Armbian alongside Windows on $target (${size_gib}GiB, $fs)..."
-		install_run_dualboot "$target" "$fs" "$INSTALL_EXCLUDE" $(( size_gib * 1024 * 1024 * 1024 ))
-	elif [[ "$boot" == split-emmc ]]; then
-		local emmc; emmc="$(partitioner_emmc_device)"
+	local emmc=""
+	if [[ "$boot" == split-emmc ]]; then
+		# Refuse before partitioner_ensure_fs_tool, which may install packages.
+		emmc="$(partitioner_emmc_device)"
 		[[ -n "$emmc" ]] || { echo "armbian-install: --boot split-emmc needs an eMMC, none detected" >&2; return "$INSTALL_EX_NODEV"; }
 		[[ "$emmc" != "$target" ]] || { echo "armbian-install: --boot split-emmc target must differ from the eMMC ($emmc)" >&2; return "$INSTALL_EX_USAGE"; }
+		! install_disk_in_use "$emmc" || { echo "armbian-install: --boot split-emmc would erase the eMMC ($emmc), which is in use (mounted, swap, or lsblk failed)" >&2; return "$INSTALL_EX_USAGE"; }
+	fi
+	if ! partitioner_ensure_fs_tool "$fs" 0; then
+		echo "armbian-install: the packages for a $fs root are unavailable: $(partitioner_fs_packages "$fs" | xargs)" >&2
+		return "$INSTALL_EX_TOOL"
+	fi
+	if [[ "${CRYPTROOT_ENABLE:-no}" == yes ]] && ! partitioner_ensure_crypt_tools 0; then
+		echo "armbian-install: the packages for an encrypted root are unavailable: $(install_crypt_packages | xargs)" >&2
+		return "$INSTALL_EX_TOOL"
+	fi
+	# A package install takes a while. Stop if the given link points elsewhere now.
+	[[ "$(readlink -f "$given")" == "$target" && -b "$target" ]] \
+		|| { echo "armbian-install: $given no longer points at $target - refusing to continue" >&2; return "$INSTALL_EX_NODEV"; }
+
+	if [[ "$boot" == uefi-dualboot ]]; then
+		if [[ -n "$replace" ]]; then
+			local -a rparts
+			local rp linux resolved=""
+			IFS=, read -r -a rparts <<<"$replace"
+			linux="$(install_linux_parts "$target" | cut -f1)"
+			for rp in "${rparts[@]}"; do
+				rp="$(readlink -f "$rp")"
+				grep -qxF "$rp" <<<"$linux" \
+					|| { echo "armbian-install: --replace $rp is not a Linux partition on $target" >&2; return "$INSTALL_EX_USAGE"; }
+				resolved+="${resolved:+,}$rp"
+			done
+			replace="$resolved"
+			echo "Installing Armbian alongside Windows on $target in place of $replace ($fs)..."
+			install_run_dualboot "$target" "$fs" "$INSTALL_EXCLUDE" 0 "$replace"
+		else
+			[[ "$size_gib" =~ ^[0-9]+$ && "$size_gib" -gt 0 ]] || { echo "armbian-install: --size <GiB> or --replace <partition> is required for uefi-dualboot" >&2; return "$INSTALL_EX_USAGE"; }
+			local want=$(( size_gib * 1024 * 1024 * 1024 ))
+			# Explain up-front (before touching the disk) if Windows can't be shrunk.
+			if install_dualboot_needs_shrink "$target" "$want"; then
+				local blocker
+				if ! blocker="$(install_dualboot_blocker "$target")"; then
+					echo "$blocker" >&2
+					return "$INSTALL_EX_USAGE"
+				fi
+			fi
+			echo "Installing Armbian alongside Windows on $target (${size_gib}GiB, $fs)..."
+			install_run_dualboot "$target" "$fs" "$INSTALL_EXCLUDE" "$want"
+		fi
+	elif [[ "$boot" == split-emmc ]]; then
 		echo "Installing Armbian: boot on $emmc (eMMC), root on $target ($fs), data at /emmc_storage..."
 		install_run_split "$emmc" "$target" "$fs" "$INSTALL_EXCLUDE"
 	else
@@ -533,6 +807,14 @@ partitioner_cli_install() {
 			export INSTALL_MTD_LIST="$(partitioner_mtd_list)"
 			[[ -n "$INSTALL_MTD_LIST" ]] || { echo "armbian-install: --boot mtd but no MTD/SPI device found (need mtdblock or /proc/mtd spl/boot)" >&2; return "$INSTALL_EX_NODEV"; }
 			echo "Installing Armbian: boot on MTD/SPI [$INSTALL_MTD_LIST], root on $target ($fs)..."
+		elif [[ "$boot" == ufs ]]; then
+			install_ufs_luns | grep -qx "${target#/dev/} general" \
+				|| { echo "armbian-install: --boot ufs needs the UFS general LU as target, $target is not" >&2
+					install_ufs_unprovisioned && echo "armbian-install: $(partitioner_ufs_blank_msg)" >&2
+					return "$INSTALL_EX_USAGE"; }
+			export INSTALL_UFS_BOOT_LUN="$(install_ufs_boot_lun "${target#/dev/}")"
+			[[ -n "$INSTALL_UFS_BOOT_LUN" ]] || { echo "armbian-install: --boot ufs but no UFS boot LU found" >&2; return "$INSTALL_EX_NODEV"; }
+			echo "Installing Armbian: idblock on UFS boot LU $INSTALL_UFS_BOOT_LUN, root on $target ($fs)..."
 		else
 			echo "Installing Armbian to $target ($boot, $fs)..."
 		fi
@@ -544,8 +826,8 @@ partitioner_cli_install() {
 }
 
 # Non-interactive bootloader flash - the CLI counterpart of partitioner_flash_uboot_tui:
-#   armbian-install bootloader --target <mtd|/dev/mmcblkN> --yes
-# Writes the running system's u-boot to SPI/MTD or an SD/eMMC device, no rootfs.
+#   armbian-install bootloader --target <mtd|ufs|/dev/mmcblkN> --yes
+# Writes the running system's u-boot to SPI/MTD, the UFS or an SD/eMMC device, no rootfs.
 # Refuses to write without --yes (it overwrites the bootloader).
 partitioner_cli_flash() {
 	local target="" assume_yes=0
@@ -558,21 +840,29 @@ partitioner_cli_flash() {
 			*) echo "armbian-install bootloader: unknown option '$1'" >&2; return "$INSTALL_EX_USAGE" ;;
 		esac
 	done
-	[[ -n "$target" ]] || { echo "armbian-install bootloader: --target <mtd|/dev/mmcblkN> required" >&2; return "$INSTALL_EX_USAGE"; }
+	[[ -n "$target" ]] || { echo "armbian-install bootloader: --target <mtd|ufs|/dev/mmcblkN> required" >&2; return "$INSTALL_EX_USAGE"; }
 
-	local bl="${BOOTLOADER_NAME:-u-boot}" mtd_list mode dev shown
+	local bl="${BOOTLOADER_NAME:-u-boot}" mtd_list mode dev shown ufs_boot=""
 	mtd_list="$(partitioner_mtd_list)"
 	if [[ "$target" == "mtd" ]]; then
 		[[ "$(type -t write_uboot_platform_mtd)" == function && -n "$mtd_list" ]] \
 			|| { echo "armbian-install bootloader: no SPI/MTD u-boot target on this board" >&2; return "$INSTALL_EX_BOOTLOADER"; }
 		mode="mtd"; dev="/dev/${mtd_list%% *}"; shown="the on-board SPI / MTD flash"
+	elif [[ "$target" == "ufs" ]]; then
+		local ufs_disk; ufs_disk="$(partitioner_ufs_flash_target)"
+		[[ -n "$ufs_disk" ]] \
+			|| { echo "armbian-install bootloader: no UFS u-boot target on this board (needs write_uboot_platform_ufs, a UFS boot LU and a general LU)" >&2; return "$INSTALL_EX_BOOTLOADER"; }
+		install_ufs_uboot_room "$ufs_disk" \
+			|| { echo "armbian-install bootloader: $(partitioner_ufs_no_room_msg "$ufs_disk")" >&2; return "$INSTALL_EX_USAGE"; }
+		ufs_boot="$(install_ufs_boot_lun "$ufs_disk")"
+		mode="ufs"; dev="/dev/$ufs_disk"; shown="the UFS ($ufs_boot and $dev)"
 	else
 		[[ "$(type -t write_uboot_platform)" == function ]] \
 			|| { echo "armbian-install bootloader: board has no write_uboot_platform hook" >&2; return "$INSTALL_EX_BOOTLOADER"; }
 		# Only whole SD/eMMC disks - u-boot is dd'd at fixed offsets, so a partition
 		# or a non-boot disk (NVMe/SATA/USB) would get its partition table clobbered.
 		[[ "$target" =~ ^/dev/mmcblk[0-9]+$ ]] \
-			|| { echo "armbian-install bootloader: '$target' is not an SD/eMMC whole device (expected /dev/mmcblkN or 'mtd')" >&2; return "$INSTALL_EX_USAGE"; }
+			|| { echo "armbian-install bootloader: '$target' is not an SD/eMMC whole device (expected /dev/mmcblkN, 'mtd' or 'ufs')" >&2; return "$INSTALL_EX_USAGE"; }
 		[[ -b "$target" ]] || { echo "armbian-install bootloader: '$target' is not a block device" >&2; return "$INSTALL_EX_USAGE"; }
 		mode="sd"; dev="$target"; shown="$target"
 	fi
@@ -583,7 +873,7 @@ partitioner_cli_flash() {
 	fi
 
 	echo "Writing $bl to $shown..."
-	install_write_bootloader "$mode" "$dev" "/" "${DIR:-/usr/lib/u-boot}" "$mtd_list"
+	install_write_bootloader "$mode" "$dev" "/" "${DIR:-/usr/lib/u-boot}" "$mtd_list" "$ufs_boot"
 	local rc=$?
 	[[ "$rc" == 0 ]] && echo "Done." || echo "Failed (code $rc). See ${INSTALL_LOG:-install log}." >&2
 	return "$rc"
@@ -596,14 +886,16 @@ partitioner_api() {
 	local what="$1"; shift
 	case "$what" in
 		detect)
+			install_ufs_unprovisioned && echo "armbian-install: $(partitioner_ufs_blank_msg)" >&2
 			install_detect_targets "$(partitioner_root_disk)" ;;
 		plan)
-			local target="" boot="" fs="ext4"
+			local target="" boot="" fs="ext4" crypt=0
 			while [[ $# -gt 0 ]]; do
 				case "$1" in
 					--target) target="$2"; shift 2 ;;
 					--boot)   boot="$2";   shift 2 ;;
 					--fs)     fs="$2";     shift 2 ;;
+					--encrypt) crypt=1;    shift ;;
 					*) shift ;;
 				esac
 			done
@@ -613,7 +905,7 @@ partitioner_api() {
 				sec="$(cat "/sys/block/$(basename "$target")/queue/physical_block_size" 2>/dev/null || echo 512)"
 			fi
 			[[ "$boot" == uefi ]] && uefi=1
-			install_plan_layout "$boot" "$fs" "$uefi" "$cap" "$sec" 0 ;;
+			install_plan_layout "$boot" "$fs" "$uefi" "$cap" "$sec" 0 "" "$crypt" ;;
 		*)
 			echo "usage: armbian-install --api {detect|plan}" >&2; return "$INSTALL_EX_USAGE" ;;
 	esac
@@ -639,14 +931,36 @@ partitioner_help() {
 	                         whose bootloader loads /boot from that disk
 	                         (BOOTLOADER_BOOTS_FROM) - current media untouched
 	    --fs     ext4 | btrfs | f2fs
-	    --size   GiB for Armbian (uefi-dualboot only; shrinks Windows)
+	    --size   GiB for Armbian (uefi-dualboot only): free space first,
+	             then space from shrinking Windows
+	    --replace <partition>[,<partition>...]
+	             uefi-dualboot only: install in place of these adjacent
+	             partitions of another Linux install (erased); Windows is
+	             not changed
 	    --yes    required to actually modify the target
+
+	Encrypted root (LUKS), as the build framework's CRYPTROOT_* switches.
+	/boot stays on its own unencrypted partition. Not with sd.
+	    --encrypt                 CRYPTROOT_ENABLE=yes
+	    --passphrase-file <file>  CRYPTROOT_PASSPHRASE; asked when not given
+	    --autounlock              CRYPTROOT_AUTOUNLOCK=yes: a new keyfile in the
+	                              initramfs unlocks the root; no passphrase
+	    --ssh-unlock              CRYPTROOT_SSH_UNLOCK=yes: dropbear in the initramfs
+	    --ssh-unlock-port <port>  CRYPTROOT_SSH_UNLOCK_PORT (default 2022)
+	    --ssh-unlock-keys <file>  CRYPTROOT_SSH_UNLOCK_KEYS (default /root/.ssh/authorized_keys)
+	    --mapper <name>           CRYPTROOT_MAPPER (default armbian-root)
+	    --luks-params "<opts>"    CRYPTROOT_PARAMETERS (default --pbkdf pbkdf2)
+
+	Encrypted NVMe install, passphrase asked:
+	  armbian-install --target /dev/nvme0n1 --boot spi --fs ext4 --encrypt --yes
 
 	Dual-boot with Windows 10/11 (UEFI):
 	  armbian-install --target /dev/sdX --boot uefi-dualboot --fs ext4 --size 32 --yes
+	  armbian-install --target /dev/nvme0n1 --boot uefi-dualboot --fs btrfs --replace /dev/nvme0n1p5 --encrypt --yes
 
 	Flash the bootloader (u-boot) only - no partitioning, no rootfs:
 	  armbian-install bootloader --target mtd --yes            # to SPI/MTD
+	  armbian-install bootloader --target ufs --yes            # to the UFS boot LU
 	  armbian-install bootloader --target /dev/mmcblk1 --yes   # to SD/eMMC
 	    writes the running system's u-boot; the interactive TUI offers it too
 

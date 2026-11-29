@@ -120,8 +120,8 @@ _extlinux_fixture() {
 }
 
 @test "extlinux: btrfs root also gets rootflags=subvol=@" {
-	# armbianEnv boards get this from boot.cmd; extlinux boards never run it, so
-	# without it a btrfs install mounts the wrong subvolume.
+	# It names the root subvolume @ that install_make_filesystems creates.
+	# armbianEnv boards mount @ as the default subvolume.
 	f="$TMP/extlinux.conf"; _extlinux_fixture "$f"
 	install_rewrite_extlinux "$f" "UUID=new-uuid" btrfs
 	grep -q 'rootflags=subvol=@' "$f"
@@ -401,6 +401,56 @@ _extlinux_fixture() {
 	unset -f write_uboot_platform_mtd write_uboot_platform_ufs write_uboot_platform
 }
 
+@test "bootloader write: mtd passes the image for the install target" {
+	write_uboot_platform_mtd() { echo "args=$#:${5:-}"; }
+	local dir="$TMP/uboot"; mkdir -p "$dir"; touch "$dir/spi.bin" "$dir/spi-sata.bin"
+	BOOTLOADER_MTD_IMAGE="spi.bin" BOOTLOADER_MTD_IMAGE_SATA="spi-sata.bin"
+	_install_rootfs_tran() { echo nvme; }
+	run install_write_bootloader mtd /dev/mtdblock0 "$TMP" "$dir" mtdblock0
+	[ "$output" = "args=5:$dir/spi.bin" ]
+	_install_rootfs_tran() { echo sata; }
+	run install_write_bootloader mtd /dev/mtdblock0 "$TMP" "$dir" mtdblock0
+	[ "$output" = "args=5:$dir/spi-sata.bin" ]
+	_install_rootfs_tran() { echo ata; }
+	run install_write_bootloader mtd /dev/mtdblock0 "$TMP" "$dir" mtdblock0
+	[ "$output" = "args=5:$dir/spi-sata.bin" ]
+	_install_rootfs_tran() { echo usb; }
+	run install_write_bootloader mtd /dev/mtdblock0 "$TMP" "$dir" mtdblock0
+	[ "$output" = "args=5:$dir/spi.bin" ]
+	# The image follows the disk that holds /boot, not /.
+	mkdir -p "$TMP/boot"
+	_install_rootfs_tran() { [[ "$1" == "$TMP/boot" ]] && echo sata || echo nvme; }
+	run install_write_bootloader mtd /dev/mtdblock0 "$TMP" "$dir" mtdblock0
+	[ "$output" = "args=5:$dir/spi-sata.bin" ]
+	rmdir "$TMP/boot"
+	# An unknown transport writes the default image.
+	_install_rootfs_tran() { :; }
+	run install_write_bootloader mtd /dev/mtdblock0 "$TMP" "$dir" mtdblock0
+	[ "$output" = "args=5:$dir/spi.bin" ]
+	# A declared image missing from the package fails before the writer runs.
+	rm "$dir/spi-sata.bin"
+	_install_rootfs_tran() { echo sata; }
+	run install_write_bootloader mtd /dev/mtdblock0 "$TMP" "$dir" mtdblock0
+	[ "$status" -eq "$INSTALL_EX_BOOTLOADER" ] && [ -z "$output" ]
+	# A board without a declared image keeps the 4-argument call.
+	unset BOOTLOADER_MTD_IMAGE BOOTLOADER_MTD_IMAGE_SATA
+	run install_write_bootloader mtd /dev/mtdblock0 "$TMP" "$dir" mtdblock0
+	[ "$output" = "args=4:" ]
+	unset -f write_uboot_platform_mtd _install_rootfs_tran
+}
+
+@test "bootloader write: rootfs transport walks up through LUKS and LVM" {
+	# lsblk -rnso lists the root device first, then its parents. Only the disk has a transport.
+	findmnt() { echo /dev/mapper/vg-root; }
+	lsblk() { printf '\n\nsata\n'; }
+	run _install_rootfs_tran /
+	[ "$output" = "sata" ]
+	lsblk() { printf '\n\n'; }
+	run _install_rootfs_tran /
+	[ "$status" -eq 0 ] && [ -z "$output" ]
+	unset -f findmnt lsblk
+}
+
 @test "bootloader available: native needs Raspberry Pi-style firmware" {
 	# native writes a plain FAT32 boot partition only the board's own firmware
 	# reads; on anything else the target would never boot, so it must report
@@ -535,25 +585,188 @@ _extlinux_fixture() {
 # --- sd mode: map current /boot into the target (mount + bind) ---------------
 
 @test "map current boot: dedicated /boot partition mounts straight at /boot" {
-	findmnt() { case "$3" in /boot) case "$2" in SOURCE) echo /dev/mmcblk1p1 ;; FSTYPE) echo vfat ;; esac ;; esac; }
+	findmnt() { case "${@: -1}" in /boot) case "$*" in *SOURCE*) echo /dev/mmcblk1p1 ;; *FSTYPE*) echo vfat ;; *FSROOT*) echo / ;; esac ;; esac; }
 	install_uuid() { echo "UUID=bootpart"; }
 	f="$TMP/fstab"; : >"$f"; mp="$TMP/target"; mkdir -p "$mp"
 	run install_map_current_boot "$f" "$mp"
 	[ "$status" -eq 0 ]
 	grep -qE '^UUID=bootpart	/boot	vfat	defaults,nofail' "$f"
 	# straight mount, no bind indirection
-	! grep -q 'boot-media' "$f"
+	! grep -qE 'boot-media|subvol=' "$f"
 }
 
-@test "map current boot: /boot dir on root partition uses mount + bind" {
-	findmnt() { case "$3" in /boot) return 1 ;; /) case "$2" in SOURCE) echo /dev/mmcblk1p1 ;; FSTYPE) echo ext4 ;; esac ;; esac; }
-	install_uuid() { echo "UUID=rootpart"; }
+@test "map current boot: dedicated btrfs /boot subvolume mounts that subvolume at /boot" {
+	# Like findmnt: a subvolume gets a [/@boot] suffix unless --nofsroot is given.
+	findmnt() {
+		case "${@: -1}" in
+			/boot) case "$*" in
+				*--nofsroot*) echo /dev/mmcblk0p1 ;;
+				*SOURCE*) echo '/dev/mmcblk0p1[/@boot]' ;;
+				*FSTYPE*) echo btrfs ;;
+				*FSROOT*) echo /@boot ;;
+				*OPTIONS*) echo rw,relatime,subvolid=257,subvol=/@boot ;;
+			esac ;;
+		esac
+	}
+	# Like blkid: only the bare device resolves.
+	install_uuid() { [ "$1" = /dev/mmcblk0p1 ] && echo "UUID=bootpart"; }
+	install_btrfs_default_id() { [ "$1" = /boot ] && echo 5; }
 	f="$TMP/fstab"; : >"$f"; mp="$TMP/target"; mkdir -p "$mp"
 	run install_map_current_boot "$f" "$mp"
 	[ "$status" -eq 0 ]
-	grep -qE '^UUID=rootpart	/media/boot-media	ext4	defaults,nofail' "$f"
+	grep -qE '^UUID=bootpart	/boot	btrfs	defaults,nofail,subvol=/@boot	0	2$' "$f"
+	! grep -q 'boot-media' "$f"
+}
+
+@test "map current boot: dedicated btrfs /boot in the default subvolume mounts without subvol=" {
+	findmnt() { case "${@: -1}" in /boot) case "$*" in *SOURCE*) echo /dev/mmcblk0p1 ;; *FSTYPE*) echo btrfs ;; *FSROOT*) echo /@boot ;; *OPTIONS*) echo rw,relatime,subvolid=257,subvol=/@boot ;; esac ;; esac; }
+	install_uuid() { echo "UUID=bootpart"; }
+	install_btrfs_default_id() { [ "$1" = /boot ] && echo 257; }
+	f="$TMP/fstab"; : >"$f"; mp="$TMP/target"; mkdir -p "$mp"
+	run install_map_current_boot "$f" "$mp"
+	[ "$status" -eq 0 ]
+	grep -qE '^UUID=bootpart	/boot	btrfs	defaults,nofail	0	2$' "$f"
+}
+
+@test "map current boot: /boot dir on root partition uses mount + bind" {
+	findmnt() { case "${@: -1}" in /boot) return 1 ;; /) case "$*" in *SOURCE*) echo /dev/mmcblk1p1 ;; *FSTYPE*) echo ext4 ;; *FSROOT*) echo / ;; esac ;; esac; }
+	install_uuid() { [ "$1" = /dev/mmcblk1p1 ] && echo "UUID=rootpart"; }
+	f="$TMP/fstab"; : >"$f"; mp="$TMP/target"; mkdir -p "$mp"
+	run install_map_current_boot "$f" "$mp"
+	[ "$status" -eq 0 ]
+	grep -qE '^UUID=rootpart	/media/boot-media	ext4	defaults,nofail	0	2$' "$f"
 	grep -qE '^/media/boot-media/boot	/boot	none	bind,nofail' "$f"
 	[ -d "$mp/media/boot-media" ]
+	! grep -q 'subvol=' "$f"
+}
+
+@test "map current boot: btrfs root in subvolume @ (Turris medkit) mounts @ and binds its /boot" {
+	# Like findmnt: a subvolume gets a [/@] suffix unless --nofsroot is given.
+	findmnt() {
+		case "${@: -1}" in
+			/boot) return 1 ;;
+			/) case "$*" in
+				*--nofsroot*) echo /dev/mmcblk0p1 ;;
+				*SOURCE*) echo '/dev/mmcblk0p1[/@]' ;;
+				*FSTYPE*) echo btrfs ;;
+				*FSROOT*) echo /@ ;;
+				*OPTIONS*) echo rw,relatime,subvolid=256,subvol=/@ ;;
+			esac ;;
+		esac
+	}
+	# Like blkid: only the bare device resolves.
+	install_uuid() { [ "$1" = /dev/mmcblk0p1 ] && echo "UUID=medkit"; }
+	# The rescue system leaves the top level as the default.
+	install_btrfs_default_id() { [ "$1" = / ] && echo 5; }
+	f="$TMP/fstab"; : >"$f"; mp="$TMP/target"; mkdir -p "$mp"
+	run install_map_current_boot "$f" "$mp"
+	[ "$status" -eq 0 ]
+	grep -qE '^UUID=medkit	/media/boot-media	btrfs	defaults,nofail,subvol=/@	0	2$' "$f"
+	grep -qE '^/media/boot-media/boot	/boot	none	bind,nofail' "$f"
+	[ -d "$mp/media/boot-media" ]
+}
+
+@test "map current boot: btrfs root in the default subvolume mounts without subvol=" {
+	findmnt() { case "${@: -1}" in /boot) return 1 ;; /) case "$*" in *SOURCE*) echo /dev/mmcblk0p1 ;; *FSTYPE*) echo btrfs ;; *FSROOT*) echo /@ ;; *OPTIONS*) echo rw,relatime,subvolid=256,subvol=/@ ;; esac ;; esac; }
+	install_uuid() { echo "UUID=rootpart"; }
+	install_btrfs_default_id() { [ "$1" = / ] && echo 256; }
+	f="$TMP/fstab"; : >"$f"; mp="$TMP/target"; mkdir -p "$mp"
+	run install_map_current_boot "$f" "$mp"
+	[ "$status" -eq 0 ]
+	grep -qE '^UUID=rootpart	/media/boot-media	btrfs	defaults,nofail	0	2$' "$f"
+}
+
+@test "map current boot: btrfs root without btrfs-progs keeps subvol=" {
+	findmnt() { case "${@: -1}" in /boot) return 1 ;; /) case "$*" in *SOURCE*) echo /dev/mmcblk0p1 ;; *FSTYPE*) echo btrfs ;; *FSROOT*) echo /@ ;; *OPTIONS*) echo rw,relatime,subvolid=256,subvol=/@ ;; esac ;; esac; }
+	install_uuid() { echo "UUID=rootpart"; }
+	install_btrfs_default_id() { return 1; }
+	f="$TMP/fstab"; : >"$f"; mp="$TMP/target"; mkdir -p "$mp"
+	run install_map_current_boot "$f" "$mp"
+	[ "$status" -eq 0 ]
+	grep -qE '^UUID=rootpart	/media/boot-media	btrfs	defaults,nofail,subvol=/@	0	2$' "$f"
+}
+
+@test "map current boot: btrfs root at the top level mounts subvol=/, not the default subvolume" {
+	findmnt() { case "${@: -1}" in /boot) return 1 ;; /) case "$*" in *SOURCE*) echo /dev/sda2 ;; *FSTYPE*) echo btrfs ;; *FSROOT*) echo / ;; *OPTIONS*) echo rw,relatime,subvolid=5,subvol=/ ;; esac ;; esac; }
+	install_uuid() { [ "$1" = /dev/sda2 ] && echo "UUID=rootpart"; }
+	install_btrfs_default_id() { echo 256; }
+	f="$TMP/fstab"; : >"$f"; mp="$TMP/target"; mkdir -p "$mp"
+	run install_map_current_boot "$f" "$mp"
+	[ "$status" -eq 0 ]
+	grep -qE '^UUID=rootpart	/media/boot-media	btrfs	defaults,nofail,subvol=/	0	2$' "$f"
+}
+
+@test "map current boot: btrfs root at the top level, the default, mounts without subvol=" {
+	findmnt() { case "${@: -1}" in /boot) return 1 ;; /) case "$*" in *SOURCE*) echo /dev/sda2 ;; *FSTYPE*) echo btrfs ;; *FSROOT*) echo / ;; *OPTIONS*) echo rw,relatime,subvolid=5,subvol=/ ;; esac ;; esac; }
+	install_uuid() { [ "$1" = /dev/sda2 ] && echo "UUID=rootpart"; }
+	install_btrfs_default_id() { echo 5; }
+	f="$TMP/fstab"; : >"$f"; mp="$TMP/target"; mkdir -p "$mp"
+	run install_map_current_boot "$f" "$mp"
+	[ "$status" -eq 0 ]
+	grep -qE '^UUID=rootpart	/media/boot-media	btrfs	defaults,nofail	0	2$' "$f"
+}
+
+@test "btrfs default id: reads the ID that btrfs subvolume get-default prints" {
+	btrfs() { [ "$*" = "subvolume get-default /" ] && echo "$printed"; }
+	local printed
+	printed='ID 5 (FS_TREE)'; run install_btrfs_default_id /; [ "$status" -eq 0 ]; [ "$output" = 5 ]
+	printed='ID 256 gen 9 top level 5 path @'; run install_btrfs_default_id /; [ "$status" -eq 0 ]; [ "$output" = 256 ]
+	printed='ERROR: not a btrfs filesystem'; run install_btrfs_default_id /; [ "$status" -ne 0 ]
+	btrfs() { return 1; }
+	run install_btrfs_default_id /; [ "$status" -ne 0 ]
+}
+
+@test "map current boot: refuses a btrfs root without FSROOT rather than mount the default subvolume" {
+	findmnt() { case "${@: -1}" in /boot) return 1 ;; /) case "$*" in *SOURCE*) echo /dev/sda2 ;; *FSTYPE*) echo btrfs ;; esac ;; esac; }
+	install_uuid() { [ "$1" = /dev/sda2 ] && echo "UUID=rootpart"; }
+	f="$TMP/fstab"; : >"$f"; mp="$TMP/target"; mkdir -p "$mp"
+	run install_map_current_boot "$f" "$mp"
+	[ "$status" -eq "$INSTALL_EX_BOOTCFG" ]
+	[ ! -s "$f" ]
+	[ ! -d "$mp/media/boot-media" ]
+}
+
+@test "map current boot: refuses a btrfs subvolume name that fstab cannot hold" {
+	# findmnt keeps spaces and commas, and prints control chars as \xNN.
+	findmnt() { case "${@: -1}" in /boot) return 1 ;; /) case "$*" in *SOURCE*) echo /dev/mmcblk0p1 ;; *FSTYPE*) echo btrfs ;; *FSROOT*) echo "$sv" ;; esac ;; esac; }
+	install_uuid() { echo "UUID=medkit"; }
+	local sv
+	for sv in '/my sub' '/a,b' '/t\x09ab' '/q"x' '/b\040z'; do
+		f="$TMP/fstab"; : >"$f"; mp="$TMP/target"; mkdir -p "$mp"
+		run install_map_current_boot "$f" "$mp"
+		[ "$status" -eq "$INSTALL_EX_BOOTCFG" ]
+		[ ! -s "$f" ]
+		[ ! -d "$mp/media/boot-media" ]
+	done
+}
+
+@test "map current boot: refuses a dedicated btrfs /boot subvolume name that fstab cannot hold" {
+	findmnt() { case "${@: -1}" in /boot) case "$*" in *SOURCE*) echo /dev/mmcblk0p1 ;; *FSTYPE*) echo btrfs ;; *FSROOT*) echo '/@boot x' ;; *OPTIONS*) echo 'rw,subvol=/@boot x' ;; esac ;; esac; }
+	install_uuid() { echo "UUID=bootpart"; }
+	f="$TMP/fstab"; : >"$f"; mp="$TMP/target"; mkdir -p "$mp"
+	run install_map_current_boot "$f" "$mp"
+	[ "$status" -eq "$INSTALL_EX_BOOTCFG" ]
+	[ ! -s "$f" ]
+}
+
+@test "map current boot: refuses a /boot that an earlier sd install bound from the old root" {
+	# ext4: findmnt shows the bound directory as FSROOT.
+	findmnt() { case "${@: -1}" in /boot) case "$*" in *SOURCE*) echo /dev/mmcblk0p1 ;; *FSTYPE*) echo ext4 ;; *FSROOT*) echo /boot ;; *OPTIONS*) echo rw,relatime ;; esac ;; esac; }
+	install_uuid() { echo "UUID=oldroot"; }
+	f="$TMP/fstab"; : >"$f"; mp="$TMP/target"; mkdir -p "$mp"
+	run install_map_current_boot "$f" "$mp"
+	[ "$status" -eq "$INSTALL_EX_BOOTCFG" ]
+	[ ! -s "$f" ]
+}
+
+@test "map current boot: refuses a /boot bound from a directory in a btrfs subvolume" {
+	# subvol= names the subvolume @, FSROOT the directory /@/boot in it.
+	findmnt() { case "${@: -1}" in /boot) case "$*" in *SOURCE*) echo /dev/mmcblk0p1 ;; *FSTYPE*) echo btrfs ;; *FSROOT*) echo /@/boot ;; *OPTIONS*) echo rw,relatime,subvolid=256,subvol=/@ ;; esac ;; esac; }
+	install_uuid() { echo "UUID=oldroot"; }
+	f="$TMP/fstab"; : >"$f"; mp="$TMP/target"; mkdir -p "$mp"
+	run install_map_current_boot "$f" "$mp"
+	[ "$status" -eq "$INSTALL_EX_BOOTCFG" ]
+	[ ! -s "$f" ]
 }
 
 # --- Raspberry Pi-style boot (native firmware, static cmdline.txt) -----------

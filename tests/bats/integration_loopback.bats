@@ -24,6 +24,14 @@ setup() {
 }
 
 teardown() {
+	local d
+	# A failed crypt test can leave its mapping open, which keeps the loop busy.
+	mountpoint -q "$BATS_TEST_TMPDIR/top" 2>/dev/null && umount "$BATS_TEST_TMPDIR/top"
+	[[ -n "${INSTALL_CRYPT_OPEN:-}" && -e "/dev/mapper/$INSTALL_CRYPT_OPEN" ]] && cryptsetup close "$INSTALL_CRYPT_OPEN"
+	# Unmount first, or losetup -d leaves a busy loop.
+	for d in nr/boot nr/media/boot-media cur/boot old cur top; do
+		mountpoint -q "$BATS_TEST_TMPDIR/$d" 2>/dev/null && umount "$BATS_TEST_TMPDIR/$d"
+	done
 	[[ -n "${LOOP:-}" ]] && losetup -d "$LOOP" 2>/dev/null || true
 }
 
@@ -136,6 +144,24 @@ _ptable() { sfdisk -d "$LOOP" 2>/dev/null; }
 	_ptable | grep -qE "^${LOOP}p1 : start= *32768, size= *1048576,"
 }
 
+@test "loopback: ufs plan on 4KiB sectors keeps u-boot.itb at 8MiB out of the rootfs" {
+	# UFS LUNs use 4KiB logical blocks and write_uboot_platform_ufs puts u-boot.itb
+	# at 8MiB of the same general LUN. A 1MiB start put it in the ext4 inode tables.
+	losetup -d "$LOOP"
+	LOOP="$(losetup -f --show -P -b 4096 "$IMG")"
+	local plan; plan="$(install_plan_layout ufs ext4 0 $((8*1024*1024*1024)) 4096 0)"
+	run install_apply_partitions "$LOOP" "$plan"
+	[ "$status" -eq 0 ]
+	[ -b "${LOOP}p1" ]
+	# 16MiB in 4KiB sectors
+	_ptable | grep -qE "^${LOOP}p1 : start= *4096,"
+	# mkfs with eager inode table init zeroes every metadata block of p1; the
+	# bootloader marker must survive it
+	printf 'UBOOT' | dd of="$LOOP" bs=4096 seek=2048 conv=notrunc status=none
+	mkfs.ext4 -qF -E lazy_itable_init=0 "${LOOP}p1"
+	[ "$(dd if="$LOOP" bs=4096 skip=2048 count=1 status=none | head -c 5)" = "UBOOT" ]
+}
+
 @test "loopback: apply_partitions echoes role->device for each partition" {
 	local plan; plan="$(install_plan_layout uefi ext4 1 $((8*1024*1024*1024)) 512 0)"
 	run install_apply_partitions "$LOOP" "$plan"
@@ -159,6 +185,23 @@ root ${LOOP}p2 ext4"
 	install_gen_fstab "$ru" ext4 >"$fstab"
 	run install_verify_fstab "$fstab"
 	[ "$status" -eq 0 ]
+}
+
+@test "loopback: make_filesystems gives a btrfs root the default subvolume @ that fstab names" {
+	command -v mkfs.btrfs >/dev/null || skip "btrfs-progs not available"
+	install_fs_kernel_supported btrfs || skip "kernel has no btrfs"
+	run install_make_filesystems "root $LOOP btrfs"
+	[ "$status" -eq 0 ]
+	local top="$BATS_TEST_TMPDIR/top" opts
+	mkdir -p "$top"
+	# A plain mount, as the installer does before the rsync, gives @.
+	mount "$LOOP" "$top"
+	[ "$(findmnt -no FSROOT "$top")" = /@ ]
+	umount "$top"
+	# So does the root line of the generated fstab.
+	opts="$(install_gen_fstab UUID=x btrfs | awk '$2 == "/" {print $4}')"
+	mount -o "$opts" "$LOOP" "$top"
+	[ "$(findmnt -no FSROOT "$top")" = /@ ]
 }
 
 @test "loopback: bios msdos plan yields a single boot-flagged partition" {
@@ -190,4 +233,230 @@ root ${LOOP}p2 ext4"
 	run install_apply_partitions "$LOOP" "$plan"
 	[ "$status" -eq 0 ]
 	_ptable | grep -q '^label: gpt'
+}
+
+# sd scenario with a failing /boot mapping. Only the [ -b ] checks need the loop
+# device: every disk-touching step is stubbed.
+_sd_scenario_map_fails() {
+	install_sd_capable() { return 0; }
+	install_check_fs_tools() { return 0; }
+	install_fs_kernel_supported() { return 0; }
+	install_source_table_type() { echo msdos; }
+	install_apply_partitions() { echo "root $LOOP"; }
+	install_make_filesystems() { return 0; }
+	mktemp() { mkdir -p "$BATS_TEST_TMPDIR/mp"; echo "$BATS_TEST_TMPDIR/mp"; }
+	mount() { return 0; }
+	umount() { return 0; }
+	install_transfer_rootfs() { mkdir -p "$1/etc"; }
+	install_uuid() { echo UUID=new; }
+	install_map_current_boot() { return 1; }
+	: >"$BATS_TEST_TMPDIR/exclude.txt"
+	run install_run_scenario sd "$LOOP" ext4 "$BATS_TEST_TMPDIR/exclude.txt"
+}
+
+@test "loopback: sd scenario leaves the current boot env alone when mapping /boot fails" {
+	local env="$BATS_TEST_TMPDIR/armbianEnv.txt"
+	printf 'rootdev=UUID=old\n' >"$env"
+	install_rpi_style_boot() { return 1; }
+	install_sd_env_file() { echo "$env"; }
+	_sd_scenario_map_fails
+	[ "$status" -eq "$INSTALL_EX_BOOTCFG" ]
+	[ "$(cat "$env")" = "rootdev=UUID=old" ]
+}
+
+@test "loopback: sd scenario leaves the current cmdline.txt alone when mapping /boot fails" {
+	local fw="$BATS_TEST_TMPDIR/fw"
+	mkdir -p "$fw"; printf 'console=tty1 root=UUID=old rootwait\n' >"$fw/cmdline.txt"
+	install_rpi_style_boot() { return 0; }
+	install_boot_firmware_dir() { echo "$fw"; }
+	_sd_scenario_map_fails
+	[ "$status" -eq "$INSTALL_EX_BOOTCFG" ]
+	[ "$(cat "$fw/cmdline.txt")" = "console=tty1 root=UUID=old rootwait" ]
+}
+
+# btrfs on $LOOP with subvolumes @, @boot and the default @decoy. Each tree,
+# the top level too, has zImage and boot/zImage holding its name.
+_btrfs_layout() {
+	command -v mkfs.btrfs >/dev/null || skip "btrfs-progs not available"
+	install_fs_kernel_supported btrfs || skip "kernel has no btrfs"
+	local top="$BATS_TEST_TMPDIR/top" sv
+	mkfs.btrfs -q -f "$LOOP"
+	mkdir -p "$top"; mount "$LOOP" "$top"
+	mkdir -p "$top/boot"; echo top >"$top/boot/zImage"
+	for sv in @ @boot @decoy; do
+		btrfs subvolume create "$top/$sv"
+		mkdir -p "$top/$sv/boot"; echo "$sv" >"$top/$sv/zImage"; echo "$sv" >"$top/$sv/boot/zImage"
+	done
+	# A mount without subvol= now gives @decoy.
+	btrfs subvolume set-default "$top/@decoy"
+	umount "$top"
+}
+
+# Map /boot with real findmnt, btrfs and blkid, / and /boot redirected to $cur.
+# Then mount the generated lines under $nr, as the new root would at boot.
+_map_and_mount() {
+	cur="$BATS_TEST_TMPDIR/cur" nr="$BATS_TEST_TMPDIR/nr" fstab="$BATS_TEST_TMPDIR/fstab"
+	findmnt() { local t="${*: -1}"; case "$t" in /) t="$cur" ;; /boot) t="$cur/boot" ;; esac; command findmnt "${@:1:$#-1}" "$t"; }
+	btrfs() { local t="${*: -1}"; case "$t" in /) t="$cur" ;; /boot) t="$cur/boot" ;; esac; command btrfs "${@:1:$#-1}" "$t"; }
+	mkdir -p "$nr/boot"; : >"$fstab"
+	run install_map_current_boot "$fstab" "$nr"
+	[ "$status" -eq 0 ]
+	install_verify_fstab "$fstab"
+	# By device path, as loop devices may lack by-uuid links. Bind source under $nr.
+	sed -i -e "s|^UUID=[^[:space:]]*|$LOOP|" -e "s|^/media/boot-media/boot|$nr&|" "$fstab"
+	_mount_fstab
+}
+
+_mount_fstab() {
+	local tgt
+	while read -r _ tgt _; do
+		mount --fstab "$fstab" --target-prefix "$nr" "$tgt"
+	done <"$fstab"
+}
+
+# Options column of the generated line for <mount point>.
+_opts() { awk -v t="$1" '$2 == t {print $4}' "$fstab"; }
+
+@test "loopback: sd map of a btrfs root in @ mounts @, not the default subvolume" {
+	_btrfs_layout
+	mkdir -p "$BATS_TEST_TMPDIR/cur"; mount -o subvol=@ "$LOOP" "$BATS_TEST_TMPDIR/cur"
+	_map_and_mount
+	[ "$(_opts /media/boot-media)" = "defaults,nofail,subvol=/@" ]
+	[ "$(cat "$nr/boot/zImage")" = "@" ]
+}
+
+@test "loopback: sd map of a btrfs root in the default subvolume follows a later set-default" {
+	_btrfs_layout
+	local top="$BATS_TEST_TMPDIR/top"
+	mkdir -p "$BATS_TEST_TMPDIR/cur" "$top"; mount -o subvol=@ "$LOOP" "$BATS_TEST_TMPDIR/cur"
+	mount -o subvolid=5 "$LOOP" "$top"
+	btrfs subvolume set-default "$top/@"
+	_map_and_mount
+	[ "$(_opts /media/boot-media)" = "defaults,nofail" ]
+	[ "$(cat "$nr/boot/zImage")" = "@" ]
+	# Like U-Boot, the new root then reads /boot from the new default.
+	umount "$nr/boot" "$nr/media/boot-media"
+	btrfs subvolume set-default "$top/@decoy"
+	_mount_fstab
+	[ "$(cat "$nr/boot/zImage")" = "@decoy" ]
+}
+
+@test "loopback: sd map of a top-level btrfs root mounts subvol=/" {
+	_btrfs_layout
+	mkdir -p "$BATS_TEST_TMPDIR/cur"; mount -o subvolid=5 "$LOOP" "$BATS_TEST_TMPDIR/cur"
+	_map_and_mount
+	[ "$(_opts /media/boot-media)" = "defaults,nofail,subvol=/" ]
+	[ "$(cat "$nr/boot/zImage")" = "top" ]
+}
+
+@test "loopback: sd map of a btrfs /boot subvolume mounts it at /boot" {
+	_btrfs_layout
+	mkdir -p "$BATS_TEST_TMPDIR/cur"; mount -o subvol=@ "$LOOP" "$BATS_TEST_TMPDIR/cur"
+	mount -o subvol=@boot "$LOOP" "$BATS_TEST_TMPDIR/cur/boot"
+	_map_and_mount
+	[ "$(_opts /boot)" = "defaults,nofail,subvol=/@boot" ]
+	[ "$(wc -l <"$fstab")" -eq 1 ]
+	[ "$(cat "$nr/boot/zImage")" = "@boot" ]
+}
+
+@test "loopback: sd map refuses a /boot bound from the old root, as a second sd install sees it" {
+	_btrfs_layout
+	cur="$BATS_TEST_TMPDIR/cur" fstab="$BATS_TEST_TMPDIR/fstab"
+	mkdir -p "$BATS_TEST_TMPDIR/old" "$cur/boot"; mount -o subvol=@ "$LOOP" "$BATS_TEST_TMPDIR/old"
+	mount --bind "$BATS_TEST_TMPDIR/old/boot" "$cur/boot"
+	findmnt() { local t="${*: -1}"; case "$t" in /) t="$cur" ;; /boot) t="$cur/boot" ;; esac; command findmnt "${@:1:$#-1}" "$t"; }
+	: >"$fstab"
+	run install_map_current_boot "$fstab" "$BATS_TEST_TMPDIR/nr"
+	[ "$status" -eq "$INSTALL_EX_BOOTCFG" ]
+	[ ! -s "$fstab" ]
+}
+
+@test "loopback: sd map of an ext4 root binds its /boot without subvol=" {
+	mkfs.ext4 -qF "$LOOP"
+	mkdir -p "$BATS_TEST_TMPDIR/cur"; mount "$LOOP" "$BATS_TEST_TMPDIR/cur"
+	mkdir -p "$BATS_TEST_TMPDIR/cur/boot"; echo ext4 >"$BATS_TEST_TMPDIR/cur/boot/zImage"
+	_map_and_mount
+	[ "$(_opts /media/boot-media)" = "defaults,nofail" ]
+	[ "$(cat "$nr/boot/zImage")" = "ext4" ]
+}
+
+# --- encrypted root (LUKS) ---------------------------------------------------
+
+_crypt_setup() {
+	command -v cryptsetup >/dev/null || skip "cryptsetup not available"
+	CRYPTROOT_ENABLE=yes
+	CRYPTROOT_MAPPER="bats-root-$$"
+	INSTALL_CRYPT_OPEN="bats-crypt-$$"
+	# Fast key derivation: the test checks the layout, not the KDF.
+	CRYPTROOT_PARAMETERS="--type luks2 --pbkdf pbkdf2 --pbkdf-force-iterations 1000"
+	install_crypt_defaults
+	install_source_crypt_names() { :; }
+	ROOTFS="$BATS_TEST_TMPDIR/rootfs"
+	mkdir -p "$ROOTFS/etc/cryptsetup-initramfs" "$ROOTFS/etc/systemd/system/multi-user.target.wants"
+	: >"$ROOTFS/etc/crypttab"
+}
+
+_crypt_teardown() {
+	mountpoint -q "$BATS_TEST_TMPDIR/top" && umount "$BATS_TEST_TMPDIR/top"
+	[[ -e "/dev/mapper/${INSTALL_CRYPT_OPEN:-none}" ]] && cryptsetup close "$INSTALL_CRYPT_OPEN"
+	return 0
+}
+
+@test "loopback crypt: passphrase root - LUKS2, mkfs in the mapping, crypttab without a keyfile" {
+	_crypt_setup
+	CRYPTROOT_PASSPHRASE='bats pass'
+	local plan part; plan="$(install_plan_layout emmc ext4 0 $((8*1024*1024*1024)) 512 0 "" 1)"
+	install_apply_partitions "$LOOP" "$plan" >/dev/null
+	part="${LOOP}p2"
+	run install_crypt_format "$part" "$BATS_TEST_TMPDIR/key"
+	[ "$status" -eq 0 ] || { _crypt_teardown; false; }
+	[ "$(cryptsetup luksDump "$part" | awk '/^Version:/ { print $2 }')" = 2 ]
+	install_make_filesystems "root /dev/mapper/$INSTALL_CRYPT_OPEN ext4"
+	[ "$(blkid -s TYPE -o value "/dev/mapper/$INSTALL_CRYPT_OPEN")" = ext4 ]
+	# The passphrase opens it; no keyfile was written.
+	printf '%s' "$CRYPTROOT_PASSPHRASE" | cryptsetup open --test-passphrase --key-file - "$part"
+	[ ! -e "$BATS_TEST_TMPDIR/key" ]
+	run install_crypt_configure_target "$ROOTFS" "$part" ""
+	_crypt_teardown
+	[ "$status" -eq 0 ]
+	grep -qx "$CRYPTROOT_MAPPER UUID=$(blkid -s UUID -o value "$part") none luks,initramfs" "$ROOTFS/etc/crypttab"
+	[ ! -e "$ROOTFS/etc/rootfs.key" ]
+	grep -qx 'CRYPTSETUP=y' "$ROOTFS/etc/cryptsetup-initramfs/conf-hook"
+}
+
+@test "loopback crypt: autounlock - a new keyfile opens the root and lands in the target" {
+	_crypt_setup
+	CRYPTROOT_AUTOUNLOCK=yes
+	local plan part; plan="$(install_plan_layout uefi ext4 1 $((8*1024*1024*1024)) 512 0 "" 1)"
+	install_apply_partitions "$LOOP" "$plan" >/dev/null
+	part="${LOOP}p3"
+	run install_crypt_format "$part" "$BATS_TEST_TMPDIR/key"
+	[ "$status" -eq 0 ] || { _crypt_teardown; false; }
+	[ "$(stat -c %a "$BATS_TEST_TMPDIR/key")" = 600 ]
+	cryptsetup open --test-passphrase --key-file "$BATS_TEST_TMPDIR/key" "$part"
+	run install_crypt_configure_target "$ROOTFS" "$part" "$BATS_TEST_TMPDIR/key"
+	_crypt_teardown
+	[ "$status" -eq 0 ]
+	cmp -s "$BATS_TEST_TMPDIR/key" "$ROOTFS/etc/rootfs.key"
+	[ "$(stat -c %a "$ROOTFS/etc/rootfs.key")" = 600 ]
+	grep -qx "$CRYPTROOT_MAPPER UUID=$(blkid -s UUID -o value "$part") /etc/rootfs.key luks,initramfs" "$ROOTFS/etc/crypttab"
+	grep -qx 'KEYFILE_PATTERN=/etc/rootfs.key' "$ROOTFS/etc/cryptsetup-initramfs/conf-hook"
+	grep -qx 'UMASK=0077' "$ROOTFS/etc/initramfs-tools/conf.d/key-umask.conf"
+}
+
+@test "crypt target: a copy of an encrypted system loses its crypt entries and image key" {
+	ROOTFS="$BATS_TEST_TMPDIR/rootfs"
+	mkdir -p "$ROOTFS/etc/cryptsetup-initramfs" "$ROOTFS/etc/systemd/system/multi-user.target.wants"
+	printf 'armbian-root UUID=1111 /etc/rootfs.key luks\ndata UUID=2222 none luks\n' >"$ROOTFS/etc/crypttab"
+	echo key >"$ROOTFS/etc/rootfs.key"
+	printf 'CRYPTSETUP=y\nKEYFILE_PATTERN=/etc/rootfs.key\n' >"$ROOTFS/etc/cryptsetup-initramfs/conf-hook"
+	ln -s /lib/systemd/system/armbian-luks-rekey.service "$ROOTFS/etc/systemd/system/multi-user.target.wants/armbian-luks-rekey.service"
+	install_source_crypt_names() { echo armbian-root; }
+	CRYPTROOT_ENABLE=no
+	run install_crypt_configure_target "$ROOTFS" "" ""
+	[ "$status" -eq 0 ]
+	[ "$(cat "$ROOTFS/etc/crypttab")" = "data UUID=2222 none luks" ]
+	[ ! -e "$ROOTFS/etc/rootfs.key" ]
+	[ ! -L "$ROOTFS/etc/systemd/system/multi-user.target.wants/armbian-luks-rekey.service" ]
+	! grep -q KEYFILE_PATTERN "$ROOTFS/etc/cryptsetup-initramfs/conf-hook"
 }

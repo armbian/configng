@@ -1,7 +1,7 @@
 name: mate
 description: "MATE - traditional GNOME 2 desktop"
 display_manager: lightdm
-status: supported
+status: community
 
 tiers:
   minimal:
@@ -78,11 +78,18 @@ releases:
     # Debian 14 — pipewire replaces pulseaudio (same as trixie).
     architectures: [arm64, amd64, armhf, riscv64]
     packages:
+      # evince is not in forky. papers replaces it.
+      - papers
+      # Debian renamed network-manager-gnome.
+      - network-manager-applet
+      - nm-connection-editor
       - accountsservice
       - pipewire-audio
       - pipewire-pulse
       - wireplumber
     packages_remove:
+      - evince
+      - network-manager-gnome
       - pulseaudio
       - pulseaudio-module-bluetooth
 
@@ -91,12 +98,14 @@ releases:
     # Includes loong64, which is a sid-only Armbian arch.
     architectures: [arm64, amd64, armhf, riscv64, loong64]
     packages:
+      - network-manager-applet
+      - nm-connection-editor
       - accountsservice
-      - libu2f-udev
       - pipewire-audio
       - pipewire-pulse
       - wireplumber
     packages_remove:
+      - network-manager-gnome
       - pulseaudio
       - pulseaudio-module-bluetooth
 

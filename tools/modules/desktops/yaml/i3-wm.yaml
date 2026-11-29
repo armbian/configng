@@ -1,7 +1,7 @@
 name: i3-wm
 description: "i3 - lightweight tiling window manager"
 display_manager: lightdm
-status: supported
+status: community
 
 tiers:
   minimal:
@@ -43,6 +43,8 @@ releases:
   trixie:
     architectures: [arm64, amd64, armhf, riscv64]
     packages:
+      # The applet needs a polkit agent. Name one, else apt picks cinnamon.
+      - mate-polkit
       - accountsservice
       - libu2f-udev
       - pipewire-audio
@@ -63,11 +65,17 @@ releases:
     # Debian 14 — pipewire replaces pulseaudio (same as trixie).
     architectures: [arm64, amd64, armhf, riscv64]
     packages:
+      # The applet needs a polkit agent. Name one, else apt picks cinnamon.
+      - mate-polkit
+      # Debian renamed network-manager-gnome.
+      - network-manager-applet
+      - nm-connection-editor
       - accountsservice
       - pipewire-audio
       - pipewire-pulse
       - wireplumber
     packages_remove:
+      - network-manager-gnome
       - pulseaudio
       - pulseaudio-module-bluetooth
 
@@ -76,12 +84,16 @@ releases:
     # Includes loong64, which is a sid-only Armbian arch.
     architectures: [arm64, amd64, armhf, riscv64, loong64]
     packages:
+      # The applet needs a polkit agent. Name one, else apt picks cinnamon.
+      - mate-polkit
+      - network-manager-applet
+      - nm-connection-editor
       - accountsservice
-      - libu2f-udev
       - pipewire-audio
       - pipewire-pulse
       - wireplumber
     packages_remove:
+      - network-manager-gnome
       - pulseaudio
       - pulseaudio-module-bluetooth
 

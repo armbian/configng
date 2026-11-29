@@ -9,7 +9,10 @@ setup() {
 	INSTALL_LOG=/dev/null
 	write_uboot_platform() { :; }
 	partitioner_mtd_list() { :; }
+	install_ufs_boot_lun() { :; }
 	partitioner_emmc_device() { echo /dev/mmcblk0; }
+	install_disk_in_use() { return 1; }
+	pkg_update() { :; }
 	unset BOOTLOADER_BOOTS_FROM
 }
 
@@ -18,6 +21,72 @@ setup() {
 	[ "$status" -eq 0 ]
 	[[ " $output " == *" sd split-emmc "* ]]
 	[[ " $output " != *" standalone "* ]]
+}
+
+@test "menu: the install entry lists the kinds of disks found" {
+	partitioner_emmc_device() { echo /dev/mmcblk0; }
+	run partitioner_target_kinds "$(printf 'sda\tufs\t1\t4096\t-\tfalse\t-\nmmcblk1\tmmc\t1\t512\tmmc\tfalse\t-\nmmcblk0\tmmc\t1\t512\tmmc\tfalse\t-\nsdb\tusb\t1\t512\tusb\tfalse\t-\nsdc\tusb\t1\t512\tusb\tfalse\t-')"
+	[ "$output" = "UFS / SD / eMMC / USB" ]
+}
+
+@test "label: a UFS disk is named UFS next to its model" {
+	run partitioner_disk_label sda ufs 255894487040 - BWU3AKC46C256G
+	[[ "$output" == *"UFS BWU3AKC46C256G" ]]
+	run partitioner_disk_label sda ufs 255894487040 - -
+	[[ "$output" == *" ufs" ]]
+	run partitioner_disk_label sde usb 32010928128 usb "STORE N GO"
+	[[ "$output" == *"  STORE N GO" ]]
+}
+
+@test "modes: ufs needs the board UFS writer and a boot LU" {
+	run partitioner_modes_for ufs sda
+	[[ " $output " != *" ufs "* ]]
+	write_uboot_platform_ufs() { :; }
+	run partitioner_modes_for ufs sda
+	[[ " $output " != *" ufs "* ]]
+	install_ufs_boot_lun() { echo /dev/sdb; }
+	run partitioner_modes_for ufs sda
+	[[ " $output " == *" ufs "* ]]
+	[[ " $output " != *" sd "* ]]
+}
+
+@test "modes: UFS offers its own boot LU first, SPI/MTD second" {
+	write_uboot_platform_ufs() { :; }
+	write_uboot_platform_mtd() { :; }
+	install_ufs_boot_lun() { echo /dev/sdb; }
+	partitioner_mtd_list() { echo mtdblock0; }
+	run partitioner_modes_for ufs sda
+	[[ " $output " == *" ufs mtd "* ]]
+}
+
+@test "bootloader ufs: writes idblock to the boot LU and u-boot to the general LU" {
+	write_uboot_platform_ufs() { :; }
+	install_ufs_boot_lun() { echo /dev/sdb; }
+	install_ufs_luns() { printf 'sda general\nsdb boot-a\n'; }
+	install_ufs_uboot_room() { return 0; }
+	install_write_bootloader() { echo "write $1 $2 $6"; }
+	run partitioner_cli_flash --target ufs --yes
+	[ "$status" -eq 0 ]
+	[[ "$output" == *"write ufs /dev/sda /dev/sdb"* ]]
+}
+
+@test "bootloader ufs: refuses a UFS install made before the 16MiB reserve" {
+	write_uboot_platform_ufs() { :; }
+	install_ufs_boot_lun() { echo /dev/sdb; }
+	install_ufs_luns() { printf 'sda general\nsdb boot-a\n'; }
+	install_ufs_uboot_room() { return 1; }
+	install_write_bootloader() { echo "wrote"; }
+	run partitioner_cli_flash --target ufs --yes
+	[ "$status" -eq "$INSTALL_EX_USAGE" ]
+	[[ "$output" != *"wrote"* ]]
+	[[ "$output" == *"16MiB"* ]]
+}
+
+@test "bootloader ufs: no UFS writer means no ufs target" {
+	install_write_bootloader() { echo "wrote"; }
+	run partitioner_cli_flash --target ufs --yes
+	[ "$status" -eq "$INSTALL_EX_BOOTLOADER" ]
+	[[ "$output" != *"wrote"* ]]
 }
 
 @test "modes: standalone is offered first for a role the bootloader boots from" {
@@ -65,4 +134,375 @@ setup() {
 	run partitioner_cli_install --target "$dev" --boot standalone --fs ext4 --yes
 	[ "$status" -eq "$INSTALL_EX_TOOL" ]
 	[[ "$output" != *"--boot standalone needs a disk"* ]]
+}
+
+@test "modes: spi is offered first when BOOTLOADER_BOOTS_FROM is unset" {
+	partitioner_mtd_list() { echo "mtdblock0 mtd0:U-Boot"; }
+	run partitioner_modes_for nvme nvme0n1
+	[[ " $output " == *" spi sd split-emmc "* ]]
+}
+
+@test "modes: spi is not offered for a role missing from BOOTLOADER_BOOTS_FROM" {
+	partitioner_mtd_list() { echo "mtdblock0 mtd0:U-Boot"; }
+	BOOTLOADER_BOOTS_FROM="mmc"
+	local role
+	for role in nvme sata usb; do
+		run partitioner_modes_for "$role" sda
+		[[ " $output " != *" spi "* ]]
+		[[ " $output " == *" sd split-emmc "* ]]
+	done
+	BOOTLOADER_BOOTS_FROM="nvme usb"
+	run partitioner_modes_for nvme nvme0n1
+	[[ " $output " == *" spi standalone sd "* ]]
+	run partitioner_modes_for sata sda
+	[[ " $output " != *" spi "* ]]
+}
+
+@test "modes: spi for each BOOTLOADER_BOOTS_FROM and role" {
+	partitioner_mtd_list() { echo "mtdblock0 mtd0:U-Boot"; }
+	local list role want got
+	while IFS=: read -r list role want; do
+		BOOTLOADER_BOOTS_FROM="$list"
+		run partitioner_modes_for "$role" sda </dev/null
+		[[ " $output " == *" spi "* ]] && got=yes || got=no
+		[[ "$got" == "$want" ]] || { echo "BOOTLOADER_BOOTS_FROM='$list' $role: $output"; false; }
+	done <<-'EOF'
+	:nvme:yes
+	:sata:yes
+	:usb:yes
+	mmc:nvme:no
+	mmc:sata:no
+	mmc:usb:no
+	nvme usb:nvme:yes
+	nvme usb:sata:no
+	nvme usb:usb:yes
+	EOF
+	# Turris Omnia: the eMMC itself keeps both of its modes.
+	BOOTLOADER_BOOTS_FROM="mmc"
+	run partitioner_modes_for mmc mmcblk0
+	[[ " $output " == *" emmc sd "* ]]
+}
+
+@test "modes: an mtd writer keeps mtd offered whatever BOOTLOADER_BOOTS_FROM lists" {
+	partitioner_mtd_list() { echo "mtdblock0"; }
+	write_uboot_platform_mtd() { :; }
+	BOOTLOADER_BOOTS_FROM="mmc"
+	run partitioner_modes_for nvme nvme0n1
+	[[ " $output " == *" mtd sd split-emmc "* && " $output " != *" spi "* ]]
+}
+
+@test "cli: spi refuses a target the bootloader does not boot from" {
+	local dev
+	for dev in /dev/loop0 /dev/sda /dev/vda /dev/nvme0n1 /dev/mmcblk0 ""; do [[ -b "$dev" ]] && break; done
+	[[ -n "$dev" ]] || skip "no block device to point --target at"
+	partitioner_root_disk() { echo none; }
+	install_detect_targets() { printf '%s\tnvme\t0\t512\tnvme\t0\tdisk\n' "${dev#/dev/}"; }
+	partitioner_ensure_fs_tool() { return 1; }
+	install_run_scenario() { echo "scenario ran"; return 99; }
+	INSTALL_EXCLUDE="$BATS_TEST_TMPDIR/exclude"
+	: >"$INSTALL_EXCLUDE"
+	BOOTLOADER_BOOTS_FROM="mmc"
+	run partitioner_cli_install --target "$dev" --boot spi --fs ext4 --yes
+	[ "$status" -eq "$INSTALL_EX_USAGE" ]
+	[[ "$output" == *"--boot spi needs a disk"* ]]
+	[[ "$output" != *"scenario ran"* ]]
+}
+
+@test "cli: spi skips the gate when BOOTLOADER_BOOTS_FROM is unset" {
+	local dev
+	for dev in /dev/loop0 /dev/sda /dev/vda /dev/nvme0n1 /dev/mmcblk0 ""; do [[ -b "$dev" ]] && break; done
+	[[ -n "$dev" ]] || skip "no block device to point --target at"
+	partitioner_root_disk() { echo none; }
+	install_detect_targets() { :; }
+	partitioner_ensure_fs_tool() { return 1; }
+	install_run_scenario() { echo "scenario ran"; return 99; }
+	INSTALL_EXCLUDE="$BATS_TEST_TMPDIR/exclude"
+	: >"$INSTALL_EXCLUDE"
+	run partitioner_cli_install --target "$dev" --boot spi --fs ext4 --yes
+	[ "$status" -eq "$INSTALL_EX_TOOL" ]
+	[[ "$output" != *"needs a disk"* ]]
+}
+
+@test "cli: spi passes the gate for a target the bootloader boots from" {
+	local dev
+	for dev in /dev/loop0 /dev/sda /dev/vda /dev/nvme0n1 /dev/mmcblk0 ""; do [[ -b "$dev" ]] && break; done
+	[[ -n "$dev" ]] || skip "no block device to point --target at"
+	partitioner_root_disk() { echo none; }
+	install_detect_targets() { printf '%s\tnvme\t0\t512\tnvme\t0\tdisk\n' "${dev#/dev/}"; }
+	partitioner_ensure_fs_tool() { return 1; }
+	install_run_scenario() { echo "scenario ran"; return 99; }
+	INSTALL_EXCLUDE="$BATS_TEST_TMPDIR/exclude"
+	: >"$INSTALL_EXCLUDE"
+	BOOTLOADER_BOOTS_FROM="nvme usb"
+	run partitioner_cli_install --target "$dev" --boot spi --fs ext4 --yes
+	[ "$status" -eq "$INSTALL_EX_TOOL" ]
+	[[ "$output" != *"needs a disk"* ]]
+}
+
+@test "cli: spi passes the gate for a /dev/disk/by-id link to an allowed disk" {
+	local dev
+	for dev in /dev/loop0 /dev/sda /dev/vda /dev/nvme0n1 /dev/mmcblk0 ""; do [[ -b "$dev" ]] && break; done
+	[[ -n "$dev" ]] || skip "no block device to point --target at"
+	ln -s "$dev" "$BATS_TEST_TMPDIR/nvme-Example_SSD_1234"
+	partitioner_root_disk() { echo none; }
+	install_detect_targets() { printf '%s\tnvme\t0\t512\tnvme\t0\tdisk\n' "${dev#/dev/}"; }
+	partitioner_ensure_fs_tool() { return 1; }
+	install_run_scenario() { echo "scenario ran"; return 99; }
+	INSTALL_EXCLUDE="$BATS_TEST_TMPDIR/exclude"
+	: >"$INSTALL_EXCLUDE"
+	BOOTLOADER_BOOTS_FROM="nvme"
+	run partitioner_cli_install --target "$BATS_TEST_TMPDIR/nvme-Example_SSD_1234" --boot spi --fs ext4 --yes
+	[ "$status" -eq "$INSTALL_EX_TOOL" ]
+	[[ "$output" != *"needs a disk"* ]]
+}
+
+@test "cli: spi reports a failed target listing instead of 'not a target'" {
+	local dev
+	for dev in /dev/loop0 /dev/sda /dev/vda /dev/nvme0n1 /dev/mmcblk0 ""; do [[ -b "$dev" ]] && break; done
+	[[ -n "$dev" ]] || skip "no block device to point --target at"
+	partitioner_root_disk() { echo none; }
+	install_detect_targets() { return 3; }
+	partitioner_ensure_fs_tool() { return 1; }
+	install_run_scenario() { echo "scenario ran"; return 99; }
+	INSTALL_EXCLUDE="$BATS_TEST_TMPDIR/exclude"
+	: >"$INSTALL_EXCLUDE"
+	BOOTLOADER_BOOTS_FROM="nvme"
+	run partitioner_cli_install --target "$dev" --boot spi --fs ext4 --yes
+	[ "$status" -eq "$INSTALL_EX_NODEV" ]
+	[[ "$output" == *"could not list the install targets"* ]]
+	[[ "$output" != *"not a target"* ]]
+}
+
+@test "cli: stops when the target link points elsewhere after the package install" {
+	local dev
+	for dev in /dev/loop0 /dev/sda /dev/vda /dev/nvme0n1 /dev/mmcblk0 ""; do [[ -b "$dev" ]] && break; done
+	[[ -n "$dev" ]] || skip "no block device to point --target at"
+	ln -s "$dev" "$BATS_TEST_TMPDIR/nvme-Example_SSD_1234"
+	partitioner_root_disk() { echo none; }
+	install_detect_targets() { printf '%s\tnvme\t0\t512\tnvme\t0\tdisk\n' "${dev#/dev/}"; }
+	# The disk goes away while mkfs is installed, the link with it
+	partitioner_ensure_fs_tool() { rm -f "$BATS_TEST_TMPDIR/nvme-Example_SSD_1234"; return 0; }
+	install_run_scenario() { echo "scenario ran"; return 99; }
+	INSTALL_EXCLUDE="$BATS_TEST_TMPDIR/exclude"
+	: >"$INSTALL_EXCLUDE"
+	BOOTLOADER_BOOTS_FROM="nvme"
+	run partitioner_cli_install --target "$BATS_TEST_TMPDIR/nvme-Example_SSD_1234" --boot spi --fs ext4 --yes
+	[ "$status" -eq "$INSTALL_EX_NODEV" ]
+	[[ "$output" == *"no longer points at $dev"* ]]
+	[[ "$output" != *"scenario ran"* ]]
+}
+
+@test "modes: split-emmc is not offered when the eMMC has mounted filesystems" {
+	# Turris Omnia medkit: root on the eMMC, U-Boot in SPI NOR without an mtd hook.
+	install_disk_in_use() { [[ "$1" == /dev/mmcblk0 ]]; }
+	partitioner_mtd_list() { echo "mtd0:U-Boot"; }
+	BOOTLOADER_BOOTS_FROM="mmc"
+	run partitioner_modes_for nvme nvme0n1
+	[[ " $output " == *" sd "* && " $output " != *" spi "* && " $output " != *" split-emmc "* ]]
+	run partitioner_modes_for usb sda
+	[[ " $output " == *" sd "* && " $output " != *" spi "* && " $output " != *" split-emmc "* ]]
+}
+
+@test "modes: split-emmc stays offered when only the SD card is mounted" {
+	install_disk_in_use() { [[ "$1" == /dev/mmcblk1 ]]; }
+	run partitioner_modes_for nvme nvme0n1
+	[[ " $output " == *" sd split-emmc "* ]]
+}
+
+@test "cli: split-emmc refuses an eMMC with mounted filesystems" {
+	local dev
+	for dev in /dev/loop0 /dev/sda /dev/vda /dev/nvme0n1 ""; do [[ -b "$dev" ]] && break; done
+	[[ -n "$dev" ]] || skip "no block device to point --target at"
+	partitioner_emmc_device() { echo /dev/mmcblk9; }
+	install_disk_in_use() { [[ "$1" == /dev/mmcblk9 ]]; }
+	partitioner_ensure_fs_tool() { echo "fs tool installed"; return 0; }
+	install_run_split() { echo "split ran"; return 99; }
+	INSTALL_EXCLUDE="$BATS_TEST_TMPDIR/exclude"
+	: >"$INSTALL_EXCLUDE"
+	run partitioner_cli_install --target "$dev" --boot split-emmc --fs btrfs --yes
+	[ "$status" -eq "$INSTALL_EX_USAGE" ]
+	[[ "$output" == *"is in use"* ]]
+	[[ "$output" != *"fs tool installed"* ]]
+	[[ "$output" != *"split ran"* ]]
+}
+
+@test "cli: split-emmc passes the gate when nothing on the eMMC is mounted" {
+	local dev
+	for dev in /dev/loop0 /dev/sda /dev/vda /dev/nvme0n1 ""; do [[ -b "$dev" ]] && break; done
+	[[ -n "$dev" ]] || skip "no block device to point --target at"
+	partitioner_emmc_device() { echo /dev/mmcblk9; }
+	partitioner_ensure_fs_tool() { return 0; }
+	install_run_split() { echo "split ran"; return 99; }
+	INSTALL_EXCLUDE="$BATS_TEST_TMPDIR/exclude"
+	: >"$INSTALL_EXCLUDE"
+	run partitioner_cli_install --target "$dev" --boot split-emmc --fs ext4 --yes
+	[ "$status" -eq 99 ]
+	[[ "$output" == *"split ran"* ]]
+}
+
+@test "split: refuses a boot device with a mounted filesystem (e.g. the running /boot)" {
+	local -a devs=() d
+	for d in /dev/loop0 /dev/loop1 /dev/sda /dev/sdb /dev/vda /dev/vdb /dev/nvme0n1; do [[ -b "$d" ]] && devs+=("$d"); done
+	[[ ${#devs[@]} -ge 2 ]] || skip "needs two block devices"
+	install_disk_in_use() { [[ "$1" == "${devs[0]}" ]]; }
+	install_apply_partitions() { echo "$1" >>"$BATS_TEST_TMPDIR/partitioned"; }
+	INSTALL_LOG="$BATS_TEST_TMPDIR/log"
+	: >"$BATS_TEST_TMPDIR/exclude"
+	run install_run_split "${devs[0]}" "${devs[1]}" ext4 "$BATS_TEST_TMPDIR/exclude"
+	[ "$status" -eq "$INSTALL_EX_USAGE" ]
+	[ ! -e "$BATS_TEST_TMPDIR/partitioned" ]
+	grep -q "is in use" "$INSTALL_LOG"
+}
+
+@test "split: refuses a root device with a mounted filesystem" {
+	local -a devs=() d
+	for d in /dev/loop0 /dev/loop1 /dev/sda /dev/sdb /dev/vda /dev/vdb /dev/nvme0n1; do [[ -b "$d" ]] && devs+=("$d"); done
+	[[ ${#devs[@]} -ge 2 ]] || skip "needs two block devices"
+	install_disk_in_use() { [[ "$1" == "${devs[1]}" ]]; }
+	install_apply_partitions() { echo "$1" >>"$BATS_TEST_TMPDIR/partitioned"; }
+	INSTALL_LOG="$BATS_TEST_TMPDIR/log"
+	: >"$BATS_TEST_TMPDIR/exclude"
+	run install_run_split "${devs[0]}" "${devs[1]}" ext4 "$BATS_TEST_TMPDIR/exclude"
+	[ "$status" -eq "$INSTALL_EX_USAGE" ]
+	[ ! -e "$BATS_TEST_TMPDIR/partitioned" ]
+	grep -q "root device '${devs[1]}' is in use" "$INSTALL_LOG"
+}
+
+@test "scenario: refuses a target with a mounted filesystem (Turris Omnia medkit eMMC)" {
+	local dev
+	for dev in /dev/loop0 /dev/sda /dev/vda /dev/nvme0n1 /dev/mmcblk0 ""; do [[ -b "$dev" ]] && break; done
+	[[ -n "$dev" ]] || skip "no block device to point --target at"
+	install_disk_in_use() { [[ "$1" == "$dev" ]]; }
+	install_apply_partitions() { echo "$1" >>"$BATS_TEST_TMPDIR/partitioned"; }
+	INSTALL_LOG="$BATS_TEST_TMPDIR/log"
+	: >"$BATS_TEST_TMPDIR/exclude"
+	run install_run_scenario emmc "$dev" ext4 "$BATS_TEST_TMPDIR/exclude"
+	[ "$status" -eq "$INSTALL_EX_USAGE" ]
+	[ ! -e "$BATS_TEST_TMPDIR/partitioned" ]
+	grep -q "'$dev' is in use" "$INSTALL_LOG"
+}
+
+@test "cli: refuses a target with mounted filesystems before any other step" {
+	local dev
+	for dev in /dev/loop0 /dev/sda /dev/vda /dev/nvme0n1 /dev/mmcblk0 ""; do [[ -b "$dev" ]] && break; done
+	[[ -n "$dev" ]] || skip "no block device to point --target at"
+	install_disk_in_use() { [[ "$1" == "$dev" ]]; }
+	partitioner_ensure_fs_tool() { echo "fs tool ran"; return 0; }
+	install_run_scenario() { echo "scenario ran"; return 99; }
+	INSTALL_EXCLUDE="$BATS_TEST_TMPDIR/exclude"
+	: >"$INSTALL_EXCLUDE"
+	run partitioner_cli_install --target "$dev" --boot emmc --fs btrfs --yes
+	[ "$status" -eq "$INSTALL_EX_USAGE" ]
+	[[ "$output" == *"$dev is in use"* ]]
+	[[ "$output" != *"fs tool ran"* && "$output" != *"Installing"* && "$output" != *"scenario ran"* ]]
+}
+
+@test "tui: refuses a selected disk with mounted filesystems before the mode menu" {
+	partitioner_root_disk() { echo mmcblk0; }
+	install_detect_targets() { printf 'sda\tusb\t0\t512\tusb\t0\tstick\n'; }
+	install_disk_in_use() { [[ "$1" == /dev/sda ]]; }
+	dialog_menu() { echo sda; }
+	dialog_msgbox() { echo "$2"; }
+	# Runs in a command substitution, so it leaves a file, not output.
+	partitioner_modes_for() { : >"$BATS_TEST_TMPDIR/modes"; }
+	run partitioner_tui
+	[ "$status" -eq "$INSTALL_EX_USAGE" ]
+	[[ "$output" == *"/dev/sda is in use"* ]]
+	[ ! -e "$BATS_TEST_TMPDIR/modes" ]
+	install_disk_in_use() { return 1; }
+	run partitioner_tui
+	[ "$status" -eq "$INSTALL_EX_BOOTLOADER" ]
+	[ -e "$BATS_TEST_TMPDIR/modes" ]
+}
+
+@test "root disk: the findmnt fallback strips a btrfs subvolume suffix" {
+	blkid() { :; }
+	findmnt() { case "$*" in *live*) ;; *--nofsroot*) echo /dev/mmcblk0p1 ;; *) echo "/dev/mmcblk0p1[/@]" ;; esac; }
+	lsblk() { [[ "${*: -1}" == /dev/mmcblk0p1 ]] && echo mmcblk0; }
+	run partitioner_root_disk
+	[ "$output" = "mmcblk0" ]
+}
+
+@test "fs packages: btrfs installs btrfs-progs and armbian-snapshots together, without a question" {
+	command() { [[ "$1 $2" == "-v mkfs.btrfs" ]] && [[ -e "$BATS_TEST_TMPDIR/pkg" ]] && return 0; [[ "$2" == mkfs.* ]] && return 1; builtin command "$@"; }
+	dpkg() { [[ -e "$BATS_TEST_TMPDIR/pkg" ]] && echo "Status: install ok installed"; }
+	dialog_yesno() { echo asked >"$BATS_TEST_TMPDIR/asked"; return 1; }
+	dialog_infobox() { :; }
+	# The output of pkg_install goes to the log: leave a file.
+	pkg_install() { echo "$*" >"$BATS_TEST_TMPDIR/pkg"; }
+	run partitioner_ensure_fs_tool btrfs 1
+	[ "$status" -eq 0 ]
+	grep -qx "btrfs-progs armbian-snapshots" "$BATS_TEST_TMPDIR/pkg"
+	[ ! -e "$BATS_TEST_TMPDIR/asked" ]
+}
+
+@test "fs packages: btrfs installs only armbian-snapshots when mkfs.btrfs is there" {
+	command() { [[ "$1 $2" == "-v mkfs.btrfs" ]] && return 0; builtin command "$@"; }
+	dpkg() { [[ -e "$BATS_TEST_TMPDIR/pkg" ]] && echo "Status: install ok installed"; }
+	pkg_install() { echo "$*" >"$BATS_TEST_TMPDIR/pkg"; }
+	run partitioner_ensure_fs_tool btrfs 0
+	[ "$status" -eq 0 ]
+	grep -qx armbian-snapshots "$BATS_TEST_TMPDIR/pkg"
+}
+
+@test "fs packages: btrfs fails when armbian-snapshots does not install" {
+	command() { [[ "$1 $2" == "-v mkfs.btrfs" ]] && return 0; builtin command "$@"; }
+	dpkg() { :; }
+	pkg_install() { return 100; }
+	run partitioner_ensure_fs_tool btrfs 0
+	[ "$status" -ne 0 ]
+}
+
+@test "fs packages: nothing to install when all are there" {
+	command() { [[ "$2" == mkfs.* ]] && return 0; builtin command "$@"; }
+	dpkg() { echo "Status: install ok installed"; }
+	pkg_install() { echo "$*" >"$BATS_TEST_TMPDIR/pkg"; }
+	run partitioner_ensure_fs_tool btrfs 0
+	[ "$status" -eq 0 ]
+	run partitioner_ensure_fs_tool f2fs 0
+	[ "$status" -eq 0 ]
+	[ ! -e "$BATS_TEST_TMPDIR/pkg" ]
+}
+
+@test "fs packages: ext4 installs nothing" {
+	dpkg() { :; }
+	pkg_install() { echo "$*" >"$BATS_TEST_TMPDIR/pkg"; }
+	run partitioner_ensure_fs_tool ext4 0
+	[ ! -e "$BATS_TEST_TMPDIR/pkg" ]
+}
+
+@test "fs packages: a half-configured armbian-snapshots counts as missing" {
+	command() { [[ "$1 $2" == "-v mkfs.btrfs" ]] && return 0; builtin command "$@"; }
+	dpkg() { echo "Status: install ok half-configured"; }
+	pkg_install() { return 0; }
+	run partitioner_ensure_fs_tool btrfs 0
+	[ "$status" -ne 0 ]
+}
+
+@test "fs packages: the package lists are refreshed before the install" {
+	command() { [[ "$1 $2" == "-v mkfs.btrfs" ]] && return 0; builtin command "$@"; }
+	dpkg() { [[ -e "$BATS_TEST_TMPDIR/pkg" ]] && echo "Status: install ok installed"; }
+	pkg_update() { echo update >>"$BATS_TEST_TMPDIR/order"; }
+	pkg_install() { echo install >>"$BATS_TEST_TMPDIR/order"; : >"$BATS_TEST_TMPDIR/pkg"; }
+	run partitioner_ensure_fs_tool btrfs 0
+	[ "$status" -eq 0 ]
+	[ "$(tr '\n' ' ' <"$BATS_TEST_TMPDIR/order")" = "update install " ]
+}
+
+@test "fs packages: a failed refresh does not stop the install" {
+	command() { [[ "$1 $2" == "-v mkfs.btrfs" ]] && return 0; builtin command "$@"; }
+	dpkg() { [[ -e "$BATS_TEST_TMPDIR/pkg" ]] && echo "Status: install ok installed"; }
+	pkg_update() { return 100; }
+	pkg_install() { : >"$BATS_TEST_TMPDIR/pkg"; }
+	run partitioner_ensure_fs_tool btrfs 0
+	[ "$status" -eq 0 ]
+}
+
+@test "fs packages: no refresh when nothing is missing" {
+	command() { [[ "$2" == mkfs.* ]] && return 0; builtin command "$@"; }
+	dpkg() { echo "Status: install ok installed"; }
+	pkg_update() { : >"$BATS_TEST_TMPDIR/updated"; }
+	run partitioner_ensure_fs_tool btrfs 0
+	[ "$status" -eq 0 ]
+	[ ! -e "$BATS_TEST_TMPDIR/updated" ]
 }

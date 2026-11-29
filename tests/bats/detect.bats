@@ -7,6 +7,7 @@ setup() {
 	declare -A module_options
 	source "${BATS_TEST_DIRNAME}/../../tools/modules/functions/module_install_engine.sh"
 	FIX="${BATS_TEST_DIRNAME}/fixtures"
+	export INSTALL_SYSFS="$BATS_TEST_TMPDIR/nosys"
 }
 
 @test "detect: one TSV record per disk, no concatenation (build#8738)" {
@@ -93,6 +94,25 @@ setup() {
 	lsblk()   { case "$*" in *PKNAME*) echo mmcblk0 ;; *PTTYPE*) echo dos ;; esac; }
 	run install_source_table_type
 	[ "$output" = "msdos" ]
+}
+
+@test "disk in use: a mounted partition counts (Turris Omnia medkit root)" {
+	# lsblk -r prints an empty line for each unmounted device in the tree.
+	lsblk() { [[ "$*" == "-nro MOUNTPOINT /dev/mmcblk0" ]] && printf '\n/\n'; return 0; }
+	run install_disk_in_use /dev/mmcblk0
+	[ "$status" -eq 0 ]
+}
+
+@test "disk in use: an lsblk failure counts as in use" {
+	lsblk() { return 32; }
+	run install_disk_in_use /dev/mmcblk0
+	[ "$status" -eq 0 ]
+}
+
+@test "disk in use: a disk with nothing mounted is free" {
+	lsblk() { printf '\n\n\n'; }
+	run install_disk_in_use /dev/mmcblk0
+	[ "$status" -ne 0 ]
 }
 
 @test "detect: excludes SPI/MTD flash (mtdblockN) - a boot device, not a target" {

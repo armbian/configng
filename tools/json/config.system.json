@@ -304,8 +304,8 @@
                         },
                         {
                             "id": "BDGE01",
-                            "description": "Install Budgie [CSC]",
-                            "short": "Budgie [CSC]",
+                            "description": "Install Budgie",
+                            "short": "Budgie",
                             "command": [
                                 "module_desktops install de=budgie tier=minimal"
                             ],
@@ -316,8 +316,8 @@
                         },
                         {
                             "id": "DEEP01",
-                            "description": "Install Deepin [CSC]",
-                            "short": "Deepin [CSC]",
+                            "description": "Install Deepin",
+                            "short": "Deepin",
                             "command": [
                                 "module_desktops install de=deepin tier=minimal"
                             ],
@@ -328,8 +328,8 @@
                         },
                         {
                             "id": "ENLT01",
-                            "description": "Install Enlightenment [CSC]",
-                            "short": "Enlightenment [CSC]",
+                            "description": "Install Enlightenment",
+                            "short": "Enlightenment",
                             "command": [
                                 "module_desktops install de=enlightenment tier=minimal"
                             ],
@@ -339,9 +339,45 @@
                             "help": "Install Enlightenment (EFL-based) [community-supported, best-effort]."
                         },
                         {
+                            "id": "HYPR01",
+                            "description": "Install Hyprland",
+                            "short": "Hyprland",
+                            "command": [
+                                "module_desktops install de=hyprland tier=minimal"
+                            ],
+                            "status": "Stable",
+                            "author": "@igorpecovnik",
+                            "condition": "! module_desktops installed && module_desktop_supported hyprland",
+                            "help": "Install Hyprland, a dynamic tiling Wayland compositor."
+                        },
+                        {
+                            "id": "HYPR05",
+                            "description": "Install Hyprland (mid)",
+                            "short": "Hyprland mid",
+                            "command": [
+                                "module_desktops install de=hyprland tier=mid"
+                            ],
+                            "status": "Stable",
+                            "author": "@igorpecovnik",
+                            "condition": "! module_desktops installed && module_desktop_supported hyprland",
+                            "help": "Install Hyprland: minimal + browser + everyday tools (text editor, calculator, image/PDF viewer, media player, archive, torrent). ~1 GB."
+                        },
+                        {
+                            "id": "HYPR06",
+                            "description": "Install Hyprland (full)",
+                            "short": "Hyprland full",
+                            "command": [
+                                "module_desktops install de=hyprland tier=full"
+                            ],
+                            "status": "Stable",
+                            "author": "@igorpecovnik",
+                            "condition": "! module_desktops installed && module_desktop_supported hyprland",
+                            "help": "Install Hyprland: mid + LibreOffice, GIMP, Inkscape, Thunderbird, Audacity. ~2.5 GB."
+                        },
+                        {
                             "id": "BIAN01",
-                            "description": "Install Bianbu (minimal) [CSC]",
-                            "short": "Bianbu [CSC]",
+                            "description": "Install Bianbu (minimal)",
+                            "short": "Bianbu",
                             "command": [
                                 "module_desktops install de=bianbu tier=minimal"
                             ],
@@ -352,8 +388,8 @@
                         },
                         {
                             "id": "BIAN05",
-                            "description": "Install Bianbu (mid) [CSC]",
-                            "short": "Bianbu mid [CSC]",
+                            "description": "Install Bianbu (mid)",
+                            "short": "Bianbu mid",
                             "command": [
                                 "module_desktops install de=bianbu tier=mid"
                             ],
@@ -364,8 +400,8 @@
                         },
                         {
                             "id": "BIAN06",
-                            "description": "Install Bianbu (full) [CSC]",
-                            "short": "Bianbu full [CSC]",
+                            "description": "Install Bianbu (full)",
+                            "short": "Bianbu full",
                             "command": [
                                 "module_desktops install de=bianbu tier=full"
                             ],
@@ -489,7 +525,7 @@
                         },
                         {
                             "id": "BDGE02",
-                            "description": "Uninstall Budgie [CSC]",
+                            "description": "Uninstall Budgie",
                             "command": [
                                 "module_desktops remove de=budgie"
                             ],
@@ -500,7 +536,7 @@
                         },
                         {
                             "id": "DEEP02",
-                            "description": "Uninstall Deepin [CSC]",
+                            "description": "Uninstall Deepin",
                             "command": [
                                 "module_desktops remove de=deepin"
                             ],
@@ -511,7 +547,7 @@
                         },
                         {
                             "id": "ENLT02",
-                            "description": "Uninstall Enlightenment [CSC]",
+                            "description": "Uninstall Enlightenment",
                             "command": [
                                 "module_desktops remove de=enlightenment"
                             ],
@@ -519,6 +555,17 @@
                             "author": "@igorpecovnik",
                             "condition": "module_desktops status de=enlightenment",
                             "help": "Uninstall the Enlightenment desktop environment"
+                        },
+                        {
+                            "id": "HYPR02",
+                            "description": "Uninstall Hyprland",
+                            "command": [
+                                "module_desktops remove de=hyprland"
+                            ],
+                            "status": "Stable",
+                            "author": "@igorpecovnik",
+                            "condition": "module_desktops status de=hyprland",
+                            "help": "Uninstall the Hyprland desktop environment"
                         },
                         {
                             "id": "XFCE02",
@@ -610,7 +657,7 @@
                         },
                         {
                             "id": "BDGE03",
-                            "description": "Enable autologin (Budgie) [CSC]",
+                            "description": "Enable autologin (Budgie)",
                             "command": [
                                 "module_desktops auto de=budgie"
                             ],
@@ -621,7 +668,7 @@
                         },
                         {
                             "id": "DEEP03",
-                            "description": "Enable autologin (Deepin) [CSC]",
+                            "description": "Enable autologin (Deepin)",
                             "command": [
                                 "module_desktops auto de=deepin"
                             ],
@@ -632,7 +679,7 @@
                         },
                         {
                             "id": "ENLT03",
-                            "description": "Enable autologin (Enlightenment) [CSC]",
+                            "description": "Enable autologin (Enlightenment)",
                             "command": [
                                 "module_desktops auto de=enlightenment"
                             ],
@@ -640,6 +687,17 @@
                             "author": "@igorpecovnik",
                             "condition": "module_desktops status de=enlightenment && ! module_desktops login de=enlightenment",
                             "help": "Enable automatic desktop login for Enlightenment"
+                        },
+                        {
+                            "id": "HYPR03",
+                            "description": "Enable autologin (Hyprland)",
+                            "command": [
+                                "module_desktops auto de=hyprland"
+                            ],
+                            "status": "Stable",
+                            "author": "@igorpecovnik",
+                            "condition": "module_desktops status de=hyprland && ! module_desktops login de=hyprland",
+                            "help": "Enable automatic desktop login for Hyprland"
                         },
                         {
                             "id": "XFCE03",
@@ -731,7 +789,7 @@
                         },
                         {
                             "id": "BDGE04",
-                            "description": "Disable autologin (Budgie) [CSC]",
+                            "description": "Disable autologin (Budgie)",
                             "command": [
                                 "module_desktops manual de=budgie"
                             ],
@@ -742,7 +800,7 @@
                         },
                         {
                             "id": "DEEP04",
-                            "description": "Disable autologin (Deepin) [CSC]",
+                            "description": "Disable autologin (Deepin)",
                             "command": [
                                 "module_desktops manual de=deepin"
                             ],
@@ -753,7 +811,7 @@
                         },
                         {
                             "id": "ENLT04",
-                            "description": "Disable autologin (Enlightenment) [CSC]",
+                            "description": "Disable autologin (Enlightenment)",
                             "command": [
                                 "module_desktops manual de=enlightenment"
                             ],
@@ -761,6 +819,50 @@
                             "author": "@igorpecovnik",
                             "condition": "module_desktops status de=enlightenment && module_desktops login de=enlightenment",
                             "help": "Disable automatic desktop login for Enlightenment"
+                        },
+                        {
+                            "id": "HYPR04",
+                            "description": "Disable autologin (Hyprland)",
+                            "command": [
+                                "module_desktops manual de=hyprland"
+                            ],
+                            "status": "Stable",
+                            "author": "@igorpecovnik",
+                            "condition": "module_desktops status de=hyprland && module_desktops login de=hyprland",
+                            "help": "Disable automatic desktop login for Hyprland"
+                        },
+                        {
+                            "id": "HYPR07",
+                            "description": "Change Hyprland to minimal",
+                            "command": [
+                                "module_desktops set-tier de=hyprland tier=minimal"
+                            ],
+                            "status": "Stable",
+                            "author": "@igorpecovnik",
+                            "condition": "module_desktops status de=hyprland && ! module_desktops at-tier de=hyprland tier=minimal",
+                            "help": "Downgrade Hyprland to the minimal tier"
+                        },
+                        {
+                            "id": "HYPR08",
+                            "description": "Change Hyprland to mid",
+                            "command": [
+                                "module_desktops set-tier de=hyprland tier=mid"
+                            ],
+                            "status": "Stable",
+                            "author": "@igorpecovnik",
+                            "condition": "module_desktops status de=hyprland && ! module_desktops at-tier de=hyprland tier=mid",
+                            "help": "Move Hyprland to the mid tier"
+                        },
+                        {
+                            "id": "HYPR09",
+                            "description": "Change Hyprland to full",
+                            "command": [
+                                "module_desktops set-tier de=hyprland tier=full"
+                            ],
+                            "status": "Stable",
+                            "author": "@igorpecovnik",
+                            "condition": "module_desktops status de=hyprland && ! module_desktops at-tier de=hyprland tier=full",
+                            "help": "Upgrade Hyprland to the full tier"
                         },
                         {
                             "id": "XFCE04",
@@ -1064,6 +1166,31 @@
                             "help": "Remove cached images"
                         },
                         {
+                            "id": "LUKS01",
+                            "description": "Make new keys for the encrypted root",
+                            "short": "LUKS re-key",
+                            "module": "module_luks_rekey",
+                            "command": [
+                                "module_luks_rekey run"
+                            ],
+                            "status": "Preview",
+                            "author": "@igorpecovnik",
+                            "condition": "module_luks_rekey status",
+                            "help": "All copies of an autounlock image share one LUKS key. Make a new keyfile and re-encrypt the root."
+                        },
+                        {
+                            "id": "LUKS02",
+                            "description": "Show the LUKS re-key progress",
+                            "module": "module_luks_rekey",
+                            "command": [
+                                "module_luks_rekey progress"
+                            ],
+                            "status": "Preview",
+                            "author": "@igorpecovnik",
+                            "condition": "systemctl -q is-active armbian-luks-rekey",
+                            "help": "Show how far the re-encryption of the root is."
+                        },
+                        {
                             "id": "ROO001",
                             "description": "Enable read only filesystem",
                             "short": "Read Only FS",
@@ -1319,6 +1446,19 @@
                             "author": "@igorpecovnik",
                             "condition": "module_tuning_profile status >/dev/null",
                             "help": "Display which profile is active and the values currently in effect"
+                        },
+                        {
+                            "id": "TUNE03",
+                            "description": "CPU frequency - governor and limits per CPU cluster",
+                            "short": "CPU frequency",
+                            "module": "module_generic",
+                            "command": [
+                                "module_tuning_profile cpu select"
+                            ],
+                            "status": "Stable",
+                            "author": "@igorpecovnik",
+                            "condition": "module_tuning_profile cpu status >/dev/null",
+                            "help": "Set governor, minimum and maximum frequency and boost, for all CPUs or one cluster"
                         }
                     ],
                     "help": "Manage storage devices, ZFS filesystems, and NFS mounts"

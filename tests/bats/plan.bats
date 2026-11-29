@@ -116,6 +116,43 @@ setup() {
 	[[ "$output" == *"start=16"* ]]
 }
 
+@test "plan ufs: reserves 16MiB, u-boot.itb lives at 8MiB of the UFS general LUN" {
+	run install_plan_layout ufs ext4 0 $(( 250 * GIB )) 4096 0
+	grep -qx 'start=16' <<< "$output"
+}
+
+@test "plan: BOOTLOADER_RESERVED_MIB raises the reserve for on-device u-boot modes" {
+	BOOTLOADER_RESERVED_MIB=32
+	run install_plan_layout emmc ext4 0 $(( 16 * GIB )) 512 0
+	grep -qx 'start=32' <<< "$output"
+	run install_plan_layout emmc-boot ext4 0 $(( 58 * GIB )) 512 0 gpt
+	grep -qx 'start=32' <<< "$output"
+	run install_plan_layout ufs ext4 0 $(( 250 * GIB )) 4096 0
+	grep -qx 'start=32' <<< "$output"
+	# modes without u-boot on the target are not affected
+	run install_plan_layout sd ext4 0 $(( 500 * GIB )) 512 0
+	grep -qx 'start=1' <<< "$output"
+}
+
+@test "plan: BOOTLOADER_RESERVED_MIB never lowers the 16MiB floor, junk is ignored" {
+	BOOTLOADER_RESERVED_MIB=4
+	run install_plan_layout emmc ext4 0 $(( 16 * GIB )) 512 0
+	grep -qx 'start=16' <<< "$output"
+	BOOTLOADER_RESERVED_MIB=abc
+	run install_plan_layout ufs ext4 0 $(( 250 * GIB )) 4096 0
+	grep -qx 'start=16' <<< "$output"
+}
+
+@test "plan: BOOTLOADER_RESERVED_MIB with leading zeros is read as decimal" {
+	BOOTLOADER_RESERVED_MIB=020
+	run install_plan_layout emmc ext4 0 $(( 16 * GIB )) 512 0
+	grep -qx 'start=20' <<< "$output"
+	BOOTLOADER_RESERVED_MIB=018
+	run install_plan_layout ufs ext4 0 $(( 250 * GIB )) 4096 0
+	[ "$status" -eq 0 ]
+	grep -qx 'start=18' <<< "$output"
+}
+
 @test "plan: non-emmc modes keep the 1MiB start (u-boot lives off this device)" {
 	run install_plan_layout uefi ext4 1 $(( 16 * GIB )) 512 0
 	[[ "$output" == *"start=1"* ]]
@@ -180,8 +217,21 @@ setup() {
 @test "plan mtd/ufs: rootfs-only, boot flag set" {
 	run install_plan_layout mtd ext4 0 $(( 250 * GIB )) 512 0
 	[[ "$output" == *"part=root:100%:ext4:boot"* ]]
-	run install_plan_layout ufs f2fs 0 $(( 250 * GIB )) 512 0
-	[[ "$output" == *"part=root:100%:f2fs:boot"* ]]
+	run install_plan_layout ufs ext4 0 $(( 250 * GIB )) 4096 0
+	[[ "$output" == *"part=root:100%:ext4:boot"* ]]
+}
+
+@test "plan mtd/ufs btrfs/f2fs: ext4 /boot apart (u-boot can't read them)" {
+	for mode in mtd ufs; do
+		for fs in btrfs f2fs; do
+			run install_plan_layout "$mode" "$fs" 0 $(( 250 * GIB )) 4096 0
+			[[ "$output" == *"part=boot:512MiB:ext4:boot"* ]]
+			[[ "$output" == *"part=root:100%:${fs}:"$'\n'* || "$output" == *"part=root:100%:${fs}:" ]]
+		done
+	done
+	# sd keeps /boot on the current media, so the root stays alone.
+	run install_plan_layout sd f2fs 0 $(( 250 * GIB )) 512 0
+	[[ "$output" != *"part=boot:"* ]]
 }
 
 # --- spi: self-contained target, u-boot pre-flashed in on-board SPI/NOR ------
@@ -258,4 +308,152 @@ setup() {
 @test "plan: unknown boot mode fails with usage code" {
 	run install_plan_layout bogus ext4 0 $(( 16 * GIB )) 512 0
 	[ "$status" -eq 64 ]
+}
+
+# --- encrypted root (LUKS) ---------------------------------------------------
+
+@test "crypt plan: uefi gets an ext4 /boot between the ESP and the root" {
+	run install_plan_layout uefi ext4 1 $(( 32 * GIB )) 512 0 "" 1
+	[ "$status" -eq 0 ]
+	[ "$(grep '^part=' <<<"$output" | tr '\n' ' ')" = "part=esp:512MiB:vfat:esp,boot part=boot:1024MiB:ext4: part=root:100%:ext4: " ]
+}
+
+@test "crypt plan: emmc ext4 gets a /boot partition, as btrfs does" {
+	run install_plan_layout emmc ext4 0 $(( 32 * GIB )) 512 0 "" 1
+	[ "$(grep '^part=' <<<"$output" | tr '\n' ' ')" = "part=boot:512MiB:ext4:boot part=root:100%:ext4: " ]
+}
+
+@test "crypt plan: bios msdos puts the boot flag on /boot" {
+	run install_plan_layout bios ext4 0 $(( 32 * GIB )) 512 0 "" 1
+	grep -qx 'table=msdos' <<<"$output"
+	[ "$(grep '^part=' <<<"$output" | tr '\n' ' ')" = "part=boot:1024MiB:ext4:boot part=root:100%:ext4: " ]
+}
+
+@test "crypt plan: bios gpt keeps bios_grub first, then /boot" {
+	run install_plan_layout bios ext4 0 $(( 32 * GIB )) 512 0 gpt 1
+	[ "$(grep '^part=' <<<"$output" | tr '\n' ' ')" = "part=biosboot:1MiB::bios_grub part=boot:1024MiB:ext4: part=root:100%:ext4: " ]
+}
+
+@test "crypt plan: mtd and ufs get /boot on the target, sd does not" {
+	run install_plan_layout mtd ext4 0 $(( 32 * GIB )) 512 0 "" 1
+	[ "$(grep -c '^part=' <<<"$output")" -eq 2 ]
+	run install_plan_layout ufs ext4 0 $(( 32 * GIB )) 4096 0 "" 1
+	[ "$(grep -c '^part=' <<<"$output")" -eq 2 ]
+	run install_plan_layout sd ext4 0 $(( 32 * GIB )) 512 0 "" 1
+	[ "$(grep -c '^part=' <<<"$output")" -eq 1 ]
+}
+
+@test "crypt plan: no crypt argument keeps the old layouts" {
+	run install_plan_layout uefi ext4 1 $(( 32 * GIB )) 512 0
+	[ "$(grep -c '^part=' <<<"$output")" -eq 2 ]
+	run install_plan_layout emmc ext4 0 $(( 32 * GIB )) 512 0
+	[ "$(grep '^part=' <<<"$output")" = "part=root:100%:ext4:boot" ]
+}
+
+@test "crypt: sd cannot boot an encrypted root" {
+	run install_crypt_mode_ok sd
+	[ "$status" -ne 0 ]
+	for m in uefi uefi-dualboot bios emmc spi standalone mtd ufs native split-emmc; do
+		install_crypt_mode_ok "$m"
+	done
+}
+
+@test "crypt: armbianEnv.txt gets cryptdevice=, other configs only the mapper" {
+	CRYPTROOT_MAPPER=armbian-root
+	run install_crypt_bootarg /x/boot/armbianEnv.txt 1234-abcd
+	[ "$output" = "/dev/mapper/armbian-root cryptdevice=UUID=1234-abcd:armbian-root" ]
+	run install_crypt_bootarg /x/boot/extlinux/extlinux.conf 1234-abcd
+	[ "$output" = "/dev/mapper/armbian-root" ]
+	run install_crypt_bootarg /x/boot/firmware/cmdline.txt ""
+	[ "$output" = "/dev/mapper/armbian-root" ]
+}
+
+# Each check test starts clean and asserts the logged reason, so a failure
+# for another reason cannot pass.
+_crypt_check_env() {
+	unset CRYPTROOT_PASSPHRASE CRYPTROOT_AUTOUNLOCK CRYPTROOT_SSH_UNLOCK CRYPTROOT_SSH_UNLOCK_KEYS CRYPTROOT_SSH_UNLOCK_PORT CRYPTROOT_PARAMETERS
+	CRYPTROOT_ENABLE=yes CRYPTROOT_MAPPER=bats-crypt-unused
+	INSTALL_LOG="$BATS_TEST_TMPDIR/install.log"; : >"$INSTALL_LOG"
+	install_crypt_packages() { :; }
+	cryptsetup() { :; }   # the check only asks that the tool exists
+	_install_dm_crypt_ok() { :; }
+}
+
+@test "crypt check: asks for a reboot when the running kernel has no modules" {
+	_crypt_check_env
+	CRYPTROOT_AUTOUNLOCK=yes
+	_install_dm_crypt_ok() { return 1; }
+	uname() { echo bats-no-such-kernel; }
+	run install_crypt_check uefi
+	[ "$status" -eq "$INSTALL_EX_TOOL" ]
+	grep -q 'no modules for the running kernel bats-no-such-kernel; reboot first' "$INSTALL_LOG"
+}
+
+@test "crypt check: refuses without a passphrase or autounlock" {
+	_crypt_check_env
+	run install_crypt_check uefi
+	[ "$status" -eq "$INSTALL_EX_USAGE" ]
+	grep -q 'set a passphrase or the autounlock' "$INSTALL_LOG"
+}
+
+@test "crypt check: autounlock needs no passphrase" {
+	_crypt_check_env
+	CRYPTROOT_AUTOUNLOCK=yes
+	run install_crypt_check uefi
+	[ "$status" -eq 0 ]
+}
+
+@test "crypt check: refuses the sd boot mode" {
+	_crypt_check_env
+	CRYPTROOT_AUTOUNLOCK=yes
+	run install_crypt_check sd
+	[ "$status" -eq "$INSTALL_EX_USAGE" ]
+	grep -q "boot mode 'sd' cannot boot an encrypted root" "$INSTALL_LOG"
+}
+
+@test "crypt check: refuses a bad mapper name" {
+	_crypt_check_env
+	CRYPTROOT_PASSPHRASE=x CRYPTROOT_MAPPER='a b'
+	run install_crypt_check uefi
+	[ "$status" -eq "$INSTALL_EX_USAGE" ]
+	grep -q "bad mapper name 'a b'" "$INSTALL_LOG"
+}
+
+@test "crypt check: refuses SSH unlock without public keys" {
+	_crypt_check_env
+	CRYPTROOT_PASSPHRASE=x CRYPTROOT_SSH_UNLOCK=yes CRYPTROOT_SSH_UNLOCK_KEYS=/nonexistent
+	run install_crypt_check uefi
+	[ "$status" -eq "$INSTALL_EX_USAGE" ]
+	grep -q 'SSH unlock needs public keys in /nonexistent' "$INSTALL_LOG"
+}
+
+@test "crypt check: names the missing packages" {
+	_crypt_check_env
+	install_crypt_packages() { echo cryptsetup-initramfs; }
+	CRYPTROOT_PASSPHRASE=x
+	run install_crypt_check emmc
+	[ "$status" -eq "$INSTALL_EX_TOOL" ]
+	grep -q 'install cryptsetup-initramfs first' "$INSTALL_LOG"
+}
+
+@test "crypt defaults: the target is armbian-root, the install opens the next free armbian-target" {
+	unset CRYPTROOT_MAPPER INSTALL_CRYPT_OPEN
+	local held="$BATS_TEST_TMPDIR/mapper"
+	mkdir -p "$held"
+	# Point the /dev/mapper test at a fixture with -e wrapped in a function.
+	_crypt_defaults_in() { sed "s|/dev/mapper/|$held/|g" <<<"$(declare -f install_crypt_defaults)"; }
+	eval "$(_crypt_defaults_in)"
+	install_crypt_defaults
+	[ "$CRYPTROOT_MAPPER" = armbian-root ]
+	[ "$INSTALL_CRYPT_OPEN" = armbian-target ]
+	# An encrypted running system holds armbian-root: the target keeps the name.
+	touch "$held/armbian-root" "$held/armbian-target" "$held/armbian-target-2"
+	unset CRYPTROOT_MAPPER INSTALL_CRYPT_OPEN
+	install_crypt_defaults
+	[ "$CRYPTROOT_MAPPER" = armbian-root ]
+	[ "$INSTALL_CRYPT_OPEN" = armbian-target-3 ]
+	CRYPTROOT_MAPPER=mine INSTALL_CRYPT_OPEN=open
+	install_crypt_defaults
+	[ "$CRYPTROOT_MAPPER" = mine ]
+	[ "$INSTALL_CRYPT_OPEN" = open ]
 }
