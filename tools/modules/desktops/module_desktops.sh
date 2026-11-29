@@ -774,6 +774,9 @@ function module_desktops() {
 				if [[ "$mode" == "build" ]]; then
 					srv_disable "$DESKTOP_DM" 2>/dev/null || true
 					srv_disable display-manager 2>/dev/null || true
+					# A display manager without [Install] (cosmic-greeter)
+					# links itself here. systemctl disable keeps that link.
+					rm -f /etc/systemd/system/display-manager.service
 					srv_disable psd.service 2>/dev/null || true
 				fi
 			fi

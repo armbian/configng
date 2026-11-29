@@ -351,6 +351,18 @@
                             "help": "Install Hyprland, a dynamic tiling Wayland compositor."
                         },
                         {
+                            "id": "COSM01",
+                            "description": "Install COSMIC",
+                            "short": "COSMIC",
+                            "command": [
+                                "module_desktops install de=cosmic tier=minimal"
+                            ],
+                            "status": "Stable",
+                            "author": "@igorpecovnik",
+                            "condition": "! module_desktops installed && module_desktop_supported cosmic",
+                            "help": "Install COSMIC, the Rust desktop from System76."
+                        },
+                        {
                             "id": "HYPR05",
                             "description": "Install Hyprland (mid)",
                             "short": "Hyprland mid",
@@ -363,6 +375,18 @@
                             "help": "Install Hyprland: minimal + browser + everyday tools (text editor, calculator, image/PDF viewer, media player, archive, torrent). ~1 GB."
                         },
                         {
+                            "id": "COSM05",
+                            "description": "Install COSMIC (mid)",
+                            "short": "COSMIC mid",
+                            "command": [
+                                "module_desktops install de=cosmic tier=mid"
+                            ],
+                            "status": "Stable",
+                            "author": "@igorpecovnik",
+                            "condition": "! module_desktops installed && module_desktop_supported cosmic",
+                            "help": "Install COSMIC: minimal + browser + everyday tools (text editor, calculator, image/PDF viewer, media player, archive, torrent). ~1 GB."
+                        },
+                        {
                             "id": "HYPR06",
                             "description": "Install Hyprland (full)",
                             "short": "Hyprland full",
@@ -373,6 +397,18 @@
                             "author": "@igorpecovnik",
                             "condition": "! module_desktops installed && module_desktop_supported hyprland",
                             "help": "Install Hyprland: mid + LibreOffice, GIMP, Inkscape, Thunderbird, Audacity. ~2.5 GB."
+                        },
+                        {
+                            "id": "COSM06",
+                            "description": "Install COSMIC (full)",
+                            "short": "COSMIC full",
+                            "command": [
+                                "module_desktops install de=cosmic tier=full"
+                            ],
+                            "status": "Stable",
+                            "author": "@igorpecovnik",
+                            "condition": "! module_desktops installed && module_desktop_supported cosmic",
+                            "help": "Install COSMIC: mid + LibreOffice, GIMP, Inkscape, Thunderbird, Audacity. ~2.5 GB."
                         },
                         {
                             "id": "BIAN01",
@@ -568,6 +604,17 @@
                             "help": "Uninstall the Hyprland desktop environment"
                         },
                         {
+                            "id": "COSM02",
+                            "description": "Uninstall COSMIC",
+                            "command": [
+                                "module_desktops remove de=cosmic"
+                            ],
+                            "status": "Stable",
+                            "author": "@igorpecovnik",
+                            "condition": "module_desktops status de=cosmic",
+                            "help": "Uninstall the COSMIC desktop environment"
+                        },
+                        {
                             "id": "XFCE02",
                             "description": "Uninstall XFCE",
                             "command": [
@@ -698,6 +745,17 @@
                             "author": "@igorpecovnik",
                             "condition": "module_desktops status de=hyprland && ! module_desktops login de=hyprland",
                             "help": "Enable automatic desktop login for Hyprland"
+                        },
+                        {
+                            "id": "COSM03",
+                            "description": "Enable autologin (COSMIC)",
+                            "command": [
+                                "module_desktops auto de=cosmic"
+                            ],
+                            "status": "Stable",
+                            "author": "@igorpecovnik",
+                            "condition": "module_desktops status de=cosmic && ! module_desktops login de=cosmic",
+                            "help": "Enable automatic desktop login for COSMIC"
                         },
                         {
                             "id": "XFCE03",
@@ -832,6 +890,17 @@
                             "help": "Disable automatic desktop login for Hyprland"
                         },
                         {
+                            "id": "COSM04",
+                            "description": "Disable autologin (COSMIC)",
+                            "command": [
+                                "module_desktops manual de=cosmic"
+                            ],
+                            "status": "Stable",
+                            "author": "@igorpecovnik",
+                            "condition": "module_desktops status de=cosmic && module_desktops login de=cosmic",
+                            "help": "Disable automatic desktop login for COSMIC"
+                        },
+                        {
                             "id": "HYPR07",
                             "description": "Change Hyprland to minimal",
                             "command": [
@@ -841,6 +910,17 @@
                             "author": "@igorpecovnik",
                             "condition": "module_desktops status de=hyprland && ! module_desktops at-tier de=hyprland tier=minimal",
                             "help": "Downgrade Hyprland to the minimal tier"
+                        },
+                        {
+                            "id": "COSM07",
+                            "description": "Change COSMIC to minimal",
+                            "command": [
+                                "module_desktops set-tier de=cosmic tier=minimal"
+                            ],
+                            "status": "Stable",
+                            "author": "@igorpecovnik",
+                            "condition": "module_desktops status de=cosmic && ! module_desktops at-tier de=cosmic tier=minimal",
+                            "help": "Downgrade COSMIC to the minimal tier"
                         },
                         {
                             "id": "HYPR08",
@@ -854,6 +934,17 @@
                             "help": "Move Hyprland to the mid tier"
                         },
                         {
+                            "id": "COSM08",
+                            "description": "Change COSMIC to mid",
+                            "command": [
+                                "module_desktops set-tier de=cosmic tier=mid"
+                            ],
+                            "status": "Stable",
+                            "author": "@igorpecovnik",
+                            "condition": "module_desktops status de=cosmic && ! module_desktops at-tier de=cosmic tier=mid",
+                            "help": "Move COSMIC to the mid tier"
+                        },
+                        {
                             "id": "HYPR09",
                             "description": "Change Hyprland to full",
                             "command": [
@@ -863,6 +954,17 @@
                             "author": "@igorpecovnik",
                             "condition": "module_desktops status de=hyprland && ! module_desktops at-tier de=hyprland tier=full",
                             "help": "Upgrade Hyprland to the full tier"
+                        },
+                        {
+                            "id": "COSM09",
+                            "description": "Change COSMIC to full",
+                            "command": [
+                                "module_desktops set-tier de=cosmic tier=full"
+                            ],
+                            "status": "Stable",
+                            "author": "@igorpecovnik",
+                            "condition": "module_desktops status de=cosmic && ! module_desktops at-tier de=cosmic tier=full",
+                            "help": "Upgrade COSMIC to the full tier"
                         },
                         {
                             "id": "XFCE04",
