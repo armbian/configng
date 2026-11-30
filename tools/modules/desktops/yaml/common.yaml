@@ -307,9 +307,8 @@ tier_overrides:
       amd64: { packages: [update-manager, software-properties-gtk, switcheroo-control, bolt, thermald] }
       arm64: { packages: [update-manager, software-properties-gtk] }
       # armbian-firstrun-gui: no armhf and loong64 builds.
-      # fastfetch: no loong64 build in the Armbian repository.
       armhf: { packages_remove: [armbian-firstrun-gui] }
-      loong64: { packages_remove: [armbian-firstrun-gui, fastfetch] }
+      loong64: { packages_remove: [armbian-firstrun-gui] }
     releases:
       # software-properties-gtk imports UbuntuDrivers on Ubuntu. Without
       # ubuntu-drivers-common, Software & Updates and Additional Drivers
@@ -318,7 +317,7 @@ tier_overrides:
         architectures:
           amd64:    { packages: [intel-lpmd, ubuntu-drivers-common] }
           arm64:    { packages: [ubuntu-drivers-common] }
-          # fastfetch: not in noble, and no riscv64 build in the Armbian repository.
+          # fastfetch: not in noble, and no riscv64 build in the Armbian beta repository.
           riscv64:  { packages_remove: [fastfetch] }
       resolute:
         # armbian-firstrun-gui (apt.armbian.com) has no resolute/riscv64
@@ -367,7 +366,7 @@ tier_overrides:
           loong64:  { packages_remove: [fonts-ubuntu, gtk2-engines-murrine] }
       jammy:
         # Jammy has no libcamera plugins for PipeWire and GStreamer.
-        # fastfetch: not in jammy, and no riscv64 build in the Armbian repository.
+        # fastfetch: not in jammy, and no riscv64 build in the Armbian beta repository.
         architectures:
           amd64:    { packages_remove: [pipewire-libcamera, gstreamer1.0-libcamera] }
           arm64:    { packages_remove: [pipewire-libcamera, gstreamer1.0-libcamera] }
