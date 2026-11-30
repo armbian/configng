@@ -39,6 +39,8 @@ tiers:
       - terminator
       # Terminator notification plugins need it.
       - gir1.2-notify-0.7
+      # System summary. armbian-bsp-cli shows the Armbian penguin in it.
+      - fastfetch
       - upower
       # Graphical first-run wizard (armbian/external). Runs only while
       # /root/.not_logged_in_yet exists. Not on bookworm, jammy, armhf, loong64.
@@ -305,8 +307,9 @@ tier_overrides:
       amd64: { packages: [update-manager, software-properties-gtk, switcheroo-control, bolt, thermald] }
       arm64: { packages: [update-manager, software-properties-gtk] }
       # armbian-firstrun-gui: no armhf and loong64 builds.
+      # fastfetch: no loong64 build in the Armbian repository.
       armhf: { packages_remove: [armbian-firstrun-gui] }
-      loong64: { packages_remove: [armbian-firstrun-gui] }
+      loong64: { packages_remove: [armbian-firstrun-gui, fastfetch] }
     releases:
       # software-properties-gtk imports UbuntuDrivers on Ubuntu. Without
       # ubuntu-drivers-common, Software & Updates and Additional Drivers
@@ -315,6 +318,8 @@ tier_overrides:
         architectures:
           amd64:    { packages: [intel-lpmd, ubuntu-drivers-common] }
           arm64:    { packages: [ubuntu-drivers-common] }
+          # fastfetch: not in noble, and no riscv64 build in the Armbian repository.
+          riscv64:  { packages_remove: [fastfetch] }
       resolute:
         # armbian-firstrun-gui (apt.armbian.com) has no resolute/riscv64
         # build yet. Transient: drop the riscv64 entry once published.
@@ -362,11 +367,12 @@ tier_overrides:
           loong64:  { packages_remove: [fonts-ubuntu, gtk2-engines-murrine] }
       jammy:
         # Jammy has no libcamera plugins for PipeWire and GStreamer.
+        # fastfetch: not in jammy, and no riscv64 build in the Armbian repository.
         architectures:
           amd64:    { packages_remove: [pipewire-libcamera, gstreamer1.0-libcamera] }
           arm64:    { packages_remove: [pipewire-libcamera, gstreamer1.0-libcamera] }
           armhf:    { packages_remove: [pipewire-libcamera, gstreamer1.0-libcamera] }
-          riscv64:  { packages_remove: [pipewire-libcamera, gstreamer1.0-libcamera] }
+          riscv64:  { packages_remove: [pipewire-libcamera, gstreamer1.0-libcamera, fastfetch] }
   mid:
     # armbian-imager (apt.armbian.com) is only published for amd64
     # and arm64 — strip it on every other arch. Arch-wide so the
