@@ -57,9 +57,9 @@ bin/armbian-config          Entry point script
 tools/config-assemble.sh    Assembles modules and jobs (production / testing)
 tools/config-markdown.py    Generates Markdown docs from the merged JSON
 tools/json/                 Per-section JSON (help, localisation, network, software, system, temp)
-tools/modules/              Shell modules and desktop assets
-tools/include/              Per-ID header/footer Markdown snippets and images
-share/                      .desktop entry and application icons
+tools/include/markdown/     Per-ID header/footer Markdown snippets
+tools/include/images/       Per-ID images and gallery albums
+share/                      .desktop entry, polkit rules, and application icons
 tests/                      Per-feature unit test .conf files and bats test suites
 debian.conf                 Debian packaging metadata
 ```
@@ -82,13 +82,13 @@ python3 tools/config-markdown.py -u   # user docs
 python3 tools/config-markdown.py -t   # technical docs
 ```
 
-Unit tests live in `tests/`. Each `<ID>.conf` file defines a `testcase()` shell function that returns 0 on success; see [`tests/README.md`](tests/README.md) for the format. Bats-based tests for the installer engine live under `tests/bats/`.
+Unit tests live in `tests/`. Each `<ID>.conf` file defines a `testcase()` shell function that returns 0 on success; see [`tests/README.md`](tests/README.md) for the format. Bats-based tests for the installer engine live under `tests/bats/`, with JSON fixtures under `tests/bats/fixtures/`.
 
 ## Built With
 
 - **Bash** — the `armbian-config` entry point, assembly tooling (`tools/config-assemble.sh`), and the modules under `tools/modules/`
-- **Python 3** — documentation generator (`tools/config-markdown.py`) and desktop matrix audit tooling under `tools/modules/desktops/github/`
-- **JSON** — configuration data under `tools/json/`
+- **Python 3** — documentation generator (`tools/config-markdown.py`) and the desktop matrix audit tooling under `tools/modules/desktops/github/`
+- **JSON** — configuration data under `tools/json/` and bats test fixtures
 - **YAML** — GitHub Actions workflows, labeler/labels config, and desktop matrix definitions
 - **Bats** + `jq` — installer-engine unit and integration tests under `tests/bats/`
 - **whiptail** — interactive text UI (dialogs), per the Debian packaging dependencies
