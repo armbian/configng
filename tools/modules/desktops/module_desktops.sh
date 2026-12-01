@@ -981,7 +981,7 @@ function module_desktops() {
 				local -A keep=()
 				for pkg in network-manager netplan.io wpasupplicant \
 					$(apt-cache depends --recurse --no-recommends --no-suggests --no-conflicts \
-						--no-breaks --no-replaces --no-enhances network-manager netplan.io 2>/dev/null |
+						--no-breaks --no-replaces --no-enhances network-manager netplan.io wpasupplicant 2>/dev/null |
 						sed -n 's/^\([a-z0-9][a-z0-9.+-]*\)$/\1/p; s/^ *|\{0,1\}\(Pre\)\{0,1\}Depends: \([a-z0-9][a-z0-9.+-]*\)$/\2/p'); do
 					keep[$pkg]=1
 				done
