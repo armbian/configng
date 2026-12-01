@@ -14,6 +14,38 @@ module_options+=(
 	["module_memory,help_tune"]="Fine-tune ZRAM compression and system memory parameters"
 )
 #
+# Active ZRAM swap devices
+#
+function _memory_zram_swaps () {
+	swapon --show=NAME --noheadings 2>/dev/null | grep '^/dev/zram'
+}
+
+#
+# Turn off the ZRAM swap and free its devices. The service has no stop action.
+#
+function _memory_zram_swaps_off () {
+	local dev
+	for dev in $(_memory_zram_swaps); do
+		swapoff "$dev" || continue
+		# The device is busy for a moment after swapoff.
+		udevadm settle 2>/dev/null
+		zramctl --reset "$dev" 2>/dev/null
+	done
+}
+
+#
+# Set KEY=value in the ZRAM service configuration
+#
+function _memory_config_set () {
+	local file="/etc/default/armbian-zram-config"
+	if grep -q "^$1=" "$file" 2>/dev/null; then
+		sed -i "s/^$1=.*/$1=$2/" "$file"
+	else
+		echo "$1=$2" >> "$file"
+	fi
+}
+
+#
 # Module Memory Management
 #
 function module_memory () {
@@ -30,19 +62,23 @@ function module_memory () {
 				return 0
 			fi
 
-			# Check if zram-config package is installed
-			if ! pkg_installed zram-config; then
-				echo "Installing zram-config package..."
-				pkg_install zram-config || {
-					echo "Failed to install zram-config package."
-					return 1
-				}
+			# The board support package ships the ZRAM service. The zram-config package conflicts with it.
+			if [[ ! -x /usr/lib/armbian/armbian-zram-config ]]; then
+				echo "ZRAM service not found. Install the armbian-bsp-cli package of this board."
+				return 1
+			fi
+			if pkg_installed zram-config; then
+				echo "The zram-config package replaces the Armbian ZRAM service. Remove zram-config first."
+				return 1
 			fi
 
-			# Enable and start the service
 			echo "Enabling ZRAM memory compression..."
+			_memory_config_set ENABLED true
+			_memory_config_set SWAP true
+			# Swap left from an earlier start: the new start adds its own.
+			_memory_zram_swaps_off
 			srv_enable armbian-zram-config
-			srv_start armbian-zram-config
+			srv_restart armbian-zram-config
 
 			# Set recommended swappiness for ZRAM
 			if [[ ! -f /etc/sysctl.d/99-armbian-memory.conf ]]; then
@@ -60,10 +96,11 @@ function module_memory () {
 				return 0
 			fi
 
-			# Stop and disable the service
 			echo "Disabling ZRAM memory compression..."
-			srv_stop armbian-zram-config
 			srv_disable armbian-zram-config
+			srv_stop armbian-zram-config
+
+			_memory_zram_swaps_off
 
 			# Remove swappiness override created during install
 			if [[ -f /etc/sysctl.d/99-armbian-memory.conf ]]; then
@@ -75,11 +112,7 @@ function module_memory () {
 		;;
 
 		"${commands[2]}") # status
-			if srv_active armbian-zram-config; then
-				return 0
-			else
-				return 1
-			fi
+			srv_active armbian-zram-config && [[ -n "$(_memory_zram_swaps)" ]]
 		;;
 
 		"${commands[3]}") # tune
@@ -490,6 +523,8 @@ function module_memory () {
 							# Restart service to apply changes
 							if dialog_yesno "Apply Changes" \
 								"Configuration saved.\n\nRestart ZRAM service to apply changes?\n\nThis will briefly stop swap operations."; then
+								# Older service versions do not turn off the swap on stop.
+								_memory_zram_swaps_off
 								systemctl restart armbian-zram-config
 
 								if systemctl is-active --quiet armbian-zram-config; then
