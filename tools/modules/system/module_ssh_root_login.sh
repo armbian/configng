@@ -21,10 +21,18 @@ function module_ssh_root_login() {
 	local commands
 	IFS=' ' read -r -a commands <<< "${module_options["module_ssh_root_login,example"]}"
 
-	# Match User root blocks count. Without a usable sshd -T: the OpenSSH default.
+	# Match User root blocks count. Over SSH, the client's address counts too (a Match
+	# Address block can open root to the LAN): the more permissive value wins.
+	# Without a usable sshd -T: the OpenSSH default.
 	_ssh_root_login_value() {
-		local value
-		value=$(sshd -T -C user=root,host=localhost,addr=127.0.0.1 2> /dev/null | awk '$1 == "permitrootlogin" {print $2}')
+		local addr v value="" rank best=-1
+		for addr in 127.0.0.1 ${SSH_CONNECTION:+"${SSH_CONNECTION%% *}"}; do
+			v=$(sshd -T -C "user=root,host=localhost,addr=${addr}" 2> /dev/null | awk '$1 == "permitrootlogin" {print $2}')
+			case "${v}" in
+				yes) rank=3 ;; prohibit-password | without-password) rank=2 ;; forced-commands-only) rank=1 ;; no) rank=0 ;; *) continue ;;
+			esac
+			((rank > best)) && best=${rank} && value=${v}
+		done
 		echo "${value:-prohibit-password}"
 	}
 
