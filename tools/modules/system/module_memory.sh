@@ -22,15 +22,20 @@ function _memory_zram_swaps () {
 
 #
 # Turn off the ZRAM swap and free its devices. The service has no stop action.
+# Fails if a device stays in use, for example when RAM cannot take its pages.
 #
 function _memory_zram_swaps_off () {
-	local dev
+	local dev failed=0
 	for dev in $(_memory_zram_swaps); do
-		swapoff "$dev" || continue
+		if ! swapoff "$dev"; then
+			failed=1
+			continue
+		fi
 		# The device is busy for a moment after swapoff.
 		udevadm settle 2>/dev/null
-		zramctl --reset "$dev" 2>/dev/null
+		zramctl --reset "$dev" 2>/dev/null || failed=1
 	done
+	return $failed
 }
 
 #
@@ -41,6 +46,8 @@ function _memory_config_set () {
 	if grep -q "^$1=" "$file" 2>/dev/null; then
 		sed -i "s/^$1=.*/$1=$2/" "$file"
 	else
+		# Start on a new line if the file does not end with one.
+		[[ -s "$file" && -n "$(tail -c1 "$file")" ]] && echo >> "$file"
 		echo "$1=$2" >> "$file"
 	fi
 }
@@ -76,7 +83,10 @@ function module_memory () {
 			_memory_config_set ENABLED true
 			_memory_config_set SWAP true
 			# Swap left from an earlier start: the new start adds its own.
-			_memory_zram_swaps_off
+			if ! _memory_zram_swaps_off; then
+				echo "Cannot turn off the old ZRAM swap. Free some memory and try again."
+				return 1
+			fi
 			srv_enable armbian-zram-config
 			srv_restart armbian-zram-config
 
@@ -91,7 +101,9 @@ function module_memory () {
 		;;
 
 		"${commands[1]}") # remove
-			if ! module_memory status >/dev/null 2>&1; then
+			# Also act on a service that runs without swap (SWAP=false), or on swap left by a stopped service.
+			if ! srv_active armbian-zram-config && ! srv_enabled armbian-zram-config >/dev/null 2>&1 \
+				&& [[ -z "$(_memory_zram_swaps)" ]]; then
 				echo "Memory management is not enabled."
 				return 0
 			fi
@@ -100,12 +112,19 @@ function module_memory () {
 			srv_disable armbian-zram-config
 			srv_stop armbian-zram-config
 
-			_memory_zram_swaps_off
+			local swap_off=0
+			_memory_zram_swaps_off || swap_off=1
 
 			# Remove swappiness override created during install
 			if [[ -f /etc/sysctl.d/99-armbian-memory.conf ]]; then
 				rm -f /etc/sysctl.d/99-armbian-memory.conf
 				sysctl --system >/dev/null 2>&1
+			fi
+
+			if (( swap_off )); then
+				echo "Memory management disabled, but some ZRAM swap is still in use."
+				echo "It stops at the next reboot."
+				return 1
 			fi
 
 			echo "Memory management disabled successfully."
@@ -524,10 +543,10 @@ function module_memory () {
 							if dialog_yesno "Apply Changes" \
 								"Configuration saved.\n\nRestart ZRAM service to apply changes?\n\nThis will briefly stop swap operations."; then
 								# Older service versions do not turn off the swap on stop.
-								_memory_zram_swaps_off
-								systemctl restart armbian-zram-config
-
-								if systemctl is-active --quiet armbian-zram-config; then
+								if ! _memory_zram_swaps_off; then
+									dialog_msgbox "Warning" \
+										"Cannot turn off the ZRAM swap: not enough free memory.\n\nThe new settings apply at the next reboot." 11 70
+								elif systemctl restart armbian-zram-config && systemctl is-active --quiet armbian-zram-config; then
 									dialog_msgbox "Success" \
 										"ZRAM service restarted successfully.\n\nNew settings are now active." 11 70
 								else
