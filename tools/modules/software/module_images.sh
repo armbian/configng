@@ -1086,9 +1086,66 @@ function module_images () {
 		;;
 		"${commands[3]}")  # status
 			ensure_board_slug || return 1
+			# Count flashable block devices (excluding system disks) first: it is fast.
+			# Without one, skip the slow index work. The menu checks this on every render.
+			local blockdev_count=0
+			local raw_devices line dev bytes
+			local rootdev bootdev bootefidev
+			local rootdisk="" bootdisk="" bootefidisk=""
+
+			# Find devices backing /, /boot, /boot/efi
+			rootdev=$(findmnt -n -o SOURCE --nofsroot / 2>/dev/null || echo "")
+			bootdev=$(findmnt -n -o SOURCE --nofsroot /boot 2>/dev/null || echo "")
+			bootefidev=$(findmnt -n -o SOURCE --nofsroot /boot/efi 2>/dev/null || echo "")
+
+			# Resolve to parent disks
+			if [[ -n "$rootdev" ]]; then
+				local rd
+				rd=$(lsblk -no PKNAME "$rootdev" 2>/dev/null || true)
+				rootdisk=${rd:+/dev/$rd}
+				[[ -z "$rd" ]] && rootdisk="$rootdev"
+			fi
+
+			if [[ -n "$bootdev" ]]; then
+				local bd
+				bd=$(lsblk -no PKNAME "$bootdev" 2>/dev/null || true)
+				bootdisk=${bd:+/dev/$bd}
+				[[ -z "$bd" ]] && bootdisk="$bootdev"
+			fi
+
+			if [[ -n "$bootefidev" ]]; then
+				local ed
+				ed=$(lsblk -no PKNAME "$bootefidev" 2>/dev/null || true)
+				bootefidisk=${ed:+/dev/$ed}
+				[[ -z "$ed" ]] && bootefidisk="$bootefidev"
+			fi
+
+			# List candidate devices
+			raw_devices=$(lsblk -dpno NAME | grep -E '/dev/(sd|hd|vd|nvme|mmcblk)' || true)
+
+			if [[ -n "$raw_devices" ]]; then
+				while IFS= read -r dev; do
+					bytes=$(lsblk -bdno SIZE "$dev" 2>/dev/null || echo 0)
+					(( bytes <= 0 )) && continue
+
+					# Skip system disks
+					[[ "$dev" == "$rootdisk" ]]     && continue
+					[[ "$dev" == "$bootdisk" ]]     && continue
+					[[ "$dev" == "$bootefidisk" ]]  && continue
+
+					(( blockdev_count++ ))
+				done <<< "$raw_devices"
+			fi
+
+			if (( blockdev_count < 1 )); then
+				echo "No flashable block devices detected."
+				return 1
+			fi
+
 			if refresh_images_json; then
-				local count promoted_count
-				if ! count=$(jq -r --arg board "$BOARD_SLUG" '
+				local counts count promoted_count
+				# One pass over the index: it is large.
+				if ! counts=$(jq -r --arg board "$BOARD_SLUG" '
 					def norm(s): (s | ascii_downcase | gsub("[^a-z0-9]+"; "-"));
 					[
 					.. | objects
@@ -1096,23 +1153,12 @@ function module_images () {
 					| select((.file_extension? // "") | test("\\.(asc|torrent|sha)"; "i") | not)
 					| select(norm(.board_slug) == norm($board))
 					]
-					| length
+					| "\(length) \(map(select(.promoted=="true")) | length)"
 				' "$IMAGES_JSON_PATH" 2>/dev/null); then
 					echo "Images index: FAILED (parse error in index file)"
 					return 1
 				fi
-
-				promoted_count=$(jq -r --arg board "$BOARD_SLUG" '
-					def norm(s): (s | ascii_downcase | gsub("[^a-z0-9]+"; "-"));
-					[
-					.. | objects
-					| select(.board_slug? != null)
-					| select((.file_extension? // "") | test("\\.(asc|torrent|sha)"; "i") | not)
-					| select(norm(.board_slug) == norm($board))
-					| select(.promoted=="true")
-					]
-					| length
-				' "$IMAGES_JSON_PATH" 2>/dev/null)
+				read -r count promoted_count <<< "$counts"
 
 				echo "Images index: OK"
 				echo "Board slug:        $BOARD_SLUG"
@@ -1120,65 +1166,7 @@ function module_images () {
 				echo "Promoted images:   $promoted_count"
 				[[ -d "$IMAGES_BASE" ]] && echo "Cache directory:   $IMAGES_BASE"
 				[[ -n "$(command -v pv)" ]] && echo "Progress helper:   pv (enabled)" || echo "Progress helper:   pv (not installed)"
-
-				# --- NEW: count flashable block devices (excluding system disks) ---
-				local blockdev_count=0
-				local raw_devices line dev bytes
-				local rootdev bootdev bootefidev
-				local rootdisk="" bootdisk="" bootefidisk=""
-
-				# Find devices backing /, /boot, /boot/efi
-				rootdev=$(findmnt -n -o SOURCE --nofsroot / 2>/dev/null || echo "")
-				bootdev=$(findmnt -n -o SOURCE --nofsroot /boot 2>/dev/null || echo "")
-				bootefidev=$(findmnt -n -o SOURCE --nofsroot /boot/efi 2>/dev/null || echo "")
-
-				# Resolve to parent disks
-				if [[ -n "$rootdev" ]]; then
-					local rd
-					rd=$(lsblk -no PKNAME "$rootdev" 2>/dev/null || true)
-					rootdisk=${rd:+/dev/$rd}
-					[[ -z "$rd" ]] && rootdisk="$rootdev"
-				fi
-
-				if [[ -n "$bootdev" ]]; then
-					local bd
-					bd=$(lsblk -no PKNAME "$bootdev" 2>/dev/null || true)
-					bootdisk=${bd:+/dev/$bd}
-					[[ -z "$bd" ]] && bootdisk="$bootdev"
-				fi
-
-				if [[ -n "$bootefidev" ]]; then
-					local ed
-					ed=$(lsblk -no PKNAME "$bootefidev" 2>/dev/null || true)
-					bootefidisk=${ed:+/dev/$ed}
-					[[ -z "$ed" ]] && bootefidisk="$bootefidev"
-				fi
-
-				# List candidate devices
-				raw_devices=$(lsblk -dpno NAME | grep -E '/dev/(sd|hd|vd|nvme|mmcblk)' || true)
-
-				if [[ -n "$raw_devices" ]]; then
-					while IFS= read -r dev; do
-						bytes=$(lsblk -bdno SIZE "$dev" 2>/dev/null || echo 0)
-						(( bytes <= 0 )) && continue
-
-						# Skip system disks
-						[[ "$dev" == "$rootdisk" ]]     && continue
-						[[ "$dev" == "$bootdisk" ]]     && continue
-						[[ "$dev" == "$bootefidisk" ]]  && continue
-
-						(( blockdev_count++ ))
-					done <<< "$raw_devices"
-				fi
-
 				echo "Flashable devices: $blockdev_count"
-
-				# If none available → fail status
-				if (( blockdev_count < 1 )); then
-					echo "No flashable block devices detected."
-					return 1
-				fi
-				# --- END NEW ---
 			else
 				echo "Images index: FAILED (could not fetch $ALL_IMAGES_JSON_URL)"
 				return 1
