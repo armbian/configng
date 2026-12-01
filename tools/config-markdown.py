@@ -167,9 +167,11 @@ def create_markdown_user(item, level=1, show_meta=True, force_title=False, skip_
 
     if 'sub' in item and item['id'] == DESKTOPS_ID:
         # Desktops: one section per desktop, split by the status in its YAML.
+        # The menu nests the actions under one item per desktop: list the actions.
         grouped_subs = {}
-        for sub_item in item['sub']:
-            grouped_subs.setdefault(_desktop_key(sub_item), []).append(sub_item)
+        for group in item['sub']:
+            for sub_item in group.get('sub') or [group]:
+                grouped_subs.setdefault(_desktop_key(sub_item), []).append(sub_item)
         for title, status in (("Supported", "supported"), ("Community", "community"),
                               ("Unsupported", "unsupported"), ("Other", None)):
             groups = [g for de, g in grouped_subs.items()
