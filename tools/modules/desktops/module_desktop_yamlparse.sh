@@ -23,7 +23,7 @@ function module_desktop_yamlparse() {
 	local de="$1"
 	local yaml_dir="${desktops_dir}/yaml"
 	local parser="${desktops_dir}/scripts/parse_desktop_yaml.py"
-	local arch="${2:-$(dpkg --print-architecture)}"
+	local arch="${2:-${_DESKTOP_ARCH:=$(dpkg --print-architecture)}}"
 	local release="${3:-$DISTROID}"
 	local tier="${4:-minimal}"
 
@@ -66,11 +66,35 @@ function module_desktop_yamlparse() {
 			DESKTOP_REPO_KEY_URL=""
 			DESKTOP_REPO_KEYRING=""
 
+			# Menu conditions call this about 100 times per render, and the
+			# YAML does not change while armbian-config runs. Parse all
+			# desktops in one Python run and keep the result.
+			declare -gA _DESKTOP_YAML_CACHE
+			local _set="${arch}|${release}|${tier}"
+			if [[ -z "${_DESKTOP_YAML_CACHE[$_set]+x}" ]]; then
+				_DESKTOP_YAML_CACHE[$_set]=1
+				local _line _name="" _block=""
+				while IFS= read -r _line; do
+					if [[ "$_line" == "#DESKTOP "* ]]; then
+						[[ -n "$_name" ]] && _DESKTOP_YAML_CACHE["${_name}|${_set}"]="$_block"
+						_name="${_line#\#DESKTOP }"
+						_block=""
+					else
+						_block+="${_line}"$'\n'
+					fi
+				done < <(python3 "$parser" "$yaml_dir" --all "$release" "$arch" --tier "$tier" 2>/dev/null)
+				[[ -n "$_name" ]] && _DESKTOP_YAML_CACHE["${_name}|${_set}"]="$_block"
+			fi
+
 			local _output
-			_output=$(python3 "$parser" "$yaml_dir" "$de" "$release" "$arch" --tier "$tier" 2>&1) || {
-				echo "Error: failed to parse YAML for '${de}' at tier '${tier}': ${_output}" >&2
-				return 1
-			}
+			if [[ -n "${_DESKTOP_YAML_CACHE["${de}|${_set}"]+x}" ]]; then
+				_output="${_DESKTOP_YAML_CACHE["${de}|${_set}"]}"
+			else
+				_output=$(python3 "$parser" "$yaml_dir" "$de" "$release" "$arch" --tier "$tier" 2>&1) || {
+					echo "Error: failed to parse YAML for '${de}' at tier '${tier}': ${_output}" >&2
+					return 1
+				}
+			fi
 			eval "$_output" || return 1
 		;;
 	esac
@@ -83,7 +107,7 @@ function module_desktop_yamlparse() {
 function module_desktop_yamlparse_list() {
 	local yaml_dir="${desktops_dir}/yaml"
 	local parser="${desktops_dir}/scripts/parse_desktop_yaml.py"
-	local arch="${1:-$(dpkg --print-architecture)}"
+	local arch="${1:-${_DESKTOP_ARCH:=$(dpkg --print-architecture)}}"
 	local release="${2:-$DISTROID}"
 
 	python3 "$parser" "$yaml_dir" "--list" "$release" "$arch"
