@@ -889,7 +889,7 @@
                             "sub": [
                                 {
                                     "id": "HYPR01",
-                                    "description": "Install Hyprland",
+                                    "description": "Install Hyprland (minimal)",
                                     "short": "Hyprland",
                                     "command": [
                                         "module_desktops install de=hyprland tier=minimal"
@@ -1000,7 +1000,7 @@
                             "sub": [
                                 {
                                     "id": "COSM01",
-                                    "description": "Install COSMIC",
+                                    "description": "Install COSMIC (minimal)",
                                     "short": "COSMIC",
                                     "command": [
                                         "module_desktops install de=cosmic tier=minimal"
