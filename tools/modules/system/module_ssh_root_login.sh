@@ -21,18 +21,24 @@ function module_ssh_root_login() {
 	local commands
 	IFS=' ' read -r -a commands <<< "${module_options["module_ssh_root_login,example"]}"
 
-	# Match User root blocks count. Over SSH, the client's address counts too (a Match
-	# Address block can open root to the LAN): the more permissive value wins.
-	# Without a usable sshd -T: the OpenSSH default.
-	_ssh_root_login_value() {
-		local addr v value="" rank best=-1
+	# The value for root from this host and, over SSH, from the client's address (a Match
+	# Address block can open root to the LAN only): one line per address.
+	_ssh_root_login_values() {
+		local addr
 		for addr in 127.0.0.1 ${SSH_CONNECTION:+"${SSH_CONNECTION%% *}"}; do
-			v=$(sshd -T -C "user=root,host=localhost,addr=${addr}" 2> /dev/null | awk '$1 == "permitrootlogin" {print $2}')
+			sshd -T -C "user=root,host=localhost,addr=${addr}" 2> /dev/null | awk '$1 == "permitrootlogin" {print $2}'
+		done
+	}
+
+	# The menu state: the most permissive value. Without a usable sshd -T: the OpenSSH default.
+	_ssh_root_login_value() {
+		local v value="" rank best=-1
+		while read -r v; do
 			case "${v}" in
 				yes) rank=3 ;; prohibit-password | without-password) rank=2 ;; forced-commands-only) rank=1 ;; no) rank=0 ;; *) continue ;;
 			esac
 			((rank > best)) && best=${rank} && value=${v}
-		done
+		done < <(_ssh_root_login_values)
 		echo "${value:-prohibit-password}"
 	}
 
@@ -44,31 +50,33 @@ function module_ssh_root_login() {
 	}
 
 	_ssh_root_login_set() {
-		local value="$1" old existed=0 now
+		local value="$1" backup="" v
+		# An exact copy of the previous file for the rollback.
 		if [[ -e "${dropin}" ]]; then
-			old=$(< "${dropin}") || return 1
-			existed=1
+			backup="${dropin}.bak"
+			cp -p "${dropin}" "${backup}" || { rm -f "${backup}"; return 1; }
 		fi
 		_ssh_root_login_write "# Written by armbian-config or armbian-firstlogin. Read before sshd_config: this value wins.
-PermitRootLogin ${value}" || return 1
+PermitRootLogin ${value}" || { rm -f "${backup}"; return 1; }
 		# sshd must accept the configuration. Else the previous state comes back.
 		if ! sshd -t; then
-			if ((existed)); then _ssh_root_login_write "${old}"; else rm -f "${dropin}"; fi
+			if [[ -n "${backup}" ]]; then mv -f "${backup}" "${dropin}"; else rm -f "${dropin}"; fi
 			echo "Error: sshd does not accept the configuration, nothing changed"
 			return 1
 		fi
-		srv_restart ssh
-		if _srv_system_running && ! srv_active ssh; then
-			echo "Error: the SSH service does not run after the restart"
+		rm -f "${backup}"
+		# srv_restart hides the result. Inside a container there is no restart.
+		if _srv_system_running && ! systemctl restart ssh; then
+			echo "Error: the SSH service did not restart"
 			return 1
 		fi
 		# Another setting can still win: a Match block, a drop-in read before this file,
-		# or no Include of sshd_config.d. Then the change is not in effect.
-		now=$(_ssh_root_login_value)
-		if [[ "${now}" != "${value}" ]]; then
-			echo "Error: PermitRootLogin for root is \"${now}\": another sshd setting wins"
+		# or no Include of sshd_config.d. Each address must have the new value.
+		while read -r v; do
+			[[ "${v}" == "${value}" ]] && continue
+			echo "Error: PermitRootLogin for root is \"${v}\": another sshd setting wins"
 			return 1
-		fi
+		done < <(_ssh_root_login_values)
 	}
 
 	case "$1" in
