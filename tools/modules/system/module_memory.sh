@@ -14,10 +14,19 @@ module_options+=(
 	["module_memory,help_tune"]="Fine-tune ZRAM compression and system memory parameters"
 )
 #
-# Active ZRAM swap devices
+# Active ZRAM swap devices of the Armbian service. Other tools (zram-tools,
+# systemd-zram-generator) can have their own ZRAM swap: leave it alone.
 #
 function _memory_zram_swaps () {
-	swapon --show=NAME --noheadings 2>/dev/null | grep '^/dev/zram'
+	local state=/run/armbian-zram-config.swaps
+	if [[ -f "$state" ]]; then
+		swapon --show=NAME --noheadings 2>/dev/null | grep -xFf "$state"
+	elif grep -q "${state##*/}" /usr/lib/armbian/armbian-zram-config 2>/dev/null; then
+		: # The service keeps a device list and has no swap now.
+	elif ! pkg_installed zram-tools && ! pkg_installed systemd-zram-generator; then
+		# Older service versions keep no device list: all ZRAM swap is theirs.
+		swapon --show=NAME --noheadings 2>/dev/null | grep '^/dev/zram'
+	fi
 }
 
 #
@@ -35,6 +44,7 @@ function _memory_zram_swaps_off () {
 		udevadm settle 2>/dev/null
 		zramctl --reset "$dev" 2>/dev/null || failed=1
 	done
+	(( failed )) || rm -f /run/armbian-zram-config.swaps
 	return $failed
 }
 
