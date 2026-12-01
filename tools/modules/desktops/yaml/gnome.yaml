@@ -13,9 +13,10 @@ status: supported
 tiers:
   minimal:
     packages:
+      # The first package marks GNOME as installed: keep gnome-session first.
+      - gnome-session
       # Firmware updates; GNOME Settings Device Security reads it.
       - fwupd
-      - gnome-session
       - gnome-shell
       - gnome-control-center
       - gnome-system-monitor
