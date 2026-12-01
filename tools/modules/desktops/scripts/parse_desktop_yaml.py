@@ -73,6 +73,7 @@ Output (bash eval-friendly):
 """
 
 import sys
+import copy
 import os
 import re
 import yaml
@@ -104,12 +105,20 @@ def _tiers_up_to(target):
     return list(TIERS_IN_ORDER[:TIERS_IN_ORDER.index(target) + 1])
 
 
+# The C loader is much faster than the pure Python one: use it when present.
+_YAML_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+_YAML_CACHE = {}
+
+
 def _load_yaml(path):
-    if not os.path.exists(path):
-        return {}
-    with open(path) as f:
-        data = yaml.safe_load(f)
-    return data if isinstance(data, dict) else {}
+    """Load a YAML file once per run. Callers get a copy: they change lists in place."""
+    if path not in _YAML_CACHE:
+        data = {}
+        if os.path.exists(path):
+            with open(path) as f:
+                data = yaml.load(f, Loader=_YAML_LOADER)
+        _YAML_CACHE[path] = data if isinstance(data, dict) else {}
+    return copy.deepcopy(_YAML_CACHE[path])
 
 
 def load_common(yaml_dir):
