@@ -36,17 +36,24 @@ function module_ssh_root_login() {
 		echo "${value:-prohibit-password}"
 	}
 
+	# Write through a temporary file: a failed write keeps the previous file.
+	# sshd reads only *.conf from sshd_config.d.
+	_ssh_root_login_write() {
+		mkdir -p "${dropin%/*}" && printf '%s\n' "$1" > "${dropin}.tmp" && mv -f "${dropin}.tmp" "${dropin}" ||
+			{ rm -f "${dropin}.tmp"; return 1; }
+	}
+
 	_ssh_root_login_set() {
 		local value="$1" old existed=0 now
 		if [[ -e "${dropin}" ]]; then
 			old=$(< "${dropin}") || return 1
 			existed=1
 		fi
-		mkdir -p "${dropin%/*}" &&
-			printf '# Written by armbian-config or armbian-firstlogin. Read before sshd_config: this value wins.\nPermitRootLogin %s\n' "${value}" > "${dropin}" || return 1
+		_ssh_root_login_write "# Written by armbian-config or armbian-firstlogin. Read before sshd_config: this value wins.
+PermitRootLogin ${value}" || return 1
 		# sshd must accept the configuration. Else the previous state comes back.
 		if ! sshd -t; then
-			if ((existed)); then printf '%s\n' "${old}" > "${dropin}"; else rm -f "${dropin}"; fi
+			if ((existed)); then _ssh_root_login_write "${old}"; else rm -f "${dropin}"; fi
 			echo "Error: sshd does not accept the configuration, nothing changed"
 			return 1
 		fi
@@ -55,9 +62,13 @@ function module_ssh_root_login() {
 			echo "Error: the SSH service does not run after the restart"
 			return 1
 		fi
-		# Another setting can still win: a Match block, or a drop-in read before this file.
+		# Another setting can still win: a Match block, a drop-in read before this file,
+		# or no Include of sshd_config.d. Then the change is not in effect.
 		now=$(_ssh_root_login_value)
-		[[ "${now}" == "${value}" ]] || echo "Warning: PermitRootLogin for root is \"${now}\": another sshd setting wins"
+		if [[ "${now}" != "${value}" ]]; then
+			echo "Error: PermitRootLogin for root is \"${now}\": another sshd setting wins"
+			return 1
+		fi
 	}
 
 	case "$1" in
