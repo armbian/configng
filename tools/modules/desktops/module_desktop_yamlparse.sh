@@ -73,17 +73,11 @@ function module_desktop_yamlparse() {
 			local _set="${arch}|${release}|${tier}"
 			if [[ -z "${_DESKTOP_YAML_CACHE[$_set]+x}" ]]; then
 				_DESKTOP_YAML_CACHE[$_set]=1
-				local _line _name="" _block=""
-				while IFS= read -r _line; do
-					if [[ "$_line" == "#DESKTOP "* ]]; then
-						[[ -n "$_name" ]] && _DESKTOP_YAML_CACHE["${_name}|${_set}"]="$_block"
-						_name="${_line#\#DESKTOP }"
-						_block=""
-					else
-						_block+="${_line}"$'\n'
-					fi
+				# NUL-separated pairs: desktop name, then its output.
+				local _name _block
+				while IFS= read -r -d '' _name && IFS= read -r -d '' _block; do
+					_DESKTOP_YAML_CACHE["${_name}|${_set}"]="$_block"
 				done < <(python3 "$parser" "$yaml_dir" --all "$release" "$arch" --tier "$tier" 2>/dev/null)
-				[[ -n "$_name" ]] && _DESKTOP_YAML_CACHE["${_name}|${_set}"]="$_block"
 			fi
 
 			local _output

@@ -42,9 +42,10 @@ Usage
   parse_desktop_yaml.py <yaml_dir> --primaries <release> <arch>
   parse_desktop_yaml.py <yaml_dir> --all <release> <arch> --tier <tier>
 
---all prints the output of every desktop, each block after a "#DESKTOP <name>"
-line. A desktop that does not parse is left out. One run is much faster than
-one run per desktop.
+--all prints, for every desktop, its name and its output, each followed by a
+NUL byte. NUL cannot occur in the output, so a value never breaks the framing.
+A desktop that does not parse is left out. One run is much faster than one
+run per desktop.
 
 Output (bash eval-friendly):
   DESKTOP_PACKAGES="pkg1 pkg2 ..."
@@ -635,8 +636,7 @@ def parse_all(yaml_dir, release, arch, tier):
                 parse_desktop(yaml_dir, name, release, arch, tier)
         except (SystemExit, Exception):
             continue
-        print(f"#DESKTOP {name}")
-        print(buf.getvalue(), end="")
+        sys.stdout.write(f"{name}\0{buf.getvalue()}\0")
 
 
 def _usage():
@@ -689,6 +689,7 @@ if __name__ == "__main__":
     elif sys.argv[2] == "--all":
         if len(sys.argv) != 7 or sys.argv[5] != "--tier":
             _usage()
+        _tiers_up_to(sys.argv[6])  # exits on an invalid tier
         parse_all(yaml_dir, sys.argv[3], sys.argv[4], sys.argv[6])
     else:
         # parse_desktop: yaml_dir de_name release arch --tier <tier>

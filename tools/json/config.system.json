@@ -114,7 +114,7 @@
                             "id": "CINM00",
                             "description": "Cinnamon",
                             "short": "Cinnamon",
-                            "condition": "module_desktop_supported cinnamon || module_desktops status de=cinnamon",
+                            "condition": "(! module_desktops installed && module_desktop_supported cinnamon) || module_desktops status de=cinnamon",
                             "sub": [
                                 {
                                     "id": "CINM01",
@@ -225,7 +225,7 @@
                             "id": "GNME00",
                             "description": "GNOME",
                             "short": "GNOME",
-                            "condition": "module_desktop_supported gnome || module_desktops status de=gnome",
+                            "condition": "(! module_desktops installed && module_desktop_supported gnome) || module_desktops status de=gnome",
                             "sub": [
                                 {
                                     "id": "GNME01",
@@ -336,7 +336,7 @@
                             "id": "MATE00",
                             "description": "MATE",
                             "short": "MATE",
-                            "condition": "module_desktop_supported mate || module_desktops status de=mate",
+                            "condition": "(! module_desktops installed && module_desktop_supported mate) || module_desktops status de=mate",
                             "sub": [
                                 {
                                     "id": "MATE01",
@@ -447,7 +447,7 @@
                             "id": "I3WM00",
                             "description": "i3",
                             "short": "i3",
-                            "condition": "module_desktop_supported i3-wm || module_desktops status de=i3-wm",
+                            "condition": "(! module_desktops installed && module_desktop_supported i3-wm) || module_desktops status de=i3-wm",
                             "sub": [
                                 {
                                     "id": "I3WM01",
@@ -558,7 +558,7 @@
                             "id": "KDEP00",
                             "description": "KDE Plasma",
                             "short": "KDE Plasma",
-                            "condition": "module_desktop_supported kde-plasma || module_desktops status de=kde-plasma",
+                            "condition": "(! module_desktops installed && module_desktop_supported kde-plasma) || module_desktops status de=kde-plasma",
                             "sub": [
                                 {
                                     "id": "KDEP01",
@@ -669,7 +669,7 @@
                             "id": "KDEN00",
                             "description": "KDE Neon",
                             "short": "KDE Neon",
-                            "condition": "module_desktop_supported kde-neon || module_desktops status de=kde-neon",
+                            "condition": "(! module_desktops installed && module_desktop_supported kde-neon) || module_desktops status de=kde-neon",
                             "sub": [
                                 {
                                     "id": "KDEN01",
@@ -723,7 +723,7 @@
                             "id": "BDGE00",
                             "description": "Budgie",
                             "short": "Budgie",
-                            "condition": "module_desktop_supported budgie || module_desktops status de=budgie",
+                            "condition": "(! module_desktops installed && module_desktop_supported budgie) || module_desktops status de=budgie",
                             "sub": [
                                 {
                                     "id": "BDGE01",
@@ -777,7 +777,7 @@
                             "id": "DEEP00",
                             "description": "Deepin",
                             "short": "Deepin",
-                            "condition": "module_desktop_supported deepin || module_desktops status de=deepin",
+                            "condition": "(! module_desktops installed && module_desktop_supported deepin) || module_desktops status de=deepin",
                             "sub": [
                                 {
                                     "id": "DEEP01",
@@ -831,7 +831,7 @@
                             "id": "ENLT00",
                             "description": "Enlightenment",
                             "short": "Enlightenment",
-                            "condition": "module_desktop_supported enlightenment || module_desktops status de=enlightenment",
+                            "condition": "(! module_desktops installed && module_desktop_supported enlightenment) || module_desktops status de=enlightenment",
                             "sub": [
                                 {
                                     "id": "ENLT01",
@@ -885,7 +885,7 @@
                             "id": "HYPR00",
                             "description": "Hyprland",
                             "short": "Hyprland",
-                            "condition": "module_desktop_supported hyprland || module_desktops status de=hyprland",
+                            "condition": "(! module_desktops installed && module_desktop_supported hyprland) || module_desktops status de=hyprland",
                             "sub": [
                                 {
                                     "id": "HYPR01",
@@ -996,7 +996,7 @@
                             "id": "COSM00",
                             "description": "COSMIC",
                             "short": "COSMIC",
-                            "condition": "module_desktop_supported cosmic || module_desktops status de=cosmic",
+                            "condition": "(! module_desktops installed && module_desktop_supported cosmic) || module_desktops status de=cosmic",
                             "sub": [
                                 {
                                     "id": "COSM01",
@@ -1107,7 +1107,7 @@
                             "id": "BIAN00",
                             "description": "Bianbu",
                             "short": "Bianbu",
-                            "condition": "module_desktop_supported bianbu || module_desktops status de=bianbu",
+                            "condition": "(! module_desktops installed && module_desktop_supported bianbu) || module_desktops status de=bianbu",
                             "sub": [
                                 {
                                     "id": "BIAN01",
@@ -1218,7 +1218,7 @@
                             "id": "XFCE00",
                             "description": "XFCE",
                             "short": "XFCE",
-                            "condition": "module_desktop_supported xfce || module_desktops status de=xfce",
+                            "condition": "(! module_desktops installed && module_desktop_supported xfce) || module_desktops status de=xfce",
                             "sub": [
                                 {
                                     "id": "XFCE01",
