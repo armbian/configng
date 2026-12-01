@@ -14,7 +14,7 @@ module_options+=(
 #
 function module_desktop_supported() {
 	local de="$1"
-	local arch="${2:-$(dpkg --print-architecture)}"
+	local arch="${2:-${_DESKTOP_ARCH:=$(dpkg --print-architecture)}}"
 	local release="${3:-$DISTROID}"
 
 	case "$de" in
