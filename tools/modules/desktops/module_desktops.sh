@@ -974,6 +974,32 @@ function module_desktops() {
 				done
 			fi
 
+			# Keep the network stack. Install switched the system network to
+			# NetworkManager (netplan renderer), so purging it, or a package
+			# it needs, leaves the system offline.
+			if [[ ${#to_remove[@]} -gt 0 ]]; then
+				local -A keep=()
+				for pkg in network-manager netplan.io wpasupplicant \
+					$(apt-cache depends --recurse --no-recommends --no-suggests --no-conflicts \
+						--no-breaks --no-replaces --no-enhances network-manager netplan.io wpasupplicant 2>/dev/null |
+						sed -n 's/^\([a-z0-9][a-z0-9.+-]*\)$/\1/p; s/^ *|\{0,1\}\(Pre\)\{0,1\}Depends: \([a-z0-9][a-z0-9.+-]*\)$/\2/p'); do
+					keep[$pkg]=1
+				done
+				local kept=() filtered=()
+				for pkg in "${to_remove[@]}"; do
+					if [[ -n "${keep[${pkg%:*}]:-}" ]]; then
+						kept+=("$pkg")
+					else
+						filtered+=("$pkg")
+					fi
+				done
+				to_remove=("${filtered[@]}")
+				if [[ ${#kept[@]} -gt 0 ]]; then
+					echo "Keeping the network stack: ${kept[*]}"
+					apt-mark manual "${kept[@]}" > /dev/null 2>&1
+				fi
+			fi
+
 			if [[ ${#to_remove[@]} -gt 0 ]]; then
 				# Straight purge — do NOT use pkg_remove (which does
 				# `apt-get autopurge`). autopurge adds an orphan-cleanup
