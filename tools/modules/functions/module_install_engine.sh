@@ -2666,7 +2666,9 @@ install_run_clone() {
 		|| { install_log ERR "clone: cannot list the mounts of $src"; return "$INSTALL_EX_USAGE"; }
 	[[ -z "$list" ]] || mapfile -t mounts <<<"$list"
 	INSTALL_LOG="$(mktemp -p /run armbian-install-clone.XXXXXX)" || INSTALL_LOG=/dev/null
-	# The thaw writes here the mounts it cannot restore.
+	# A failed thaw exits the subshell with 79. It also writes the mounts it
+	# cannot restore here, for the message: the exit status does not need the file.
+	local thaw_failed=79
 	stuck="$(mktemp -p /run armbian-install-clone-stuck.XXXXXX)" || stuck=/dev/null
 	# A subshell with its own trap: an error or a signal never leaves a filesystem
 	# frozen, and the caller's traps stay as they are.
@@ -2691,10 +2693,10 @@ install_run_clone() {
 			done
 			frozen=("${left[@]}")
 			((${#frozen[@]} == 0)) && return 0
-			printf '%s\n' "${frozen[@]#?:}" >"$stuck"
+			printf '%s\n' "${frozen[@]#?:}" >"$stuck" 2>/dev/null || true
 			return 1
 		}
-		trap 'thaw || exit "$INSTALL_EX_TRANSFER"' EXIT
+		trap 'thaw || exit "$thaw_failed"' EXIT
 		trap 'exit 130' INT TERM HUP
 		sync
 		for m in "${mounts[@]}"; do
@@ -2719,8 +2721,10 @@ install_run_clone() {
 		fi
 	) || rc=$?
 	# A filesystem still frozen: a write to the real log can block. Keep the log in /run.
-	if [[ -s "$stuck" ]]; then
-		echo "clone: still frozen or read-only: $(tr '\n' ' ' <"$stuck"). Log: $INSTALL_LOG" >&2
+	if [[ "$rc" == "$thaw_failed" || -s "$stuck" ]]; then
+		local names=""
+		[[ -s "$stuck" ]] && names="$(tr '\n' ' ' <"$stuck")"
+		echo "clone: still frozen or read-only: ${names:-a source filesystem}. Log: $INSTALL_LOG" >&2
 		INSTALL_LOG="$real_log"
 		return "$INSTALL_EX_TRANSFER"
 	fi
