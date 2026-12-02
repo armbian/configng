@@ -2552,16 +2552,18 @@ install_clone_span() {
 }
 
 install_clone_check() {
-	# install_clone_check <span_bytes> <source_sector> <target_bytes> <target_sector>
+	# install_clone_check <span_bytes> <source_sector> <target_bytes> <target_sector> [label]
 	# The target must hold the span, with the same logical sector size: a partition
 	# table counts in sectors, so a copy to a 4Kn disk from a 512-byte disk breaks it.
-	local span="$1" ssec="$2" tbytes="$3" tsec="$4"
+	# GPT: also room for the backup table at the end (16 KiB entries, 1 header sector).
+	local span="$1" ssec="$2" tbytes="$3" tsec="$4" label="${5:-}" need="$1"
 	if [[ "$ssec" != "$tsec" ]]; then
 		install_log ERR "clone: sector size differs (source $ssec, target $tsec bytes)"
 		return "$INSTALL_EX_USAGE"
 	fi
-	if ((tbytes < span)); then
-		install_log ERR "clone: target too small ($tbytes bytes, need $span)"
+	[[ "$label" == gpt ]] && need=$((span + 16384 + ssec))
+	if ((tbytes < need)); then
+		install_log ERR "clone: target too small ($tbytes bytes, need $need)"
 		return "$INSTALL_EX_NOSPACE"
 	fi
 }
@@ -2571,8 +2573,9 @@ install_clone_mounts() {
 	# The mount points to freeze: one per mounted filesystem on <disk> (also through
 	# LUKS), deepest first. lsblk MOUNTPOINT shows one mount per device, so a btrfs
 	# with several subvolume mounts is frozen once. Swap is not frozen.
+	# Fails when lsblk fails: an unknown mount must not stay writable during the copy.
 	local disk="$1" raw="${2:-}"
-	[[ -n "$raw" ]] || raw="$(lsblk -nr -o MOUNTPOINT "$disk" 2>/dev/null)"
+	[[ -n "$raw" ]] || raw="$(lsblk -nr -o MOUNTPOINT "$disk" 2>/dev/null)" || return "$INSTALL_EX_USAGE"
 	# lsblk -r escapes a space as \x20.
 	grep -v -e '^$' -e '^\[SWAP\]$' <<<"$raw" | sed 's/\\x20/ /g' | awk '{ print length($0) "\t" $0 }' | sort -rn | cut -f2-
 }
@@ -2630,7 +2633,7 @@ install_run_clone() {
 	[[ -b "$dst" ]] || { install_log ERR "clone: target '$dst' is not a block device"; return "$INSTALL_EX_NODEV"; }
 	[[ "$(readlink -f "$src")" != "$(readlink -f "$dst")" ]] || { install_log ERR "clone: target is the source disk"; return "$INSTALL_EX_USAGE"; }
 	[[ "$dst" != /dev/mtdblock* ]] || { install_log ERR "clone: '$dst' is SPI/MTD flash, not a valid target"; return "$INSTALL_EX_NODEV"; }
-	! install_ufs_reserved_lu "$dst" || { install_log ERR "clone: '$dst' is a UFS boot or vendor LU, not a valid target"; return "$INSTALL_EX_NODEV"; }
+	! install_ufs_reserved_lu "$(readlink -f "$dst")" || { install_log ERR "clone: '$dst' is a UFS boot or vendor LU, not a valid target"; return "$INSTALL_EX_NODEV"; }
 	! install_disk_in_use "$dst" || { install_log ERR "clone: '$dst' is in use (mounted, swap, or lsblk failed) - refusing to modify it"; return "$INSTALL_EX_USAGE"; }
 
 	local ssec tsec span label tbytes
@@ -2638,43 +2641,56 @@ install_run_clone() {
 	read -r span label _ <<<"$(install_clone_span "$(sfdisk --json "$src" 2>/dev/null)" "$ssec")" || return "$INSTALL_EX_NODEV"
 	[[ -n "$span" ]] || return "$INSTALL_EX_NODEV"
 	tbytes="$(blockdev --getsize64 "$dst")"
-	install_clone_check "$span" "$ssec" "$tbytes" "$tsec" || return
+	install_clone_check "$span" "$ssec" "$tbytes" "$tsec" "$label" || return
 
 	# Writes to a frozen filesystem block until the thaw: also the log. Log to /run
 	# while frozen, append the lines to the real log after the thaw.
-	local real_log="$INSTALL_LOG" mounts=() rc=0
-	mapfile -t mounts < <(install_clone_mounts "$src")
+	local real_log="$INSTALL_LOG" mounts=() list rc=0 stuck
+	list="$(install_clone_mounts "$src")" \
+		|| { install_log ERR "clone: cannot list the mounts of $src"; return "$INSTALL_EX_USAGE"; }
+	[[ -z "$list" ]] || mapfile -t mounts <<<"$list"
 	INSTALL_LOG="$(mktemp -p /run armbian-install-clone.XXXXXX)" || INSTALL_LOG=/dev/null
+	# The thaw writes here the mounts it cannot restore.
+	stuck="$(mktemp -p /run armbian-install-clone-stuck.XXXXXX)" || stuck=/dev/null
 	# A subshell with its own trap: an error or a signal never leaves a filesystem
 	# frozen, and the caller's traps stay as they are.
 	(
 		# "f:<mount>" is frozen, "r:<mount>" is remounted read-only.
+		# A mount is recorded before it changes: a signal during the change
+		# still leaves a record for the thaw.
 		frozen=()
 		# shellcheck disable=SC2329 # called by the trap
 		thaw() {
-			local i e
+			local i e out left=()
 			for ((i = ${#frozen[@]} - 1; i >= 0; i--)); do
 				e="${frozen[$i]}"
 				if [[ "$e" == f:* ]]; then
-					fsfreeze -u "${e#f:}" 2>/dev/null || true
+					# "Invalid argument": not frozen, the freeze did not happen.
+					out="$(LC_ALL=C fsfreeze -u "${e#f:}" 2>&1)" || [[ "$out" == *"Invalid argument"* ]] \
+						|| { left=("$e" "${left[@]}"); install_log ERR "clone: cannot thaw ${e#f:}: $out"; }
 				else
-					mount -o remount,rw "${e#r:}" 2>>"$INSTALL_LOG" || install_log ERR "clone: cannot remount ${e#r:} read-write"
+					mount -o remount,rw "${e#r:}" 2>>"$INSTALL_LOG" \
+						|| { left=("$e" "${left[@]}"); install_log ERR "clone: cannot remount ${e#r:} read-write"; }
 				fi
 			done
-			frozen=()
+			frozen=("${left[@]}")
+			((${#frozen[@]} == 0)) && return 0
+			printf '%s\n' "${frozen[@]#?:}" >"$stuck"
+			return 1
 		}
-		trap thaw EXIT
+		trap 'thaw || exit "$INSTALL_EX_TRANSFER"' EXIT
 		trap 'exit 130' INT TERM HUP
 		sync
 		for m in "${mounts[@]}"; do
-			if fsfreeze -f "$m" 2>>"$INSTALL_LOG"; then
-				frozen+=("f:$m")
+			# Already read-only: no writes during the copy, and it stays read-only.
+			[[ ",$(findmnt -no OPTIONS --mountpoint "$m" 2>/dev/null)," == *,ro,* ]] && continue
+			frozen+=("f:$m")
+			fsfreeze -f "$m" 2>>"$INSTALL_LOG" && continue
 			# vfat (the EFI partition, /boot/firmware) cannot freeze: read-only during the copy.
-			elif mount -o remount,ro "$m" 2>>"$INSTALL_LOG"; then
-				frozen+=("r:$m")
-			else
-				install_log ERR "clone: cannot freeze or remount $m read-only"; exit "$INSTALL_EX_TRANSFER"
-			fi
+			frozen[-1]="r:$m"
+			mount -o remount,ro "$m" 2>>"$INSTALL_LOG" && continue
+			unset 'frozen[-1]'
+			install_log ERR "clone: cannot freeze or remount $m read-only"; exit "$INSTALL_EX_TRANSFER"
 		done
 		if [[ "$verify" == 1 ]]; then
 			install_clone_copy "$src" "$dst" "$span" "$pfd" 0 60 || exit
@@ -2685,6 +2701,13 @@ install_run_clone() {
 			install_clone_copy "$src" "$dst" "$span" "$pfd" 0 90 || exit
 		fi
 	) || rc=$?
+	# A filesystem still frozen: a write to the real log can block. Keep the log in /run.
+	if [[ -s "$stuck" ]]; then
+		echo "clone: still frozen or read-only: $(tr '\n' ' ' <"$stuck"). Log: $INSTALL_LOG" >&2
+		INSTALL_LOG="$real_log"
+		return "$INSTALL_EX_TRANSFER"
+	fi
+	[[ "$stuck" == /dev/null ]] || rm -f "$stuck"
 	if [[ "$INSTALL_LOG" == /run/* ]]; then
 		cat "$INSTALL_LOG" >>"$real_log" 2>/dev/null; rm -f "$INSTALL_LOG"
 	fi
