@@ -52,6 +52,18 @@ DOS='{"partitiontable":{"label":"dos","partitions":[{"start":32768,"size":65536}
 	[ "$status" -eq "$INSTALL_EX_NOSPACE" ]
 }
 
+@test "clone check: GPT needs room for the backup table" {
+	run install_clone_check 1000 512 1000 512 gpt
+	[ "$status" -eq "$INSTALL_EX_NOSPACE" ]
+	run install_clone_check 1000 512 $((1000 + 16384 + 512)) 512 gpt
+	[ "$status" -eq 0 ]
+}
+
+@test "clone check: DOS fits the exact span" {
+	run install_clone_check 1000 512 1000 512 dos
+	[ "$status" -eq 0 ]
+}
+
 @test "clone check: another sector size is refused (4Kn)" {
 	run install_clone_check 1000 512 99999 4096
 	[ "$status" -eq "$INSTALL_EX_USAGE" ]
@@ -69,4 +81,17 @@ DOS='{"partitiontable":{"label":"dos","partitions":[{"start":32768,"size":65536}
 @test "clone mounts: lsblk escapes a space as \\x20" {
 	run install_clone_mounts /dev/x '/media/my\x20disk'
 	[ "$output" = "/media/my disk" ]
+}
+
+@test "clone mounts: a failed lsblk is an error" {
+	lsblk() { return 32; }
+	run install_clone_mounts /dev/x
+	[ "$status" -eq "$INSTALL_EX_USAGE" ]
+}
+
+@test "clone mounts: a disk without mounts gives no lines" {
+	lsblk() { printf '\n\n'; }
+	run install_clone_mounts /dev/x
+	[ "$status" -eq 0 ]
+	[ -z "$output" ]
 }

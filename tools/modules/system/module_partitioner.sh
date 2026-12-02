@@ -879,6 +879,19 @@ partitioner_cli_flash() {
 	return "$rc"
 }
 
+# The disk that holds /boot, /boot/efi or /boot/firmware, when it is not <root_disk>:
+# a split install (boot on SD, root on another disk). Clone copies one disk only.
+partitioner_boot_elsewhere() {
+	local mp src disk
+	for mp in /boot /boot/efi /boot/firmware; do
+		src="$(findmnt -no SOURCE --nofsroot --mountpoint "$mp" 2>/dev/null)" || continue
+		[[ "$src" == /dev/* ]] || continue
+		disk="$(lsblk -nrso NAME,TYPE "$src" 2>/dev/null | awk '$2 == "disk" { print $1; exit }')"
+		[[ -n "$disk" && "$disk" != "$1" ]] && { echo "$disk"; return 0; }
+	done
+	return 1
+}
+
 # Non-interactive raw copy of the running system's disk:
 #   armbian-install clone --target /dev/X [--verify] [--progress] --yes
 # Copies the boot media (bootloader area, partition table, partitions) up to the
@@ -905,6 +918,11 @@ partitioner_cli_clone() {
 	local root_disk; root_disk="$(partitioner_root_disk)"
 	[[ -n "$root_disk" && -b "/dev/$root_disk" ]] \
 		|| { echo "armbian-install clone: cannot find the disk of the running system" >&2; return "$INSTALL_EX_NODEV"; }
+	local boot_disk
+	if boot_disk="$(partitioner_boot_elsewhere "$root_disk")"; then
+		echo "armbian-install clone: /boot is on /dev/$boot_disk, the system on /dev/$root_disk. Clone copies one disk: use a normal install" >&2
+		return "$INSTALL_EX_USAGE"
+	fi
 	if [[ "$assume_yes" != 1 ]]; then
 		echo "armbian-install clone: refusing to overwrite all of $target without --yes" >&2
 		return "$INSTALL_EX_USAGE"
@@ -952,12 +970,15 @@ partitioner_api() {
 			[[ "$boot" == uefi ]] && uefi=1
 			install_plan_layout "$boot" "$fs" "$uefi" "$cap" "$sec" 0 "" "$crypt" ;;
 		clone-size)
-			# The bytes that clone copies: a target must hold them.
+			# The smallest target for clone, in bytes: the copy, and for GPT the backup table.
 			local disk; disk="$(partitioner_root_disk)"
 			[[ -b "/dev/$disk" ]] || return "$INSTALL_EX_NODEV"
-			local span
-			read -r span _ <<<"$(install_clone_span "$(sfdisk --json "/dev/$disk" 2>/dev/null)" "$(blockdev --getss "/dev/$disk")")"
+			# Split install: clone cannot copy it.
+			! partitioner_boot_elsewhere "$disk" >/dev/null || return "$INSTALL_EX_USAGE"
+			local span label sec
+			read -r span label sec <<<"$(install_clone_span "$(sfdisk --json "/dev/$disk" 2>/dev/null)" "$(blockdev --getss "/dev/$disk")")"
 			[[ -n "$span" ]] || return "$INSTALL_EX_NODEV"
+			[[ "$label" == gpt ]] && span=$((span + 16384 + sec))
 			echo "$span" ;;
 		*)
 			echo "usage: armbian-install --api {detect|plan|clone-size}" >&2; return "$INSTALL_EX_USAGE" ;;
@@ -1024,7 +1045,7 @@ partitioner_help() {
 
 	Machine-readable:
 	  armbian-install --api detect
-	  armbian-install --api clone-size                         # bytes that clone copies
+	  armbian-install --api clone-size                         # smallest clone target, bytes
 	  armbian-install --api plan --target /dev/sdX --boot uefi --fs ext4
 	EOF
 	# editorconfig-checker-enable

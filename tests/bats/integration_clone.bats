@@ -79,6 +79,37 @@ _install_clone_mounts_for_test() {
 	cmp "$BATS_TEST_TMPDIR/src/data" "$BATS_TEST_TMPDIR/dst/data"
 }
 
+@test "clone: a read-only source mount stays read-only" {
+	_source gpt
+	mountpoint -q "$BATS_TEST_TMPDIR/efi" || skip "mkfs.vfat not available"
+	mount -o remount,ro "$BATS_TEST_TMPDIR/efi"
+	install_clone_mounts() { _install_clone_mounts_for_test; }
+	run install_run_clone "$SRC" "$DST" 0 1
+	[ "$status" -eq 0 ]
+	[[ ",$(findmnt -no OPTIONS --mountpoint "$BATS_TEST_TMPDIR/efi")," == *,ro,* ]]
+	timeout 10 touch "$BATS_TEST_TMPDIR/src/after"
+}
+
+@test "clone: a failed mount list stops before the copy" {
+	_source gpt
+	install_clone_mounts() { return "$INSTALL_EX_USAGE"; }
+	run install_run_clone "$SRC" "$DST" 0 1
+	[ "$status" -eq "$INSTALL_EX_USAGE" ]
+	# The target is untouched: no partition table.
+	[ -z "$(sfdisk -d "$DST" 2>/dev/null)" ]
+}
+
+@test "clone: a failed thaw is an error and keeps the log in /run" {
+	_source gpt
+	install_clone_mounts() { echo "$BATS_TEST_TMPDIR/src"; }
+	fsfreeze() { [[ "$1" == -u ]] && { echo "thaw failed: test" >&2; return 1; }; command fsfreeze "$@"; }
+	run install_run_clone "$SRC" "$DST" 0 1
+	unset -f fsfreeze
+	fsfreeze -u "$BATS_TEST_TMPDIR/src"
+	[ "$status" -eq "$INSTALL_EX_TRANSFER" ]
+	[[ "$output" == *"still frozen or read-only: $BATS_TEST_TMPDIR/src"* ]]
+}
+
 @test "clone: a too small target is refused before any freeze" {
 	_source gpt
 	install_clone_mounts() { _install_clone_mounts_for_test; }
