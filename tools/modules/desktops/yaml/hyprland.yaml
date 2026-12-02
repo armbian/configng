@@ -82,6 +82,8 @@ tiers:
       # Terminal workspace. Autostart runs "herdr server", and Super+Ctrl+Return
       # and Super+Ctrl+K open it.
       - herdr
+      # Tool version manager. The Omarchy bash config activates it.
+      - mise
     packages_remove:
       - terminator
   mid:
@@ -223,7 +225,6 @@ tiers:
       - man-db
       - mesa-vulkan-drivers
       - minisign
-      - mise
       - monologue
       - moonlight-qt
       - mpv
