@@ -70,7 +70,9 @@ function set_term_colors() {
 			return 1
 			;;
 	esac
-	echo -e "$color"
+	# Only to a terminal: --api output is read by programs.
+	[[ -t 1 ]] && echo -e "$color"
+	return 0
 }
 
 module_options+=(
