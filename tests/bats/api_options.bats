@@ -1,0 +1,90 @@
+#!/usr/bin/env bats
+#
+# Unit tests for "armbian-install --api options": the JSON that graphical
+# frontends read to offer the same choices as the TUI.
+
+setup() {
+	declare -A module_options
+	source "${BATS_TEST_DIRNAME}/../../tools/modules/functions/module_install_engine.sh"
+	source "${BATS_TEST_DIRNAME}/../../tools/modules/system/module_partitioner.sh"
+	INSTALL_LOG=/dev/null
+	readlink() { echo /dev/nvme0n1; }
+	partitioner_root_disk() { echo mmcblk0; }
+	install_detect_targets() { printf 'nvme0n1\tnvme\t512110190592\t512\tnvme\tfalse\tSSD\n'; }
+	install_disk_in_use() { return 1; }
+	install_fs_kernel_supported() { [[ "$1" == btrfs ]]; }
+	install_disk_has_bitlocker() { return 1; }
+	blockdev() { echo 512110190592; }
+	partitioner_modes_for() { echo "uefi"; }
+	# [[ -b ]] cannot be stubbed: run the function body on a fake target check.
+	eval "$(declare -f partitioner_api_options | sed 's/\[\[ -b "\$target" \]\]/true/')"
+}
+
+@test "options: lists the modes with their encryption support and the filesystems" {
+	run partitioner_api_options /dev/nvme0n1
+	[ "$status" -eq 0 ]
+	[ "$(jq -r .error <<<"$output")" = "" ]
+	[ "$(jq -r .role <<<"$output")" = "nvme" ]
+	[ "$(jq -c '[.modes[] | [.id, .crypt]]' <<<"$output")" = '[["uefi",true]]' ]
+	[ "$(jq -c .fs <<<"$output")" = '["ext4","btrfs"]' ]
+	[ "$(jq -r .dualboot <<<"$output")" = "null" ]
+}
+
+@test "options: sd mode cannot encrypt" {
+	partitioner_modes_for() { echo "sd split-emmc"; }
+	run partitioner_api_options /dev/nvme0n1
+	[ "$(jq -c '[.modes[] | [.id, .crypt]]' <<<"$output")" = '[["sd",false],["split-emmc",true]]' ]
+}
+
+@test "options: a disk in use gets an error and no modes" {
+	install_disk_in_use() { return 0; }
+	run partitioner_api_options /dev/nvme0n1
+	[ "$status" -eq 0 ]
+	[[ "$(jq -r .error <<<"$output")" == *"in use"* ]]
+	[ "$(jq '.modes | length' <<<"$output")" -eq 0 ]
+}
+
+@test "options: a disk that is not a target gets an error" {
+	install_detect_targets() { :; }
+	run partitioner_api_options /dev/nvme0n1
+	[[ "$(jq -r .error <<<"$output")" == *"not an install target"* ]]
+}
+
+@test "options: dual-boot reports free space, the shrink limit and old Linux installs" {
+	partitioner_modes_for() { echo "uefi-dualboot uefi"; }
+	install_largest_free_mib() { echo 2048; }
+	install_detect_windows() { printf 'esp=/dev/nvme0n1p1\nwindows=/dev/nvme0n1p3\n'; }
+	install_dualboot_blocker() { :; }
+	blockdev() { [[ "$2" == /dev/nvme0n1p3 ]] && echo $(( 200 * 1073741824 )) || echo 512110190592; }
+	install_windows_min_bytes() { echo $(( 60 * 1073741824 )); }
+	install_part_span() { echo "300 205100"; }
+	install_free_region_at() { echo "205100 206124"; }
+	df() { printf 'Used\n8000\n'; }
+	install_linux_groups() { printf '/dev/nvme0n1p5,/dev/nvme0n1p6\t34359738368\text4+-\n'; }
+	run partitioner_api_options /dev/nvme0n1
+	[ "$status" -eq 0 ]
+	db="$(jq -c .dualboot <<<"$output")"
+	[ "$(jq -r .windows <<<"$db")" = /dev/nvme0n1p3 ]
+	[ "$(jq -r .free_mib <<<"$db")" -eq 2048 ]
+	# 8000 MiB used: + 25 % + 1 GiB.
+	[ "$(jq -r .min_new_mib <<<"$db")" -eq 11024 ]
+	# 1024 MiB after Windows + (140 GiB - 8 GiB) - 18 MiB.
+	[ "$(jq -r .max_new_mib <<<"$db")" -eq $(( 1024 + 132 * 1024 - 18 )) ]
+	[ "$(jq -c .replace <<<"$db")" = '[{"parts":["/dev/nvme0n1p5","/dev/nvme0n1p6"],"size":34359738368,"fs":["ext4"]}]' ]
+}
+
+@test "options: a dual-boot blocker keeps the free space as the limit" {
+	partitioner_modes_for() { echo "uefi-dualboot uefi"; }
+	install_largest_free_mib() { echo 2048; }
+	install_detect_windows() { printf 'esp=/dev/nvme0n1p1\nwindows=/dev/nvme0n1p3\n'; }
+	install_dualboot_blocker() { echo "hibernated"; return 1; }
+	install_linux_groups() { :; }
+	run partitioner_api_options /dev/nvme0n1
+	[ "$(jq -r .dualboot.blocker <<<"$output")" = hibernated ]
+	[ "$(jq -r .dualboot.max_new_mib <<<"$output")" -eq 2048 ]
+}
+
+@test "api: options needs --target" {
+	run partitioner_api options
+	[ "$status" -eq "$INSTALL_EX_USAGE" ]
+}

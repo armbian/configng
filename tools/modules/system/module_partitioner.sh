@@ -1134,9 +1134,86 @@ partitioner_api() {
 			[[ -n "$span" ]] || return "$INSTALL_EX_NODEV"
 			if [[ "$label" == gpt ]]; then tail="$(install_clone_gpt_tail "/dev/$disk" "$sec")" || return; fi
 			echo "$((span + tail))" ;;
+		options)
+			[[ "${1:-}" == --target && -n "${2:-}" ]] || { echo "usage: armbian-install --api options --target /dev/X" >&2; return "$INSTALL_EX_USAGE"; }
+			partitioner_api_options "$2" ;;
 		*)
-			echo "usage: armbian-install --api {detect|plan|clone-size|clone-boot}" >&2; return "$INSTALL_EX_USAGE" ;;
+			echo "usage: armbian-install --api {detect|plan|options|clone-size|clone-boot}" >&2; return "$INSTALL_EX_USAGE" ;;
 	esac
+}
+
+# The choices the TUI offers for one target, as JSON, for graphical frontends.
+# It reads the disk only. A refused target gets "error" and no modes.
+partitioner_api_options() {
+	local target; target="$(readlink -f "$1")"
+	[[ -b "$target" ]] || { echo "armbian-install: $1 is not a block device" >&2; return "$INSTALL_EX_NODEV"; }
+	local disk="${target#/dev/}" records role error=""
+	records="$(install_detect_targets "$(partitioner_root_disk)")" || records=""
+	role="$(awk -F'\t' -v d="$disk" '$1 == d { print $2 }' <<<"$records")"
+	if [[ -z "$role" ]]; then
+		error="$target is not an install target"
+	elif install_disk_in_use "$target"; then
+		error="$target is in use: it is mounted, holds swap, or lsblk failed on it"
+	fi
+
+	local -a modes=() fs=(ext4)
+	[[ -n "$error" ]] || read -r -a modes <<<"$(partitioner_modes_for "$role" "$disk")"
+	install_fs_kernel_supported btrfs && fs+=(btrfs)
+	install_fs_kernel_supported f2fs && fs+=(f2fs)
+
+	local m crypt modes_json="[]"
+	for m in "${modes[@]}"; do
+		crypt=false; install_crypt_mode_ok "$m" && crypt=true
+		modes_json="$(jq -c --arg id "$m" --arg desc "$(partitioner_mode_desc "$m")" --argjson crypt "$crypt" \
+			'. + [{id: $id, desc: $desc, crypt: $crypt}]' <<<"$modes_json")"
+	done
+
+	local bitlocker=false dualboot=null
+	[[ -d /sys/firmware/efi ]] && install_disk_has_bitlocker "$target" && bitlocker=true
+	[[ " ${modes[*]} " == *" uefi-dualboot "* ]] && dualboot="$(partitioner_api_dualboot "$target")"
+
+	jq -n --arg target "$target" --arg role "$role" --arg error "$error" \
+		--argjson size "$(blockdev --getsize64 "$target" 2>/dev/null || echo 0)" \
+		--argjson modes "$modes_json" --argjson bitlocker "$bitlocker" --argjson dualboot "$dualboot" \
+		'{target: $target, role: $role, size: $size, error: $error, modes: $modes,
+		  fs: $ARGS.positional, bitlocker: $bitlocker, dualboot: $dualboot}' --args "${fs[@]}"
+}
+
+# The dual-boot facts of a disk with Windows, as JSON. min_new_mib is the
+# smallest --size that holds the running system: its used space plus 25 %
+# and 1 GiB. An encrypted root needs 2 GiB more for /boot. max_new_mib is the
+# largest --size: the largest free region, or the free space after Windows
+# plus what Windows can give (8 GiB over the NTFS minimum, as the engine).
+# blocker is the text that tells why Windows cannot shrink, empty when it can.
+partitioner_api_dualboot() {
+	local disk="$1" free_mib max_mib min_mib used_mib win blocker groups="[]"
+	used_mib="$(df -B1M --output=used / 2>/dev/null | tail -n 1 | tr -dc 0-9)"
+	min_mib=$(( ${used_mib:-0} * 5 / 4 + 1024 ))
+	free_mib="$(install_largest_free_mib "$disk")"
+	max_mib="${free_mib:-0}"
+	win="$(install_detect_windows "$disk" 2>/dev/null | sed -n 's/^windows=//p')"
+	blocker="$(install_dualboot_blocker "$disk")"
+	if [[ -z "$blocker" && -n "$win" ]]; then
+		local wsize wmin span after tail_mib=0 shrink_mib
+		wsize="$(blockdev --getsize64 "$win" 2>/dev/null || echo 0)"
+		wmin="$(install_windows_min_bytes "$win")"
+		if (( wmin > 0 )) && span="$(install_part_span "$disk" "$win")"; then
+			after="$(install_free_region_at "$disk" "${span##* }")" && tail_mib=$(( ${after##* } - ${after%% *} ))
+			shrink_mib=$(( (wsize - wmin) / 1048576 - 8192 ))
+			(( shrink_mib < 0 )) && shrink_mib=0
+			# The engine frees 18 MiB more than --size.
+			(( tail_mib + shrink_mib - 18 > max_mib )) && max_mib=$(( tail_mib + shrink_mib - 18 ))
+		fi
+	fi
+	local parts bytes fstypes
+	while IFS=$'\t' read -r parts bytes fstypes; do
+		[[ -n "$parts" ]] || continue
+		groups="$(jq -c --arg p "$parts" --argjson b "$bytes" --arg f "$fstypes" \
+			'. + [{parts: ($p | split(",")), size: $b, fs: ($f | split("+") | map(select(. != "-")))}]' <<<"$groups")"
+	done < <(install_linux_groups "$disk")
+	jq -n --arg windows "$win" --argjson free "$free_mib" --argjson min "$min_mib" --argjson max "$max_mib" \
+		--arg blocker "$blocker" --argjson replace "$groups" \
+		'{windows: $windows, free_mib: $free, min_new_mib: $min, max_new_mib: $max, blocker: $blocker, replace: $replace}'
 }
 
 partitioner_help() {
@@ -1205,6 +1282,8 @@ partitioner_help() {
 	  armbian-install --api clone-size                         # smallest clone target, bytes
 	  armbian-install --api clone-boot --target /dev/nvme0n1   # clone starts there: yes, spi or no
 	  armbian-install --api plan --target /dev/sdX --boot uefi --fs ext4
+	  armbian-install --api options --target /dev/sdX
+	    JSON: the boot modes, filesystems and dual-boot choices for the disk
 	EOF
 	# editorconfig-checker-enable
 }
