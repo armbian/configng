@@ -90,6 +90,31 @@ _install_clone_mounts_for_test() {
 	timeout 10 touch "$BATS_TEST_TMPDIR/src/after"
 }
 
+@test "clone: a read-only bind of a writable filesystem is frozen" {
+	_source gpt
+	mkdir -p "$BATS_TEST_TMPDIR/bind"
+	mount --bind -o ro "$BATS_TEST_TMPDIR/src" "$BATS_TEST_TMPDIR/bind"
+	install_clone_mounts() { echo "$BATS_TEST_TMPDIR/bind"; }
+	fsfreeze() { echo "$*" >>"$BATS_TEST_TMPDIR/calls"; command fsfreeze "$@"; }
+	run install_run_clone "$SRC" "$DST" 0 1
+	unset -f fsfreeze
+	umount "$BATS_TEST_TMPDIR/bind"
+	[ "$status" -eq 0 ]
+	grep -qx -- "-f $BATS_TEST_TMPDIR/bind" "$BATS_TEST_TMPDIR/calls"
+}
+
+@test "clone: a GPT target without room for a large backup table is refused" {
+	printf 'label: gpt\ntable-length: 256\nstart=2048, size=8192\nstart=10240, size=81920\n' | sfdisk -q "$SRC"
+	# The span plus 16 KiB and one sector: enough for 128 entries, not for 256.
+	truncate -s $(((10240 + 81920) * 512 + 16384 + 512)) "$BATS_TEST_TMPDIR/tight.img"
+	TIGHT="$(losetup -f --show "$BATS_TEST_TMPDIR/tight.img")"
+	install_clone_mounts() { :; }
+	run install_run_clone "$SRC" "$TIGHT" 0 1
+	losetup -d "$TIGHT"
+	[ "$status" -eq "$INSTALL_EX_NOSPACE" ]
+	[ -z "$(sfdisk -d "$BATS_TEST_TMPDIR/tight.img" 2>/dev/null)" ]
+}
+
 @test "clone: a failed mount list stops before the copy" {
 	_source gpt
 	install_clone_mounts() { return "$INSTALL_EX_USAGE"; }

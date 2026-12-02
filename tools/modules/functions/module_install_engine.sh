@@ -2551,17 +2551,30 @@ install_clone_span() {
 	echo "$out"
 }
 
+install_clone_gpt_tail() {
+	# install_clone_gpt_tail <disk> <sector_size>
+	# The bytes the backup GPT needs at the end of a disk: the entry array of the
+	# primary header (entries x entry size, whole sectors) and one header sector.
+	local disk="$1" sec="$2" sig n size
+	sig="$(dd if="$disk" bs="$sec" skip=1 count=1 2>/dev/null | head -c 8)"
+	[[ "$sig" == "EFI PART" ]] || { install_log ERR "clone: no GPT header on $disk"; return "$INSTALL_EX_NODEV"; }
+	read -r n size <<<"$(od -An -tu4 -j "$((sec + 80))" -N8 "$disk" 2>/dev/null)"
+	if ! [[ "$n" =~ ^[0-9]+$ && "$size" =~ ^[0-9]+$ ]] || ((n == 0 || size < 128)); then
+		install_log ERR "clone: bad GPT entry array on $disk"; return "$INSTALL_EX_NODEV"
+	fi
+	echo "$((((n * size + sec - 1) / sec + 1) * sec))"
+}
+
 install_clone_check() {
-	# install_clone_check <span_bytes> <source_sector> <target_bytes> <target_sector> [label]
+	# install_clone_check <span_bytes> <source_sector> <target_bytes> <target_sector> [tail_bytes]
 	# The target must hold the span, with the same logical sector size: a partition
 	# table counts in sectors, so a copy to a 4Kn disk from a 512-byte disk breaks it.
-	# GPT: also room for the backup table at the end (16 KiB entries, 1 header sector).
-	local span="$1" ssec="$2" tbytes="$3" tsec="$4" label="${5:-}" need="$1"
+	# tail_bytes: room after the span, for GPT the backup table (install_clone_gpt_tail).
+	local span="$1" ssec="$2" tbytes="$3" tsec="$4" need=$(($1 + ${5:-0}))
 	if [[ "$ssec" != "$tsec" ]]; then
 		install_log ERR "clone: sector size differs (source $ssec, target $tsec bytes)"
 		return "$INSTALL_EX_USAGE"
 	fi
-	[[ "$label" == gpt ]] && need=$((span + 16384 + ssec))
 	if ((tbytes < need)); then
 		install_log ERR "clone: target too small ($tbytes bytes, need $need)"
 		return "$INSTALL_EX_NOSPACE"
@@ -2577,7 +2590,8 @@ install_clone_mounts() {
 	local disk="$1" raw="${2:-}"
 	[[ -n "$raw" ]] || raw="$(lsblk -nr -o MOUNTPOINT "$disk" 2>/dev/null)" || return "$INSTALL_EX_USAGE"
 	# lsblk -r escapes a space as \x20.
-	grep -v -e '^$' -e '^\[SWAP\]$' <<<"$raw" | sed 's/\\x20/ /g' | awk '{ print length($0) "\t" $0 }' | sort -rn | cut -f2-
+	# No mounts: grep finds no line. That is a success, also with pipefail.
+	{ grep -v -e '^$' -e '^\[SWAP\]$' <<<"$raw" || true; } | sed 's/\\x20/ /g' | awk '{ print length($0) "\t" $0 }' | sort -rn | cut -f2-
 }
 
 install_clone_copy() {
@@ -2641,7 +2655,9 @@ install_run_clone() {
 	read -r span label _ <<<"$(install_clone_span "$(sfdisk --json "$src" 2>/dev/null)" "$ssec")" || return "$INSTALL_EX_NODEV"
 	[[ -n "$span" ]] || return "$INSTALL_EX_NODEV"
 	tbytes="$(blockdev --getsize64 "$dst")"
-	install_clone_check "$span" "$ssec" "$tbytes" "$tsec" "$label" || return
+	local tail=0
+	if [[ "$label" == gpt ]]; then tail="$(install_clone_gpt_tail "$src" "$ssec")" || return; fi
+	install_clone_check "$span" "$ssec" "$tbytes" "$tsec" "$tail" || return
 
 	# Writes to a frozen filesystem block until the thaw: also the log. Log to /run
 	# while frozen, append the lines to the real log after the thaw.
@@ -2682,8 +2698,9 @@ install_run_clone() {
 		trap 'exit 130' INT TERM HUP
 		sync
 		for m in "${mounts[@]}"; do
-			# Already read-only: no writes during the copy, and it stays read-only.
-			[[ ",$(findmnt -no OPTIONS --mountpoint "$m" 2>/dev/null)," == *,ro,* ]] && continue
+			# The filesystem (not only this mount) is read-only: no writes during the
+			# copy, and it stays read-only. A read-only bind of a writable one is frozen.
+			[[ ",$(findmnt -no FS-OPTIONS --mountpoint "$m" 2>/dev/null)," == *,ro,* ]] && continue
 			frozen+=("f:$m")
 			fsfreeze -f "$m" 2>>"$INSTALL_LOG" && continue
 			# vfat (the EFI partition, /boot/firmware) cannot freeze: read-only during the copy.

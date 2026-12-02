@@ -879,15 +879,26 @@ partitioner_cli_flash() {
 	return "$rc"
 }
 
-# The disk that holds /boot, /boot/efi or /boot/firmware, when it is not <root_disk>:
-# a split install (boot on SD, root on another disk). Clone copies one disk only.
+# The disk that holds a boot mount, when it is not <root_disk>: a split install
+# (boot on SD, root on another disk). Clone copies one disk only.
+# Mounted or only in fstab: a split install mounts its boot media with nofail.
+# Returns 0 and prints the disk (split), 1 (one disk), 2 (lookup failed).
 partitioner_boot_elsewhere() {
 	local mp src disk
-	for mp in /boot /boot/efi /boot/firmware; do
-		src="$(findmnt -no SOURCE --nofsroot --mountpoint "$mp" 2>/dev/null)" || continue
-		[[ "$src" == /dev/* ]] || continue
-		disk="$(lsblk -nrso NAME,TYPE "$src" 2>/dev/null | awk '$2 == "disk" { print $1; exit }')"
-		[[ -n "$disk" && "$disk" != "$1" ]] && { echo "$disk"; return 0; }
+	for mp in /boot /boot/efi /boot/firmware /media/boot-media; do
+		src="$(findmnt -no SOURCE --nofsroot --mountpoint "$mp" 2>/dev/null)" \
+			|| src="$(findmnt --fstab -no SOURCE --mountpoint "$mp" 2>/dev/null)" || continue
+		# A bind (a path): /media/boot-media is checked on its own.
+		case "$src" in
+			UUID=* | PARTUUID=* | LABEL=* | PARTLABEL=*)
+				src="$(findfs "$src" 2>/dev/null)" || return 2 ;;
+			/dev/*) ;;
+			*) continue ;;
+		esac
+		disk="$(lsblk -nrso NAME,TYPE "$src" 2>/dev/null)" || return 2
+		disk="$(awk '$2 == "disk" { print $1; exit }' <<<"$disk")"
+		[[ -n "$disk" ]] || return 2
+		[[ "$disk" != "$1" ]] && { echo "$disk"; return 0; }
 	done
 	return 1
 }
@@ -918,11 +929,14 @@ partitioner_cli_clone() {
 	local root_disk; root_disk="$(partitioner_root_disk)"
 	[[ -n "$root_disk" && -b "/dev/$root_disk" ]] \
 		|| { echo "armbian-install clone: cannot find the disk of the running system" >&2; return "$INSTALL_EX_NODEV"; }
-	local boot_disk
-	if boot_disk="$(partitioner_boot_elsewhere "$root_disk")"; then
-		echo "armbian-install clone: /boot is on /dev/$boot_disk, the system on /dev/$root_disk. Clone copies one disk: use a normal install" >&2
-		return "$INSTALL_EX_USAGE"
-	fi
+	local boot_disk brc=0
+	boot_disk="$(partitioner_boot_elsewhere "$root_disk")" || brc=$?
+	case "$brc" in
+		0) echo "armbian-install clone: /boot is on /dev/$boot_disk, the system on /dev/$root_disk. Clone copies one disk: use a normal install" >&2
+			return "$INSTALL_EX_USAGE" ;;
+		2) echo "armbian-install clone: cannot find the disk of a boot mount (/boot, /boot/efi, /boot/firmware)" >&2
+			return "$INSTALL_EX_NODEV" ;;
+	esac
 	if [[ "$assume_yes" != 1 ]]; then
 		echo "armbian-install clone: refusing to overwrite all of $target without --yes" >&2
 		return "$INSTALL_EX_USAGE"
@@ -973,13 +987,15 @@ partitioner_api() {
 			# The smallest target for clone, in bytes: the copy, and for GPT the backup table.
 			local disk; disk="$(partitioner_root_disk)"
 			[[ -b "/dev/$disk" ]] || return "$INSTALL_EX_NODEV"
-			# Split install: clone cannot copy it.
-			! partitioner_boot_elsewhere "$disk" >/dev/null || return "$INSTALL_EX_USAGE"
-			local span label sec
+			# Split install, or a boot mount on an unknown disk: clone cannot copy it.
+			local brc=0
+			partitioner_boot_elsewhere "$disk" >/dev/null || brc=$?
+			[[ "$brc" == 1 ]] || return "$INSTALL_EX_USAGE"
+			local span label sec tail=0
 			read -r span label sec <<<"$(install_clone_span "$(sfdisk --json "/dev/$disk" 2>/dev/null)" "$(blockdev --getss "/dev/$disk")")"
 			[[ -n "$span" ]] || return "$INSTALL_EX_NODEV"
-			[[ "$label" == gpt ]] && span=$((span + 16384 + sec))
-			echo "$span" ;;
+			if [[ "$label" == gpt ]]; then tail="$(install_clone_gpt_tail "/dev/$disk" "$sec")" || return; fi
+			echo "$((span + tail))" ;;
 		*)
 			echo "usage: armbian-install --api {detect|plan|clone-size}" >&2; return "$INSTALL_EX_USAGE" ;;
 	esac
