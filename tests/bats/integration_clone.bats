@@ -135,6 +135,18 @@ _install_clone_mounts_for_test() {
 	[[ "$output" == *"still frozen or read-only: $BATS_TEST_TMPDIR/src"* ]]
 }
 
+@test "clone: a failed thaw is an error also without the recovery file" {
+	_source gpt
+	install_clone_mounts() { echo "$BATS_TEST_TMPDIR/src"; }
+	mktemp() { [[ "$*" == *stuck* ]] && return 1; command mktemp "$@"; }
+	fsfreeze() { [[ "$1" == -u ]] && { echo "thaw failed: test" >&2; return 1; }; command fsfreeze "$@"; }
+	run install_run_clone "$SRC" "$DST" 0 1
+	unset -f fsfreeze mktemp
+	fsfreeze -u "$BATS_TEST_TMPDIR/src"
+	[ "$status" -eq "$INSTALL_EX_TRANSFER" ]
+	[[ "$output" == *"still frozen or read-only: a source filesystem"* ]]
+}
+
 @test "clone: a too small target is refused before any freeze" {
 	_source gpt
 	install_clone_mounts() { _install_clone_mounts_for_test; }
