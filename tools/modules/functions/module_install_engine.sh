@@ -2526,6 +2526,175 @@ install_run_dualboot() {
 
 # ---- entrypoint dispatch (for `armbian-config module_install_engine ...`) ----
 
+# ---- clone: raw copy of the boot media ---------------------------------------
+#
+# Copy the running system's whole disk (bootloader area, partition table and all
+# partitions) to a target disk, up to the end of the last partition. The first-run
+# wizard offers it before the root filesystem grows, so the copy stays small.
+# The source filesystems are frozen during the copy, so the copy is consistent.
+
+install_clone_span() {
+	# install_clone_span <sfdisk_json> [sector_size]
+	# Print "<bytes> <label> <sector_size>": the bytes up to the end of the last
+	# partition, the table type (gpt or dos) and the logical sector size. sfdisk
+	# before util-linux 2.39 prints no sectorsize: pass it from sysfs.
+	local json="$1" sec="${2:-}"
+	local out
+	out="$(jq -r --arg sec "$sec" '
+		.partitiontable as $t
+		| ($t.partitions // []) as $p
+		| if ($p | length) == 0 then empty else
+			(if $sec != "" then ($sec | tonumber) else ($t.sectorsize // 512) end) as $s
+			| "\(([$p[] | .start + .size] | max) * $s) \($t.label) \($s)"
+		end' <<<"$json" 2>/dev/null)"
+	[[ -n "$out" ]] || { install_log ERR "clone: no partitions in the source table"; return "$INSTALL_EX_NODEV"; }
+	echo "$out"
+}
+
+install_clone_check() {
+	# install_clone_check <span_bytes> <source_sector> <target_bytes> <target_sector>
+	# The target must hold the span, with the same logical sector size: a partition
+	# table counts in sectors, so a copy to a 4Kn disk from a 512-byte disk breaks it.
+	local span="$1" ssec="$2" tbytes="$3" tsec="$4"
+	if [[ "$ssec" != "$tsec" ]]; then
+		install_log ERR "clone: sector size differs (source $ssec, target $tsec bytes)"
+		return "$INSTALL_EX_USAGE"
+	fi
+	if ((tbytes < span)); then
+		install_log ERR "clone: target too small ($tbytes bytes, need $span)"
+		return "$INSTALL_EX_NOSPACE"
+	fi
+}
+
+install_clone_mounts() {
+	# install_clone_mounts <disk> [lsblk_raw]
+	# The mount points to freeze: one per mounted filesystem on <disk> (also through
+	# LUKS), deepest first. lsblk MOUNTPOINT shows one mount per device, so a btrfs
+	# with several subvolume mounts is frozen once. Swap is not frozen.
+	local disk="$1" raw="${2:-}"
+	[[ -n "$raw" ]] || raw="$(lsblk -nr -o MOUNTPOINT "$disk" 2>/dev/null)"
+	# lsblk -r escapes a space as \x20.
+	grep -v -e '^$' -e '^\[SWAP\]$' <<<"$raw" | sed 's/\\x20/ /g' | awk '{ print length($0) "\t" $0 }' | sort -rn | cut -f2-
+}
+
+install_clone_copy() {
+	# install_clone_copy <source_disk> <target_disk> <bytes> [progress_fd] [lo] [hi]
+	# dd the first <bytes> of the source to the target, with integer percentages
+	# (lo..hi) to progress_fd for a gauge.
+	local src="$1" dst="$2" bytes="$3" pfd="${4:-1}" lo="${5:-0}" hi="${6:-100}"
+	local rc_file; rc_file="$(mktemp -p /run 2>/dev/null || mktemp)"
+	{
+		# editorconfig-checker-disable
+		dd if="$src" of="$dst" bs=4M count="$bytes" iflag=count_bytes,fullblock oflag=direct conv=fsync status=progress 2>&1 >/dev/null \
+			| stdbuf -oL tr '\r' '\n' \
+			| stdbuf -oL awk -v total="$bytes" -v lo="$lo" -v hi="$hi" '
+				/^[0-9]+ bytes/ { p = lo + int((hi-lo) * $1 / total); if (p > hi) p = hi;
+				                  if (p != last) { print p; fflush(); last = p }; next }
+				NF { print >> logfile }' logfile="$INSTALL_LOG" >&"$pfd"
+		# editorconfig-checker-enable
+		echo "${PIPESTATUS[0]}" >"$rc_file"
+	}
+	local rc; rc="$(cat "$rc_file")"; rm -f "$rc_file"
+	[[ "$rc" == 0 ]] || { install_log ERR "clone: dd exit $rc"; return "$INSTALL_EX_TRANSFER"; }
+}
+
+install_clone_verify() {
+	# install_clone_verify <source_disk> <target_disk> <bytes>
+	# Read both back and compare. The target page cache could answer from memory:
+	# drop it first.
+	local src="$1" dst="$2" bytes="$3"
+	blockdev --flushbufs "$dst" 2>/dev/null || true
+	cmp -n "$bytes" "$src" "$dst" >>"$INSTALL_LOG" 2>&1 \
+		|| { install_log ERR "clone: the target differs from the source"; return "$INSTALL_EX_VERIFY"; }
+}
+
+install_clone_fix_table() {
+	# install_clone_fix_table <target_disk> <label>
+	# A GPT has a backup header at the end of the disk. The copy ends at the last
+	# partition: write the backup header to the end of the target.
+	local dst="$1" label="$2"
+	if [[ "$label" == gpt ]]; then
+		sfdisk --relocate gpt-bak-std "$dst" >>"$INSTALL_LOG" 2>&1 \
+			|| { install_log ERR "clone: cannot write the backup GPT on $dst"; return "$INSTALL_EX_PARTITION"; }
+	fi
+	blockdev --rereadpt "$dst" >>"$INSTALL_LOG" 2>&1 || partprobe "$dst" >>"$INSTALL_LOG" 2>&1 || true
+}
+
+install_run_clone() {
+	# install_run_clone <source_disk> <target_disk> [verify] [progress_fd]
+	# Copy the source disk to the target: checks, freeze, copy, optional compare,
+	# thaw, backup GPT. Both disks then have the same filesystem and partition IDs:
+	# the caller tells the user to remove the source before the next boot.
+	local src="$1" dst="$2" verify="${3:-0}" pfd="${4:-1}"
+	[[ -b "$src" ]] || { install_log ERR "clone: source '$src' is not a block device"; return "$INSTALL_EX_NODEV"; }
+	[[ -b "$dst" ]] || { install_log ERR "clone: target '$dst' is not a block device"; return "$INSTALL_EX_NODEV"; }
+	[[ "$(readlink -f "$src")" != "$(readlink -f "$dst")" ]] || { install_log ERR "clone: target is the source disk"; return "$INSTALL_EX_USAGE"; }
+	[[ "$dst" != /dev/mtdblock* ]] || { install_log ERR "clone: '$dst' is SPI/MTD flash, not a valid target"; return "$INSTALL_EX_NODEV"; }
+	! install_ufs_reserved_lu "$dst" || { install_log ERR "clone: '$dst' is a UFS boot or vendor LU, not a valid target"; return "$INSTALL_EX_NODEV"; }
+	! install_disk_in_use "$dst" || { install_log ERR "clone: '$dst' is in use (mounted, swap, or lsblk failed) - refusing to modify it"; return "$INSTALL_EX_USAGE"; }
+
+	local ssec tsec span label tbytes
+	ssec="$(blockdev --getss "$src")"; tsec="$(blockdev --getss "$dst")"
+	read -r span label _ <<<"$(install_clone_span "$(sfdisk --json "$src" 2>/dev/null)" "$ssec")" || return "$INSTALL_EX_NODEV"
+	[[ -n "$span" ]] || return "$INSTALL_EX_NODEV"
+	tbytes="$(blockdev --getsize64 "$dst")"
+	install_clone_check "$span" "$ssec" "$tbytes" "$tsec" || return
+
+	# Writes to a frozen filesystem block until the thaw: also the log. Log to /run
+	# while frozen, append the lines to the real log after the thaw.
+	local real_log="$INSTALL_LOG" mounts=() rc=0
+	mapfile -t mounts < <(install_clone_mounts "$src")
+	INSTALL_LOG="$(mktemp -p /run armbian-install-clone.XXXXXX)" || INSTALL_LOG=/dev/null
+	# A subshell with its own trap: an error or a signal never leaves a filesystem
+	# frozen, and the caller's traps stay as they are.
+	(
+		# "f:<mount>" is frozen, "r:<mount>" is remounted read-only.
+		frozen=()
+		# shellcheck disable=SC2329 # called by the trap
+		thaw() {
+			local i e
+			for ((i = ${#frozen[@]} - 1; i >= 0; i--)); do
+				e="${frozen[$i]}"
+				if [[ "$e" == f:* ]]; then
+					fsfreeze -u "${e#f:}" 2>/dev/null || true
+				else
+					mount -o remount,rw "${e#r:}" 2>>"$INSTALL_LOG" || install_log ERR "clone: cannot remount ${e#r:} read-write"
+				fi
+			done
+			frozen=()
+		}
+		trap thaw EXIT
+		trap 'exit 130' INT TERM HUP
+		sync
+		for m in "${mounts[@]}"; do
+			if fsfreeze -f "$m" 2>>"$INSTALL_LOG"; then
+				frozen+=("f:$m")
+			# vfat (the EFI partition, /boot/firmware) cannot freeze: read-only during the copy.
+			elif mount -o remount,ro "$m" 2>>"$INSTALL_LOG"; then
+				frozen+=("r:$m")
+			else
+				install_log ERR "clone: cannot freeze or remount $m read-only"; exit "$INSTALL_EX_TRANSFER"
+			fi
+		done
+		if [[ "$verify" == 1 ]]; then
+			install_clone_copy "$src" "$dst" "$span" "$pfd" 0 60 || exit
+			echo 61 >&"$pfd"
+			install_clone_verify "$src" "$dst" "$span" || exit
+			echo 90 >&"$pfd"
+		else
+			install_clone_copy "$src" "$dst" "$span" "$pfd" 0 90 || exit
+		fi
+	) || rc=$?
+	if [[ "$INSTALL_LOG" == /run/* ]]; then
+		cat "$INSTALL_LOG" >>"$real_log" 2>/dev/null; rm -f "$INSTALL_LOG"
+	fi
+	INSTALL_LOG="$real_log"
+	[[ "$rc" == 0 ]] || return "$rc"
+	install_clone_fix_table "$dst" "$label" || return
+	echo 100 >&"$pfd"
+	install_log INFO "clone: copied $span bytes from $src to $dst"
+}
+
 module_install_engine() {
 	local commands
 	IFS=' ' read -r -a commands <<<"${module_options["module_install_engine,example"]}"

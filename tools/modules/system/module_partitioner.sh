@@ -5,7 +5,7 @@ module_options+=(
 	["module_partitioner,author"]="@igorpecovnik"
 	["module_partitioner,maintainer"]="@igorpecovnik"
 	["module_partitioner,feature"]="module_partitioner"
-	["module_partitioner,example"]="run install detect plan help bootloader"
+	["module_partitioner,example"]="run install detect plan help bootloader clone"
 	["module_partitioner,desc"]="Armbian installer (transfer rootfs to eMMC/NVMe/SATA/USB/UFS)"
 	["module_partitioner,status"]="review"
 	["module_partitioner,doc_link"]="https://docs.armbian.com"
@@ -879,6 +879,51 @@ partitioner_cli_flash() {
 	return "$rc"
 }
 
+# Non-interactive raw copy of the running system's disk:
+#   armbian-install clone --target /dev/X [--verify] [--progress] --yes
+# Copies the boot media (bootloader area, partition table, partitions) up to the
+# end of the last partition. The whole target is lost. Both disks then have the
+# same IDs: remove the source before the next boot.
+partitioner_cli_clone() {
+	local target="" verify=0 progress=0 assume_yes=0
+	INSTALL_LOG="/var/log/armbian-install.log"
+	{ : >>"$INSTALL_LOG"; } 2>/dev/null || INSTALL_LOG=/dev/null
+	while [[ $# -gt 0 ]]; do
+		case "$1" in
+			--target) [[ $# -ge 2 ]] || { echo "armbian-install clone: --target requires a value" >&2; return "$INSTALL_EX_USAGE"; }
+				target="$2"; shift 2 ;;
+			--verify) verify=1; shift ;;
+			--progress) progress=1; shift ;;
+			--yes|-y) assume_yes=1; shift ;;
+			*) echo "armbian-install clone: unknown option '$1'" >&2; return "$INSTALL_EX_USAGE" ;;
+		esac
+	done
+	[[ -b "$target" ]] || { echo "armbian-install clone: --target must be a block device" >&2; return "$INSTALL_EX_NODEV"; }
+	# A live ISO runs from an overlay: its medium is not an installed system.
+	[[ "$(findmnt -no FSTYPE / 2>/dev/null)" != overlay ]] \
+		|| { echo "armbian-install clone: the running system is a live medium, use a normal install" >&2; return "$INSTALL_EX_USAGE"; }
+	local root_disk; root_disk="$(partitioner_root_disk)"
+	[[ -n "$root_disk" && -b "/dev/$root_disk" ]] \
+		|| { echo "armbian-install clone: cannot find the disk of the running system" >&2; return "$INSTALL_EX_NODEV"; }
+	if [[ "$assume_yes" != 1 ]]; then
+		echo "armbian-install clone: refusing to overwrite all of $target without --yes" >&2
+		return "$INSTALL_EX_USAGE"
+	fi
+	local rc=0
+	if [[ "$progress" == 1 ]]; then
+		install_run_clone "/dev/$root_disk" "$target" "$verify" 1 || rc=$?
+	else
+		echo "Copying /dev/$root_disk to $target..."
+		install_run_clone "/dev/$root_disk" "$target" "$verify" 3 3>/dev/null || rc=$?
+	fi
+	if [[ "$rc" == 0 ]]; then
+		echo "Done. Power off, remove /dev/$root_disk, then start from $target." >&2
+	else
+		echo "Failed (code $rc). See ${INSTALL_LOG}." >&2
+	fi
+	return "$rc"
+}
+
 # ---- --api helpers (machine-readable, for scripts and tests) ----------------
 
 partitioner_api() {
@@ -906,8 +951,16 @@ partitioner_api() {
 			fi
 			[[ "$boot" == uefi ]] && uefi=1
 			install_plan_layout "$boot" "$fs" "$uefi" "$cap" "$sec" 0 "" "$crypt" ;;
+		clone-size)
+			# The bytes that clone copies: a target must hold them.
+			local disk; disk="$(partitioner_root_disk)"
+			[[ -b "/dev/$disk" ]] || return "$INSTALL_EX_NODEV"
+			local span
+			read -r span _ <<<"$(install_clone_span "$(sfdisk --json "/dev/$disk" 2>/dev/null)" "$(blockdev --getss "/dev/$disk")")"
+			[[ -n "$span" ]] || return "$INSTALL_EX_NODEV"
+			echo "$span" ;;
 		*)
-			echo "usage: armbian-install --api {detect|plan}" >&2; return "$INSTALL_EX_USAGE" ;;
+			echo "usage: armbian-install --api {detect|plan|clone-size}" >&2; return "$INSTALL_EX_USAGE" ;;
 	esac
 }
 
@@ -964,8 +1017,14 @@ partitioner_help() {
 	  armbian-install bootloader --target /dev/mmcblk1 --yes   # to SD/eMMC
 	    writes the running system's u-boot; the interactive TUI offers it too
 
+	Copy this system as it is (raw copy of the boot media) - all of the target is lost:
+	  armbian-install clone --target /dev/mmcblk1 --yes [--verify] [--progress]
+	    copies up to the end of the last partition; then power off and remove
+	    the source media, because both disks have the same IDs
+
 	Machine-readable:
 	  armbian-install --api detect
+	  armbian-install --api clone-size                         # bytes that clone copies
 	  armbian-install --api plan --target /dev/sdX --boot uefi --fs ext4
 	EOF
 	# editorconfig-checker-enable
@@ -993,6 +1052,8 @@ module_partitioner() {
 			partitioner_help ;;
 		"${commands[5]}")                 # bootloader -> flash u-boot only
 			shift; partitioner_cli_flash "$@" ;;
+		"${commands[6]}")                 # clone -> raw copy of the boot media
+			shift; partitioner_cli_clone "$@" ;;
 		--target)                         # bare flags from the shim -> CLI
 			partitioner_cli_install "$@" ;;
 		--api)                            # bare --api from the shim

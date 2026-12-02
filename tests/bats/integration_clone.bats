@@ -1,0 +1,94 @@
+#!/usr/bin/env bats
+#
+# Integration test for install_run_clone on loop devices: a mounted source with a
+# file, copied while frozen, to a larger target. Needs root (losetup, fsfreeze).
+
+setup() {
+	declare -A module_options
+	source "${BATS_TEST_DIRNAME}/../../tools/modules/functions/module_install_engine.sh"
+	INSTALL_LOG="$BATS_TEST_TMPDIR/install.log"
+	if [[ "$(id -u)" -ne 0 ]]; then skip "needs root for losetup"; fi
+	for t in losetup sfdisk fsfreeze mkfs.ext4 cmp; do command -v "$t" >/dev/null || skip "$t not available"; done
+	truncate -s 64M "$BATS_TEST_TMPDIR/src.img"
+	truncate -s 128M "$BATS_TEST_TMPDIR/dst.img"
+	truncate -s 16M "$BATS_TEST_TMPDIR/small.img"
+	SRC="$(losetup -f --show -P "$BATS_TEST_TMPDIR/src.img")"
+	DST="$(losetup -f --show -P "$BATS_TEST_TMPDIR/dst.img")"
+	SMALL="$(losetup -f --show -P "$BATS_TEST_TMPDIR/small.img")"
+	mkdir -p "$BATS_TEST_TMPDIR/src" "$BATS_TEST_TMPDIR/efi" "$BATS_TEST_TMPDIR/dst"
+}
+
+teardown() {
+	local d
+	for d in efi src dst; do
+		mountpoint -q "$BATS_TEST_TMPDIR/$d" 2>/dev/null && { fsfreeze -u "$BATS_TEST_TMPDIR/$d" 2>/dev/null; umount "$BATS_TEST_TMPDIR/$d"; }
+	done
+	for d in "${SRC:-}" "${DST:-}" "${SMALL:-}"; do [[ -n "$d" ]] && losetup -d "$d" 2>/dev/null; done
+	true
+}
+
+_source() {
+	# _source <gpt|dos>: two partitions, ext4 on the second, mounted, with a file.
+	if [[ "$1" == gpt ]]; then
+		printf 'label: gpt\nstart=2048, size=8192, type=uefi\nstart=10240, size=81920, type=linux\n' | sfdisk -q "$SRC"
+	else
+		printf 'label: dos\nstart=2048, size=8192, type=c\nstart=10240, size=81920, type=83\n' | sfdisk -q "$SRC"
+	fi
+	partx -u "$SRC" 2>/dev/null || true
+	mkfs.ext4 -q -F "${SRC}p2"
+	mount "${SRC}p2" "$BATS_TEST_TMPDIR/src"
+	head -c 4M /dev/urandom >"$BATS_TEST_TMPDIR/src/data"
+	# vfat, as the EFI partition: it cannot freeze.
+	if command -v mkfs.vfat >/dev/null; then
+		mkfs.vfat "${SRC}p1" >/dev/null
+		mount "${SRC}p1" "$BATS_TEST_TMPDIR/efi"
+		echo efi >"$BATS_TEST_TMPDIR/efi/file"
+	fi
+}
+
+_install_clone_mounts_for_test() {
+	mountpoint -q "$BATS_TEST_TMPDIR/efi" && echo "$BATS_TEST_TMPDIR/efi"
+	echo "$BATS_TEST_TMPDIR/src"
+}
+
+@test "clone: GPT source to a larger target, consistent and bootable table" {
+	_source gpt
+	install_clone_mounts() { _install_clone_mounts_for_test; }
+	run install_run_clone "$SRC" "$DST" 1 1
+	[ "$status" -eq 0 ]
+	[ "${lines[-1]}" = "100" ]
+	# The source is writable again: no frozen or read-only filesystem left.
+	timeout 10 touch "$BATS_TEST_TMPDIR/src/after"
+	if mountpoint -q "$BATS_TEST_TMPDIR/efi"; then timeout 10 touch "$BATS_TEST_TMPDIR/efi/after"; fi
+	# The backup GPT is at the end of the larger target.
+	run sfdisk --verify "$DST"
+	[ "$status" -eq 0 ]
+	[[ "$output" != *"not on the end"* ]]
+	partx -u "$DST" 2>/dev/null || true
+	mount -o ro "${DST}p2" "$BATS_TEST_TMPDIR/dst"
+	cmp "$BATS_TEST_TMPDIR/src/data" "$BATS_TEST_TMPDIR/dst/data"
+}
+
+@test "clone: MBR source, without the compare" {
+	_source dos
+	install_clone_mounts() { _install_clone_mounts_for_test; }
+	run install_run_clone "$SRC" "$DST" 0 1
+	[ "$status" -eq 0 ]
+	partx -u "$DST" 2>/dev/null || true
+	mount -o ro "${DST}p2" "$BATS_TEST_TMPDIR/dst"
+	cmp "$BATS_TEST_TMPDIR/src/data" "$BATS_TEST_TMPDIR/dst/data"
+}
+
+@test "clone: a too small target is refused before any freeze" {
+	_source gpt
+	install_clone_mounts() { _install_clone_mounts_for_test; }
+	run install_run_clone "$SRC" "$SMALL" 0 1
+	[ "$status" -eq "$INSTALL_EX_NOSPACE" ]
+	timeout 10 touch "$BATS_TEST_TMPDIR/src/after"
+}
+
+@test "clone: the source disk as target is refused" {
+	_source gpt
+	run install_run_clone "$SRC" "$SRC" 0 1
+	[ "$status" -eq "$INSTALL_EX_USAGE" ]
+}
