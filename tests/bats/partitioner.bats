@@ -506,3 +506,59 @@ setup() {
 	[ "$status" -eq 0 ]
 	[ ! -e "$BATS_TEST_TMPDIR/updated" ]
 }
+
+# ---- clone: split boot detection ----
+
+_boot_mocks() {
+	# BOOT_MOUNTED / BOOT_FSTAB: "<mountpoint>=<source>" lines. DISKS: "<dev>=<disk>".
+	findmnt() {
+		local mp="${*: -1}" src
+		if [[ " $* " == *" --fstab "* ]]; then src="$(sed -n "s|^$mp=||p" <<<"${BOOT_FSTAB:-}")"
+		else src="$(sed -n "s|^$mp=||p" <<<"${BOOT_MOUNTED:-}")"; fi
+		[[ -n "$src" ]] && echo "$src"
+	}
+	findfs() { [[ "$1" == UUID=boot ]] && echo /dev/mmcblk0p1; }
+	lsblk() {
+		local dev="${*: -1}" d
+		d="$(sed -n "s|^$dev=||p" <<<"${DISKS:-}")"
+		[[ -n "$d" ]] || return 32
+		printf '%s part\n%s disk\n' "${dev#/dev/}" "$d"
+	}
+}
+
+@test "boot elsewhere: /boot on the root disk is one disk" {
+	_boot_mocks
+	BOOT_MOUNTED="/boot=/dev/nvme0n1p1"; DISKS="/dev/nvme0n1p1=nvme0n1"
+	run partitioner_boot_elsewhere nvme0n1
+	[ "$status" -eq 1 ]
+}
+
+@test "boot elsewhere: a mounted boot media on SD is a split install" {
+	_boot_mocks
+	BOOT_MOUNTED="/media/boot-media=/dev/mmcblk0p1"; DISKS="/dev/mmcblk0p1=mmcblk0"
+	run partitioner_boot_elsewhere nvme0n1
+	[ "$status" -eq 0 ]
+	[ "$output" = mmcblk0 ]
+}
+
+@test "boot elsewhere: a nofail boot media only in fstab is a split install" {
+	_boot_mocks
+	BOOT_FSTAB=$'/boot=/media/boot-media/boot\n/media/boot-media=UUID=boot'; DISKS="/dev/mmcblk0p1=mmcblk0"
+	run partitioner_boot_elsewhere nvme0n1
+	[ "$status" -eq 0 ]
+	[ "$output" = mmcblk0 ]
+}
+
+@test "boot elsewhere: an fstab boot media that is absent is a failed lookup" {
+	_boot_mocks
+	BOOT_FSTAB="/media/boot-media=UUID=gone"
+	run partitioner_boot_elsewhere nvme0n1
+	[ "$status" -eq 2 ]
+}
+
+@test "boot elsewhere: a failed lsblk is a failed lookup" {
+	_boot_mocks
+	BOOT_MOUNTED="/boot=/dev/mmcblk0p1"
+	run partitioner_boot_elsewhere nvme0n1
+	[ "$status" -eq 2 ]
+}

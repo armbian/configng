@@ -52,16 +52,40 @@ DOS='{"partitiontable":{"label":"dos","partitions":[{"start":32768,"size":65536}
 	[ "$status" -eq "$INSTALL_EX_NOSPACE" ]
 }
 
-@test "clone check: GPT needs room for the backup table" {
-	run install_clone_check 1000 512 1000 512 gpt
+@test "clone check: the tail (backup GPT) must fit after the span" {
+	run install_clone_check 1000 512 1000 512 17408
 	[ "$status" -eq "$INSTALL_EX_NOSPACE" ]
-	run install_clone_check 1000 512 $((1000 + 16384 + 512)) 512 gpt
+	run install_clone_check 1000 512 18408 512 17408
 	[ "$status" -eq 0 ]
 }
 
-@test "clone check: DOS fits the exact span" {
-	run install_clone_check 1000 512 1000 512 dos
+@test "clone check: without a tail (DOS), the exact span fits" {
+	run install_clone_check 1000 512 1000 512
 	[ "$status" -eq 0 ]
+}
+
+@test "clone gpt tail: from the header, 128 entries is 16 KiB + 1 sector" {
+	command -v sfdisk >/dev/null || skip "sfdisk not available"
+	truncate -s 8M "$BATS_TEST_TMPDIR/g.img"
+	printf 'label: gpt\nstart=2048, size=2048\n' | sfdisk -q "$BATS_TEST_TMPDIR/g.img"
+	run install_clone_gpt_tail "$BATS_TEST_TMPDIR/g.img" 512
+	[ "$status" -eq 0 ]
+	[ "$output" -eq $((16384 + 512)) ]
+}
+
+@test "clone gpt tail: a larger entry array counts (256 entries)" {
+	command -v sfdisk >/dev/null || skip "sfdisk not available"
+	truncate -s 8M "$BATS_TEST_TMPDIR/g.img"
+	printf 'label: gpt\ntable-length: 256\nstart=2048, size=2048\n' | sfdisk -q "$BATS_TEST_TMPDIR/g.img"
+	run install_clone_gpt_tail "$BATS_TEST_TMPDIR/g.img" 512
+	[ "$status" -eq 0 ]
+	[ "$output" -eq $((32768 + 512)) ]
+}
+
+@test "clone gpt tail: no GPT header is an error" {
+	truncate -s 1M "$BATS_TEST_TMPDIR/z.img"
+	run install_clone_gpt_tail "$BATS_TEST_TMPDIR/z.img" 512
+	[ "$status" -eq "$INSTALL_EX_NODEV" ]
 }
 
 @test "clone check: another sector size is refused (4Kn)" {
@@ -92,6 +116,14 @@ DOS='{"partitiontable":{"label":"dos","partitions":[{"start":32768,"size":65536}
 @test "clone mounts: a disk without mounts gives no lines" {
 	lsblk() { printf '\n\n'; }
 	run install_clone_mounts /dev/x
+	[ "$status" -eq 0 ]
+	[ -z "$output" ]
+}
+
+@test "clone mounts: no mounts is a success also with pipefail" {
+	set -o pipefail
+	run install_clone_mounts /dev/x $'[SWAP]\n'
+	set +o pipefail
 	[ "$status" -eq 0 ]
 	[ -z "$output" ]
 }
