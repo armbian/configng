@@ -1693,24 +1693,22 @@
                             "short": "Native",
                             "module": "module_generic",
                             "command": [
-                                "sed -i \"s|^#\\?PermitRootLogin.*|PermitRootLogin no|\" /etc/ssh/sshd_config",
-                                "srv_restart ssh"
+                                "module_ssh_root_login disable"
                             ],
                             "status": "Stable",
                             "author": "@igorpecovnik",
-                            "condition": "grep -q '^PermitRootLogin yes'  /etc/ssh/sshd_config",
+                            "condition": "module_ssh_root_login allowed",
                             "help": "Manage native SSH daemon allows you to configure SSH server settings such as login security,."
                         },
                         {
                             "id": "ACC002",
                             "description": "Enable root login",
                             "command": [
-                                "sed -i \"s/^#\\?PermitRootLogin.*/PermitRootLogin yes/\" /etc/ssh/sshd_config",
-                                "srv_restart ssh"
+                                "module_ssh_root_login enable"
                             ],
                             "status": "Stable",
                             "author": "@igorpecovnik",
-                            "condition": "grep -q '^PermitRootLogin no' /etc/ssh/sshd_config",
+                            "condition": "! module_ssh_root_login password",
                             "help": "Enable root login"
                         },
                         {
