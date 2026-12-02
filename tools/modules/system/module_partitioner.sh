@@ -42,7 +42,8 @@ partitioner_root_disk() {
 	root_uuid=$(sed -e 's/^.*root=//' -e 's/ .*$//' </proc/cmdline)
 	root_part=$(blkid | tr -d '":' | grep -w "${root_uuid#UUID=}" | awk '{print $1}' | head -1)
 	[[ -z "$root_part" ]] && root_part=$(findmnt -no SOURCE --nofsroot / 2>/dev/null)
-	disk=$(lsblk -ndo pkname "$root_part" 2>/dev/null | head -1)
+	# Walk down to the disk: an encrypted root (LUKS) or LVM has no PKNAME disk.
+	disk=$(lsblk -snro NAME,TYPE "$root_part" 2>/dev/null | awk '$2 == "disk" { print $1; exit }')
 	# Live ISO: / is an overlay over a squashfs, with no backing disk, so the above
 	# is empty. Exclude the boot MEDIUM instead - the USB/disk the ISO is running
 	# from - so we never offer to wipe the device we booted from.
