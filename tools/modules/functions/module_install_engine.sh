@@ -2600,10 +2600,12 @@ install_clone_copy() {
 	# (lo..hi) to progress_fd for a gauge.
 	local src="$1" dst="$2" bytes="$3" pfd="${4:-1}" lo="${5:-0}" hi="${6:-100}"
 	# No temp file: the source is frozen, and a file in /tmp could block.
+	# iflag=direct: the page cache of the whole disk can hold old blocks. The
+	# filesystems write through their partition devices, which have their own cache.
 	local rc
 	{
 		# editorconfig-checker-disable
-		dd if="$src" of="$dst" bs=4M count="$bytes" iflag=count_bytes,fullblock oflag=direct conv=fsync status=progress 2>&1 >/dev/null \
+		dd if="$src" of="$dst" bs=4M count="$bytes" iflag=count_bytes,fullblock,direct oflag=direct conv=fsync status=progress 2>&1 >/dev/null \
 			| stdbuf -oL tr '\r' '\n' \
 			| stdbuf -oL awk -v total="$bytes" -v lo="$lo" -v hi="$hi" '
 				/^[0-9]+ bytes/ { p = lo + int((hi-lo) * $1 / total); if (p > hi) p = hi;
@@ -2617,10 +2619,10 @@ install_clone_copy() {
 
 install_clone_verify() {
 	# install_clone_verify <source_disk> <target_disk> <bytes>
-	# Read both back and compare. The target page cache could answer from memory:
-	# drop it first.
+	# Read both back and compare. A page cache of the whole disk can answer from
+	# memory with old blocks: drop both first.
 	local src="$1" dst="$2" bytes="$3"
-	blockdev --flushbufs "$dst" 2>/dev/null || true
+	blockdev --flushbufs "$src" "$dst" 2>/dev/null || true
 	cmp -n "$bytes" "$src" "$dst" >>"$INSTALL_LOG" 2>&1 \
 		|| { install_log ERR "clone: the target differs from the source"; return "$INSTALL_EX_VERIFY"; }
 }
