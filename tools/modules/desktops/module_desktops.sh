@@ -778,13 +778,6 @@ function module_desktops() {
 					# links itself here. systemctl disable keeps that link.
 					rm -f /etc/systemd/system/display-manager.service
 					srv_disable psd.service 2>/dev/null || true
-				elif [[ "$DESKTOP_DM" == cutefish-dm ]]; then
-					# The package leaves its display manager disabled. --force
-					# takes the display-manager alias from a different display manager.
-					if ! systemctl enable --force cutefish-dm.service; then
-						echo "Error: cannot enable cutefish-dm" >&2
-						return 1
-					fi
 				fi
 			fi
 
@@ -815,6 +808,14 @@ function module_desktops() {
 			if [[ ${#ACTUALLY_INSTALLED[@]} -gt 0 ]]; then
 				printf '%s\n' "${ACTUALLY_INSTALLED[@]}" > "/etc/armbian/desktop/${de}.packages"
 				debug_log "module_desktops install: wrote ${#ACTUALLY_INSTALLED[@]} packages to /etc/armbian/desktop/${de}.packages"
+			fi
+			# The package leaves its display manager disabled. --force takes the
+			# display-manager alias from a different display manager. A failure
+			# comes after the manifest write, so the removal knows the packages.
+			if [[ "$mode" != "build" && "$DESKTOP_DM" == cutefish-dm ]] \
+				&& ! systemctl enable --force cutefish-dm.service; then
+				echo "Error: cannot enable cutefish-dm" >&2
+				return 1
 			fi
 			# Always write the tier marker file. This is the source of
 			# truth for `module_desktops status` and for the upgrade /
