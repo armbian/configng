@@ -806,7 +806,15 @@ function module_desktops() {
 			# uninstall a no-op.
 			mkdir -p /etc/armbian/desktop
 			if [[ ${#ACTUALLY_INSTALLED[@]} -gt 0 ]]; then
-				printf '%s\n' "${ACTUALLY_INSTALLED[@]}" > "/etc/armbian/desktop/${de}.packages"
+				# Keep the entries of an earlier attempt: a failed install
+				# can stop after its packages are on the system.
+				if ! { cat "/etc/armbian/desktop/${de}.packages" 2>/dev/null; printf '%s\n' "${ACTUALLY_INSTALLED[@]}"; } \
+					| awk 'NF && !seen[$0]++' > "/etc/armbian/desktop/${de}.packages.tmp" \
+					|| ! mv "/etc/armbian/desktop/${de}.packages.tmp" "/etc/armbian/desktop/${de}.packages"; then
+					rm -f "/etc/armbian/desktop/${de}.packages.tmp"
+					echo "Error: cannot write /etc/armbian/desktop/${de}.packages" >&2
+					return 1
+				fi
 				debug_log "module_desktops install: wrote ${#ACTUALLY_INSTALLED[@]} packages to /etc/armbian/desktop/${de}.packages"
 			fi
 			# The package leaves its display manager disabled. --force takes the
