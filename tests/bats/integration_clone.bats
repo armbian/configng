@@ -147,6 +147,20 @@ _install_clone_mounts_for_test() {
 	[[ "$output" == *"still frozen or read-only: a source filesystem"* ]]
 }
 
+@test "clone cli: a system on UFS is refused before any copy" {
+	_source gpt
+	source "${BATS_TEST_DIRNAME}/../../tools/modules/system/module_partitioner.sh"
+	partitioner_root_disk() { echo "${SRC#/dev/}"; }
+	install_ufs_host_of() { [[ "$1" == "${SRC#/dev/}" ]] && echo 0; }
+	findmnt() { [[ "$*" == *FSTYPE* ]] && echo ext4; }
+	run partitioner_cli_clone --target "$DST" --yes
+	[ "$status" -eq "$INSTALL_EX_USAGE" ]
+	[[ "$output" == *"on UFS"* ]]
+	[ -z "$(sfdisk -d "$DST" 2>/dev/null)" ]
+	run partitioner_api clone-size
+	[ "$status" -eq "$INSTALL_EX_USAGE" ]
+}
+
 @test "clone: a too small target is refused before any freeze" {
 	_source gpt
 	install_clone_mounts() { _install_clone_mounts_for_test; }
