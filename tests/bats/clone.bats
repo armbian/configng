@@ -136,3 +136,12 @@ DOS='{"partitiontable":{"label":"dos","partitions":[{"start":32768,"size":65536}
 	[ "$status" -eq 0 ]
 	[ -z "$output" ]
 }
+
+@test "clone copy: the first percentage comes before dd reports, once" {
+	blockdev() { :; }
+	stdbuf() { shift; "$@"; }
+	dd() { printf '%s\r' "0 bytes copied" "524288 bytes copied" "1048576 bytes copied" >&2; }
+	run install_clone_copy /dev/null /dev/null 1048576 1 0 90
+	[ "$status" -eq 0 ]
+	[ "$output" = $'0\n45\n90' ]
+}

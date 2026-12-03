@@ -2606,11 +2606,13 @@ install_clone_copy() {
 	# The source is frozen: no new old blocks come during the copy.
 	local rc
 	blockdev --flushbufs "$src" 2>/dev/null || true
+	# The copy starts now: dd reports its first percentage only after a second.
+	echo "$lo" >&"$pfd"
 	{
 		# editorconfig-checker-disable
 		dd if="$src" of="$dst" bs=4M count="$bytes" iflag=count_bytes,fullblock oflag=direct conv=fsync status=progress 2>&1 >/dev/null \
 			| stdbuf -oL tr '\r' '\n' \
-			| stdbuf -oL awk -v total="$bytes" -v lo="$lo" -v hi="$hi" '
+			| stdbuf -oL awk -v total="$bytes" -v lo="$lo" -v hi="$hi" -v last="$lo" '
 				/^[0-9]+ bytes/ { p = lo + int((hi-lo) * $1 / total); if (p > hi) p = hi;
 				                  if (p != last) { print p; fflush(); last = p }; next }
 				NF { print >> logfile }' logfile="$INSTALL_LOG" >&"$pfd"
