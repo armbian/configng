@@ -1230,8 +1230,11 @@ function module_desktops() {
 				;;
 				cutefish-dm)
 					# The package does not ship this file.
-					printf '[Autologin]\nUser=%s\nSession=%s.desktop\n' "$user" "$DESKTOP_SESSION" \
+					printf '[Autologin]\nUser=%s\nSession=%s\n' "$user" "$DESKTOP_SESSION" \
 						> /etc/cutefish-dm.conf
+					# The marker of the autologin in this boot.
+					_desktop_in_container || systemctl stop display-manager 2>/dev/null || true
+					rm -f /run/cutefish-dm/autologin
 				;;
 				lightdm)
 					# map DE name to actual xsession file in /usr/share/xsessions/
