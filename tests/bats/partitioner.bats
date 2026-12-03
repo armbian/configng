@@ -415,8 +415,9 @@ setup() {
 	[ -e "$BATS_TEST_TMPDIR/modes" ]
 }
 
-@test "root disk: the findmnt fallback strips a btrfs subvolume suffix" {
+@test "root disk: findmnt gives the root without a btrfs subvolume suffix" {
 	blkid() { :; }
+	partitioner_is_block() { [[ "$1" == /dev/mmcblk0p1 ]]; }
 	findmnt() { case "$*" in *live*) ;; *--nofsroot*) echo /dev/mmcblk0p1 ;; *) echo "/dev/mmcblk0p1[/@]" ;; esac; }
 	lsblk() { [[ "${*: -1}" == /dev/mmcblk0p1 ]] && printf 'mmcblk0p1 part\nmmcblk0 disk\n'; }
 	run partitioner_root_disk
@@ -424,6 +425,8 @@ setup() {
 }
 
 @test "root disk: a LUKS root gives the disk, not the partition under the mapping" {
+	findmnt() { echo /dev/root; }
+	partitioner_is_block() { return 1; }
 	blkid() { echo '/dev/mapper/armbian-root: UUID="1111-2222" TYPE="ext4"'; }
 	sed() { [[ "$*" == *root=* ]] && echo "UUID=1111-2222" || command sed "$@"; }
 	lsblk() { [[ "${*: -1}" == /dev/mapper/armbian-root ]] && printf 'armbian-root crypt\nvda3 part\nvda disk\n'; }
@@ -451,6 +454,41 @@ setup() {
 	[ "$status" -ne 0 ]
 }
 
+@test "root part: the mounted root wins over an older clone with the same UUID" {
+	blkid() { printf '/dev/sdb2: UUID="5555-6666" TYPE="ext4"\n/dev/mmcblk0p2: UUID="5555-6666" TYPE="ext4"\n'; }
+	sed() { [[ "$*" == *root=* ]] && echo "UUID=5555-6666" || command sed "$@"; }
+	findmnt() { echo /dev/mmcblk0p2; }
+	partitioner_is_block() { [[ "$1" == /dev/mmcblk0p2 ]]; }
+	run partitioner_root_part
+	[ "$output" = /dev/mmcblk0p2 ]
+}
+
+@test "root disks: a btrfs root on two disks lists both" {
+	partitioner_root_part() { echo /dev/sda2; }
+	findmnt() { echo "btrfs 7777-8888"; }
+	partitioner_btrfs_members() { [[ "$1" == 7777-8888 ]] && printf '/dev/sda2\n/dev/sdb1\n'; }
+	lsblk() { local d; for d in "${@: -2}"; do printf '%s part\n%s disk\n' "${d#/dev/}" "$(sed 's/[0-9]*$//' <<<"${d#/dev/}")"; done; }
+	run partitioner_root_disks
+	[ "$output" = $'sda\nsdb' ]
+	run partitioner_clone_disk
+	[ "$status" -eq 2 ]
+}
+
+@test "root disks: an unknown filesystem or btrfs member list fails" {
+	partitioner_root_part() { echo /dev/sda2; }
+	lsblk() { printf 'sda2 part\nsda disk\n'; }
+	findmnt() { :; }
+	run partitioner_root_disks
+	[ "$status" -ne 0 ]
+	findmnt() { echo btrfs; }
+	run partitioner_root_disks
+	[ "$status" -ne 0 ]
+	findmnt() { echo "btrfs 7777-8888"; }
+	partitioner_btrfs_members() { return 1; }
+	run partitioner_root_disks
+	[ "$status" -ne 0 ]
+}
+
 @test "clone-size: a failed disk lookup is refused" {
 	partitioner_root_disk() { echo sda; }
 	partitioner_root_disks() { return 1; }
@@ -466,6 +504,8 @@ setup() {
 }
 
 @test "root disk: LVM on LUKS gives the disk" {
+	findmnt() { echo /dev/root; }
+	partitioner_is_block() { return 1; }
 	blkid() { echo '/dev/mapper/vg-root: UUID="3333-4444" TYPE="ext4"'; }
 	sed() { [[ "$*" == *root=* ]] && echo "UUID=3333-4444" || command sed "$@"; }
 	lsblk() { [[ "${*: -1}" == /dev/mapper/vg-root ]] && printf 'vg-root lvm\ncryptlvm crypt\nnvme0n1p3 part\nnvme0n1 disk\n'; }
