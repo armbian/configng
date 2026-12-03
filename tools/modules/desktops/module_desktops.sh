@@ -779,8 +779,12 @@ function module_desktops() {
 					rm -f /etc/systemd/system/display-manager.service
 					srv_disable psd.service 2>/dev/null || true
 				elif [[ "$DESKTOP_DM" == cutefish-dm ]]; then
-					# The package leaves its display manager disabled.
-					systemctl enable cutefish-dm.service 2>/dev/null || true
+					# The package leaves its display manager disabled. --force
+					# takes the display-manager alias from a different display manager.
+					if ! systemctl enable --force cutefish-dm.service; then
+						echo "Error: cannot enable cutefish-dm" >&2
+						return 1
+					fi
 				fi
 			fi
 
