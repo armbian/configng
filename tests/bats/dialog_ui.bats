@@ -30,3 +30,9 @@ setup() {
 	[ "$(<"$BATS_TEST_TMPDIR/dialog-term")" = $'ansi\nansi' ]
 	[ "$TERM" = xterm-256color ]
 }
+
+@test "set_colors: no escape code when stdout is not a terminal" {
+	run set_colors 2
+	[ "$status" -eq 0 ]
+	[ -z "$output" ]
+}

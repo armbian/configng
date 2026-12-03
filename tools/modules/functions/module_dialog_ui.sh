@@ -56,6 +56,8 @@ function set_newt_colors() {
 #
 function set_term_colors() {
 	local color_code=$1
+	# Not a terminal: the output is data, for example an --api answer.
+	[[ -t 1 ]] || return 0
 	case $color_code in
 		0) color="\e[40m" ;; # black
 		1) color="\e[41m" ;; # red
