@@ -778,6 +778,9 @@ function module_desktops() {
 					# links itself here. systemctl disable keeps that link.
 					rm -f /etc/systemd/system/display-manager.service
 					srv_disable psd.service 2>/dev/null || true
+				elif [[ "$DESKTOP_DM" == cutefish-dm ]]; then
+					# The package leaves its display manager disabled.
+					systemctl enable cutefish-dm.service 2>/dev/null || true
 				fi
 			fi
 
@@ -1225,6 +1228,11 @@ function module_desktops() {
 					_desktop_in_container || systemctl stop display-manager 2>/dev/null || true
 					rm -f /run/greetd.run
 				;;
+				cutefish-dm)
+					# The package does not ship this file.
+					printf '[Autologin]\nUser=%s\nSession=%s.desktop\n' "$user" "$DESKTOP_SESSION" \
+						> /etc/cutefish-dm.conf
+				;;
 				lightdm)
 					# map DE name to actual xsession file in /usr/share/xsessions/
 					local session="$de"
@@ -1262,6 +1270,7 @@ function module_desktops() {
 					rm -f /etc/systemd/system/cosmic-greeter.service.d/armbian-autologin.conf /etc/greetd/armbian-autologin.toml
 					systemctl daemon-reload 2>/dev/null || true
 				;;
+				cutefish-dm) rm -f /etc/cutefish-dm.conf ;;
 			esac
 			_desktop_in_container || systemctl restart display-manager 2>/dev/null || true
 		;;
@@ -1287,6 +1296,7 @@ function module_desktops() {
 				sddm)    [[ -f /etc/sddm.conf.d/autologin.conf ]] && return 0 ;;
 				lightdm) [[ -f /etc/lightdm/lightdm.conf.d/22-armbian-autologin.conf ]] && return 0 ;;
 				cosmic-greeter) [[ -f /etc/systemd/system/cosmic-greeter.service.d/armbian-autologin.conf ]] && return 0 ;;
+				cutefish-dm) grep -qs '^User=' /etc/cutefish-dm.conf && return 0 ;;
 			esac
 			return 1
 		;;

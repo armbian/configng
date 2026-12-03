@@ -1104,6 +1104,60 @@
                             "help": "COSMIC - Rust desktop from System76"
                         },
                         {
+                            "id": "CUTE00",
+                            "description": "Cutefish",
+                            "short": "Cutefish",
+                            "condition": "{ ! module_desktops installed && module_desktop_supported cutefish; } || module_desktops status de=cutefish",
+                            "sub": [
+                                {
+                                    "id": "CUTE01",
+                                    "description": "Install Cutefish",
+                                    "short": "Cutefish",
+                                    "command": [
+                                        "module_desktops install de=cutefish tier=minimal"
+                                    ],
+                                    "status": "Stable",
+                                    "author": "@igorpecovnik",
+                                    "condition": "! module_desktops installed && module_desktop_supported cutefish",
+                                    "help": "Install Cutefish from the Cutefish nightly repository [community-supported, best-effort]."
+                                },
+                                {
+                                    "id": "CUTE02",
+                                    "description": "Uninstall Cutefish",
+                                    "command": [
+                                        "module_desktops remove de=cutefish"
+                                    ],
+                                    "status": "Stable",
+                                    "author": "@igorpecovnik",
+                                    "condition": "module_desktops status de=cutefish",
+                                    "help": "Uninstall the Cutefish desktop environment"
+                                },
+                                {
+                                    "id": "CUTE03",
+                                    "description": "Enable autologin (Cutefish)",
+                                    "command": [
+                                        "module_desktops auto de=cutefish"
+                                    ],
+                                    "status": "Stable",
+                                    "author": "@igorpecovnik",
+                                    "condition": "module_desktops status de=cutefish && ! module_desktops login de=cutefish",
+                                    "help": "Enable automatic desktop login for Cutefish"
+                                },
+                                {
+                                    "id": "CUTE04",
+                                    "description": "Disable autologin (Cutefish)",
+                                    "command": [
+                                        "module_desktops manual de=cutefish"
+                                    ],
+                                    "status": "Stable",
+                                    "author": "@igorpecovnik",
+                                    "condition": "module_desktops status de=cutefish && module_desktops login de=cutefish",
+                                    "help": "Disable automatic desktop login for Cutefish"
+                                }
+                            ],
+                            "help": "Cutefish - Qt desktop on its own Wayland compositor"
+                        },
+                        {
                             "id": "BIAN00",
                             "description": "Bianbu",
                             "short": "Bianbu",
