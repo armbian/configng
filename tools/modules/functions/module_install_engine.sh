@@ -2600,12 +2600,14 @@ install_clone_copy() {
 	# (lo..hi) to progress_fd for a gauge.
 	local src="$1" dst="$2" bytes="$3" pfd="${4:-1}" lo="${5:-0}" hi="${6:-100}"
 	# No temp file: the source is frozen, and a file in /tmp could block.
-	# iflag=direct: the page cache of the whole disk can hold old blocks. The
-	# filesystems write through their partition devices, which have their own cache.
+	# The page cache of the whole disk can hold old blocks: the filesystems write
+	# through their partition devices, which have their own cache. Drop it first.
+	# The source is frozen: no new old blocks come during the copy.
 	local rc
+	blockdev --flushbufs "$src" 2>/dev/null || true
 	{
 		# editorconfig-checker-disable
-		dd if="$src" of="$dst" bs=4M count="$bytes" iflag=count_bytes,fullblock,direct oflag=direct conv=fsync status=progress 2>&1 >/dev/null \
+		dd if="$src" of="$dst" bs=4M count="$bytes" iflag=count_bytes,fullblock oflag=direct conv=fsync status=progress 2>&1 >/dev/null \
 			| stdbuf -oL tr '\r' '\n' \
 			| stdbuf -oL awk -v total="$bytes" -v lo="$lo" -v hi="$hi" '
 				/^[0-9]+ bytes/ { p = lo + int((hi-lo) * $1 / total); if (p > hi) p = hi;

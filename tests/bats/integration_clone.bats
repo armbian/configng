@@ -53,6 +53,21 @@ _install_clone_mounts_for_test() {
 	echo "$BATS_TEST_TMPDIR/src"
 }
 
+@test "clone: old blocks in the page cache of the whole disk do not reach the copy" {
+	_source gpt
+	install_clone_mounts() { _install_clone_mounts_for_test; }
+	# Fill the cache of the whole disk, then write through the partition device.
+	cat "$SRC" >/dev/null
+	head -c 8M /dev/urandom >"$BATS_TEST_TMPDIR/src/late"
+	sync
+	# No compare: it would find the difference, but the copy must be right.
+	run install_run_clone "$SRC" "$DST" 0 1
+	[ "$status" -eq 0 ]
+	partx -u "$DST" 2>/dev/null || true
+	mount -o ro "${DST}p2" "$BATS_TEST_TMPDIR/dst"
+	cmp "$BATS_TEST_TMPDIR/src/late" "$BATS_TEST_TMPDIR/dst/late"
+}
+
 @test "clone: GPT source to a larger target, consistent and bootable table" {
 	_source gpt
 	install_clone_mounts() { _install_clone_mounts_for_test; }
