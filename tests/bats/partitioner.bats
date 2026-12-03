@@ -418,9 +418,25 @@ setup() {
 @test "root disk: the findmnt fallback strips a btrfs subvolume suffix" {
 	blkid() { :; }
 	findmnt() { case "$*" in *live*) ;; *--nofsroot*) echo /dev/mmcblk0p1 ;; *) echo "/dev/mmcblk0p1[/@]" ;; esac; }
-	lsblk() { [[ "${*: -1}" == /dev/mmcblk0p1 ]] && echo mmcblk0; }
+	lsblk() { [[ "${*: -1}" == /dev/mmcblk0p1 ]] && printf 'mmcblk0p1 part\nmmcblk0 disk\n'; }
 	run partitioner_root_disk
 	[ "$output" = "mmcblk0" ]
+}
+
+@test "root disk: a LUKS root gives the disk, not the partition under the mapping" {
+	blkid() { echo '/dev/mapper/armbian-root: UUID="1111-2222" TYPE="ext4"'; }
+	sed() { [[ "$*" == *root=* ]] && echo "UUID=1111-2222" || command sed "$@"; }
+	lsblk() { [[ "${*: -1}" == /dev/mapper/armbian-root ]] && printf 'armbian-root crypt\nvda3 part\nvda disk\n'; }
+	run partitioner_root_disk
+	[ "$output" = "vda" ]
+}
+
+@test "root disk: LVM on LUKS gives the disk" {
+	blkid() { echo '/dev/mapper/vg-root: UUID="3333-4444" TYPE="ext4"'; }
+	sed() { [[ "$*" == *root=* ]] && echo "UUID=3333-4444" || command sed "$@"; }
+	lsblk() { [[ "${*: -1}" == /dev/mapper/vg-root ]] && printf 'vg-root lvm\ncryptlvm crypt\nnvme0n1p3 part\nnvme0n1 disk\n'; }
+	run partitioner_root_disk
+	[ "$output" = "nvme0n1" ]
 }
 
 @test "fs packages: btrfs installs btrfs-progs and armbian-snapshots together, without a question" {
