@@ -38,7 +38,16 @@ function module_transmission () {
 			local transmission_user
 			local transmission_pass
 			transmission_user=$(dialog_inputbox "Enter username for Transmission" "\nHit enter for default" "armbian" 9 50)
-			transmission_pass=$(dialog_inputbox "Enter password for Transmission" "\nHit enter for default" "armbian" 9 50)
+			transmission_pass=$(dialog_inputbox "Enter password for Transmission" "\nLeave empty for a random password" "" 9 50)
+			# The linuxserver image turns RPC authentication off when USER or PASS is empty
+			# (Cancel, or a cleared field): never start it without both.
+			[[ -z "${transmission_user}" ]] && transmission_user="armbian"
+			local generated_password=""
+			if [[ -z "${transmission_pass}" ]]; then
+				# No pipe closed early, so no SIGPIPE under pipefail.
+				transmission_pass=$(LC_ALL=C tr -dc 'A-Za-z0-9' < <(head -c 512 /dev/urandom) | cut -c1-16)
+				generated_password="yes"
+			fi
 
 			docker_operation_progress run "$dockername" \
 				-d \
@@ -58,6 +67,15 @@ function module_transmission () {
 				-v "${base_dir}/watch:/watch" \
 				--restart=always \
 				"$dockerimage"
+
+			if [[ -n "$generated_password" ]]; then
+				local install_msg="Transmission is listening at http://$LOCALIPADD:${port}\n\nUser: ${transmission_user}\nGenerated password: ${transmission_pass}"
+				if [[ -t 1 ]]; then
+					dialog_msgbox "Transmission installed" "$install_msg" 12 70
+				else
+					echo -e "\n${install_msg}\n"
+				fi
+			fi
 		;;
 		"${commands[1]}") # remove
 			# Remove container and image (functions handle existence checks)
