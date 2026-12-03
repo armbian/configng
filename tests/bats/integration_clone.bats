@@ -20,6 +20,8 @@ setup() {
 
 teardown() {
 	local d
+	# A failed test: show the clone log, it holds the error.
+	if [[ -z "${BATS_TEST_COMPLETED:-}" && -s "${INSTALL_LOG:-}" ]]; then sed 's/^/# log: /' "$INSTALL_LOG" >&3; fi
 	for d in efi src dst; do
 		mountpoint -q "$BATS_TEST_TMPDIR/$d" 2>/dev/null && { fsfreeze -u "$BATS_TEST_TMPDIR/$d" 2>/dev/null; umount "$BATS_TEST_TMPDIR/$d"; }
 	done
