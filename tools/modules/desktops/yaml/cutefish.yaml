@@ -1,0 +1,43 @@
+name: cutefish
+description: "Cutefish - Qt desktop on its own Wayland compositor"
+display_manager: cutefish-dm
+session: cutefish-wayland
+status: community
+
+# Packages come from the Cutefish nightly repository, built from the
+# latest code. cutefish-desktop pulls in the compositor and shell, the
+# apps and cutefish-dm, the Cutefish login screen.
+repo:
+  url: "https://download.cutefish.org/debian"
+  key_url: "https://download.cutefish.org/debian/cutefish.asc"
+  keyring: "/usr/share/keyrings/cutefish.gpg"
+
+tiers:
+  minimal:
+    # Cutefish ships its own terminal.
+    packages_remove:
+      - terminator
+    packages:
+      - cutefish-desktop
+      - xwayland
+      - xdg-user-dirs
+      - pipewire-audio
+      - pipewire-pulse
+      - wireplumber
+      - bluez
+      - gvfs-backends
+      - fonts-noto-core
+      - fonts-noto-color-emoji
+
+  mid:
+    # Cutefish ships its own text editor, calculator and image viewer.
+    packages_remove:
+      - gnome-text-editor
+      - gnome-calculator
+      - loupe
+
+# The packages link to trixie libraries (libicu76, libavcodec61).
+releases:
+  trixie:
+    architectures: [arm64, amd64]
+    repo_suite: trixie-nightly
