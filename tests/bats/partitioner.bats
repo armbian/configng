@@ -435,6 +435,7 @@ setup() {
 }
 
 @test "root disks: an LV over two disks lists both, once each" {
+	findmnt() { echo ext4; }
 	partitioner_root_part() { echo /dev/mapper/vg-root; }
 	lsblk() { printf 'vg-root lvm\nsda2 part\nsda disk\nvg-root lvm\nsdb1 part\nsdb disk\nsda3 part\nsda disk\n'; }
 	run partitioner_root_disks
@@ -442,6 +443,7 @@ setup() {
 }
 
 @test "root disks: a failed lookup fails, also with no disk in the output" {
+	findmnt() { echo ext4; }
 	partitioner_root_part() { echo /dev/mapper/vg-root; }
 	lsblk() { return 1; }
 	run partitioner_root_disks
