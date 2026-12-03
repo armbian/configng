@@ -37,21 +37,35 @@ module_options+=(
 : "${INSTALL_EXCLUDE:=/usr/lib/armbian-install/exclude.txt}"
 
 # The device that holds the running rootfs: "/dev/mmcblk0p2", "/dev/mapper/armbian-root".
+# The mounted root first: an attached older clone has the same UUID.
 partitioner_root_part() {
 	local root_uuid root_part
-	root_uuid=$(sed -e 's/^.*root=//' -e 's/ .*$//' </proc/cmdline)
-	root_part=$(blkid | tr -d '":' | grep -w "${root_uuid#UUID=}" | awk '{print $1}' | head -1)
-	[[ -z "$root_part" ]] && root_part=$(findmnt -no SOURCE --nofsroot / 2>/dev/null)
+	root_part=$(findmnt -no SOURCE --nofsroot / 2>/dev/null)
+	if [[ ! -b "$root_part" ]]; then
+		root_uuid=$(sed -e 's/^.*root=//' -e 's/ .*$//' </proc/cmdline)
+		root_part=$(blkid | tr -d '":' | grep -w "${root_uuid#UUID=}" | awk '{print $1}' | head -1)
+	fi
 	echo "$root_part"
 }
 
 # All disks under the rootfs, one per line. More than one: LVM or RAID over several disks.
 # Fails when the lookup fails or finds no disk.
+# A btrfs root counts all its member devices.
 partitioner_root_disks() {
-	local root_part tree disks
+	local root_part tree disks fstype uuid m
+	local -a parts
 	root_part="$(partitioner_root_part)"
 	[[ -n "$root_part" ]] || return 1
-	tree="$(lsblk -nrso NAME,TYPE "$root_part" 2>/dev/null)" || return 1
+	parts=("$root_part")
+	read -r fstype uuid <<<"$(findmnt -no FSTYPE,UUID / 2>/dev/null)"
+	if [[ "$fstype" == btrfs && -n "$uuid" && -d "/sys/fs/btrfs/$uuid/devices" ]]; then
+		parts=()
+		for m in "/sys/fs/btrfs/$uuid/devices/"*; do
+			[[ -e "$m" ]] && parts+=("/dev/${m##*/}")
+		done
+		(( ${#parts[@]} )) || return 1
+	fi
+	tree="$(lsblk -nrso NAME,TYPE "${parts[@]}" 2>/dev/null)" || return 1
 	disks="$(awk '$2 == "disk" && !seen[$1]++ { print $1 }' <<<"$tree")"
 	[[ -n "$disks" ]] || return 1
 	echo "$disks"
