@@ -678,10 +678,17 @@ install_transfer_rootfs() {
 		rsync -ax --delete --info=progress2 --no-inc-recursive --exclude-from="$exclude" "$src" "$dest" \
 			| stdbuf -oL tr '\r' '\n' \
 			| stdbuf -oL sed -u -n 's/.*to-chk=\([0-9]*\)\/\([0-9]*\).*/\1 \2/p' \
-			| stdbuf -oL awk -v lo="$lo" -v hi="$hi" '
-				{ if ($2 > 0) { p = lo + int((hi-lo)*($2-$1)/$2);
-				                if (p > hi) p = hi;
-				                if (p != last) { print p; fflush(); last = p } } }' >&"$pfd"
+			| {
+				# Bash, not awk: mawk (the awk of Debian and Ubuntu) reads its input in
+				# blocks, and the percentages come only at the end of the copy.
+				local r t p last="$lo"
+				while read -r r t; do
+					[[ "$r" =~ ^[0-9]+$ && "$t" =~ ^[0-9]+$ ]] && ((t > 0)) || continue
+					p=$((lo + (hi - lo) * (t - r) / t))
+					if ((p > hi)); then p=$hi; fi
+					if ((p != last)); then echo "$p"; last=$p; fi
+				done
+			} >&"$pfd"
 		# editorconfig-checker-enable
 		echo "${PIPESTATUS[0]}" >"$rc_file"
 	}
@@ -2612,10 +2619,20 @@ install_clone_copy() {
 		# editorconfig-checker-disable
 		dd if="$src" of="$dst" bs=4M count="$bytes" iflag=count_bytes,fullblock oflag=direct conv=fsync status=progress 2>&1 >/dev/null \
 			| stdbuf -oL tr '\r' '\n' \
-			| stdbuf -oL awk -v total="$bytes" -v lo="$lo" -v hi="$hi" -v last="$lo" '
-				/^[0-9]+ bytes/ { p = lo + int((hi-lo) * $1 / total); if (p > hi) p = hi;
-				                  if (p != last) { print p; fflush(); last = p }; next }
-				NF { print >> logfile }' logfile="$INSTALL_LOG" >&"$pfd"
+			| {
+				# Bash, not awk: mawk (the awk of Debian and Ubuntu) reads its input in
+				# blocks, and the percentages come only at the end of the copy.
+				local line p last="$lo"
+				while IFS= read -r line; do
+					if [[ "$line" =~ ^([0-9]+)\ bytes ]]; then
+						p=$((lo + (hi - lo) * BASH_REMATCH[1] / bytes))
+						if ((p > hi)); then p=$hi; fi
+						if ((p != last)); then echo "$p"; last=$p; fi
+					elif [[ -n "${line//[[:space:]]/}" ]]; then
+						echo "$line" >>"$INSTALL_LOG"
+					fi
+				done
+			} >&"$pfd"
 		# editorconfig-checker-enable
 		rc="${PIPESTATUS[0]}"
 	}
