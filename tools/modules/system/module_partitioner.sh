@@ -929,6 +929,11 @@ partitioner_cli_clone() {
 	local root_disk; root_disk="$(partitioner_root_disk)"
 	[[ -n "$root_disk" && -b "/dev/$root_disk" ]] \
 		|| { echo "armbian-install clone: cannot find the disk of the running system" >&2; return "$INSTALL_EX_NODEV"; }
+	# UFS: the bootloader is on a boot LU. Clone copies the general LU only.
+	if install_ufs_host_of "$root_disk" >/dev/null; then
+		echo "armbian-install clone: the system is on UFS, its bootloader on a UFS boot LU. Clone copies one disk: use a normal install" >&2
+		return "$INSTALL_EX_USAGE"
+	fi
 	local boot_disk brc=0
 	boot_disk="$(partitioner_boot_elsewhere "$root_disk")" || brc=$?
 	case "$brc" in
@@ -987,7 +992,8 @@ partitioner_api() {
 			# The smallest target for clone, in bytes: the copy, and for GPT the backup table.
 			local disk; disk="$(partitioner_root_disk)"
 			[[ -b "/dev/$disk" ]] || return "$INSTALL_EX_NODEV"
-			# Split install, or a boot mount on an unknown disk: clone cannot copy it.
+			# UFS, a split install, or a boot mount on an unknown disk: clone cannot copy it.
+			! install_ufs_host_of "$disk" >/dev/null || return "$INSTALL_EX_USAGE"
 			local brc=0
 			partitioner_boot_elsewhere "$disk" >/dev/null || brc=$?
 			[[ "$brc" == 1 ]] || return "$INSTALL_EX_USAGE"

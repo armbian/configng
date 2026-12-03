@@ -2599,7 +2599,8 @@ install_clone_copy() {
 	# dd the first <bytes> of the source to the target, with integer percentages
 	# (lo..hi) to progress_fd for a gauge.
 	local src="$1" dst="$2" bytes="$3" pfd="${4:-1}" lo="${5:-0}" hi="${6:-100}"
-	local rc_file; rc_file="$(mktemp -p /run 2>/dev/null || mktemp)"
+	# No temp file: the source is frozen, and a file in /tmp could block.
+	local rc
 	{
 		# editorconfig-checker-disable
 		dd if="$src" of="$dst" bs=4M count="$bytes" iflag=count_bytes,fullblock oflag=direct conv=fsync status=progress 2>&1 >/dev/null \
@@ -2609,9 +2610,8 @@ install_clone_copy() {
 				                  if (p != last) { print p; fflush(); last = p }; next }
 				NF { print >> logfile }' logfile="$INSTALL_LOG" >&"$pfd"
 		# editorconfig-checker-enable
-		echo "${PIPESTATUS[0]}" >"$rc_file"
+		rc="${PIPESTATUS[0]}"
 	}
-	local rc; rc="$(cat "$rc_file")"; rm -f "$rc_file"
 	[[ "$rc" == 0 ]] || { install_log ERR "clone: dd exit $rc"; return "$INSTALL_EX_TRANSFER"; }
 }
 
