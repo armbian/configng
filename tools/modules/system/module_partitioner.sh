@@ -46,10 +46,27 @@ partitioner_root_part() {
 }
 
 # All disks under the rootfs, one per line. More than one: LVM or RAID over several disks.
+# Fails when the lookup fails or finds no disk.
 partitioner_root_disks() {
-	local root_part; root_part="$(partitioner_root_part)"
-	[[ -n "$root_part" ]] || return 0
-	lsblk -nrso NAME,TYPE "$root_part" 2>/dev/null | awk '$2 == "disk" && !seen[$1]++ { print $1 }'
+	local root_part tree disks
+	root_part="$(partitioner_root_part)"
+	[[ -n "$root_part" ]] || return 1
+	tree="$(lsblk -nrso NAME,TYPE "$root_part" 2>/dev/null)" || return 1
+	disks="$(awk '$2 == "disk" && !seen[$1]++ { print $1 }' <<<"$tree")"
+	[[ -n "$disks" ]] || return 1
+	echo "$disks"
+}
+
+# The one disk of the running system, for clone. 1: no disk found. 2: several disks,
+# printed on one line.
+partitioner_clone_disk() {
+	local disks
+	disks="$(partitioner_root_disks)" || return 1
+	if (( $(grep -c . <<<"$disks") != 1 )); then
+		echo "${disks//$'\n'/ }"
+		return 2
+	fi
+	echo "$disks"
 }
 
 # Which whole disk hosts the currently running rootfs (excluded as a target).
@@ -942,11 +959,11 @@ partitioner_cli_clone() {
 	# A live ISO runs from an overlay: its medium is not an installed system.
 	[[ "$(findmnt -no FSTYPE / 2>/dev/null)" != overlay ]] \
 		|| { echo "armbian-install clone: the running system is a live medium, use a normal install" >&2; return "$INSTALL_EX_USAGE"; }
-	local root_disk; root_disk="$(partitioner_root_disk)"
-	local disks; disks="$(partitioner_root_disks | wc -l)"
-	(( disks <= 1 )) \
-		|| { echo "armbian-install clone: the system is on $disks disks. Clone copies one disk: use a normal install" >&2; return "$INSTALL_EX_USAGE"; }
-	[[ -n "$root_disk" && -b "/dev/$root_disk" ]] \
+	local root_disk drc=0
+	root_disk="$(partitioner_clone_disk)" || drc=$?
+	[[ "$drc" != 2 ]] \
+		|| { echo "armbian-install clone: the system is on several disks ($root_disk). Clone copies one disk: use a normal install" >&2; return "$INSTALL_EX_USAGE"; }
+	[[ "$drc" == 0 && -n "$root_disk" && -b "/dev/$root_disk" ]] \
 		|| { echo "armbian-install clone: cannot find the disk of the running system" >&2; return "$INSTALL_EX_NODEV"; }
 	# UFS: the bootloader is on a boot LU. Clone copies the general LU only.
 	if install_ufs_host_of "$root_disk" >/dev/null; then
@@ -1009,10 +1026,11 @@ partitioner_api() {
 			install_plan_layout "$boot" "$fs" "$uefi" "$cap" "$sec" 0 "" "$crypt" ;;
 		clone-size)
 			# The smallest target for clone, in bytes: the copy, and for GPT the backup table.
-			local disk; disk="$(partitioner_root_disk)"
 			# The system on several disks: clone copies one.
-			(( $(partitioner_root_disks | wc -l) <= 1 )) || return "$INSTALL_EX_USAGE"
-			[[ -b "/dev/$disk" ]] || return "$INSTALL_EX_NODEV"
+			local disk drc=0
+			disk="$(partitioner_clone_disk)" || drc=$?
+			[[ "$drc" != 2 ]] || return "$INSTALL_EX_USAGE"
+			[[ "$drc" == 0 && -b "/dev/$disk" ]] || return "$INSTALL_EX_NODEV"
 			# UFS, a split install, or a boot mount on an unknown disk: clone cannot copy it.
 			! install_ufs_host_of "$disk" >/dev/null || return "$INSTALL_EX_USAGE"
 			local brc=0

@@ -438,6 +438,26 @@ setup() {
 	[ "$output" = $'sda\nsdb' ]
 }
 
+@test "root disks: a failed lookup fails, also with no disk in the output" {
+	partitioner_root_part() { echo /dev/mapper/vg-root; }
+	lsblk() { return 1; }
+	run partitioner_root_disks
+	[ "$status" -ne 0 ]
+	lsblk() { printf 'vg-root lvm\n'; }
+	run partitioner_root_disks
+	[ "$status" -ne 0 ]
+	partitioner_root_part() { :; }
+	run partitioner_root_disks
+	[ "$status" -ne 0 ]
+}
+
+@test "clone-size: a failed disk lookup is refused" {
+	partitioner_root_disk() { echo sda; }
+	partitioner_root_disks() { return 1; }
+	run partitioner_api clone-size
+	[ "$status" -eq "$INSTALL_EX_NODEV" ]
+}
+
 @test "clone-size: a system on two disks is refused" {
 	partitioner_root_disk() { echo sda; }
 	partitioner_root_disks() { printf 'sda\nsdb\n'; }
