@@ -36,12 +36,26 @@ module_options+=(
 # Where the rsync exclude list lives (shipped by the bsp package).
 : "${INSTALL_EXCLUDE:=/usr/lib/armbian-install/exclude.txt}"
 
-# Which whole disk hosts the currently running rootfs (excluded as a target).
-partitioner_root_disk() {
-	local root_uuid root_part disk medium
+# The device that holds the running rootfs: "/dev/mmcblk0p2", "/dev/mapper/armbian-root".
+partitioner_root_part() {
+	local root_uuid root_part
 	root_uuid=$(sed -e 's/^.*root=//' -e 's/ .*$//' </proc/cmdline)
 	root_part=$(blkid | tr -d '":' | grep -w "${root_uuid#UUID=}" | awk '{print $1}' | head -1)
 	[[ -z "$root_part" ]] && root_part=$(findmnt -no SOURCE --nofsroot / 2>/dev/null)
+	echo "$root_part"
+}
+
+# All disks under the rootfs, one per line. More than one: LVM or RAID over several disks.
+partitioner_root_disks() {
+	local root_part; root_part="$(partitioner_root_part)"
+	[[ -n "$root_part" ]] || return 0
+	lsblk -nrso NAME,TYPE "$root_part" 2>/dev/null | awk '$2 == "disk" && !seen[$1]++ { print $1 }'
+}
+
+# Which whole disk hosts the currently running rootfs (excluded as a target).
+partitioner_root_disk() {
+	local root_part disk medium
+	root_part="$(partitioner_root_part)"
 	# The top device of type disk: also through LUKS or LVM, where the parent of the
 	# root device is a partition or another mapping.
 	disk=$(lsblk -nrso NAME,TYPE "$root_part" 2>/dev/null | awk '$2 == "disk" { print $1; exit }')
@@ -929,6 +943,9 @@ partitioner_cli_clone() {
 	[[ "$(findmnt -no FSTYPE / 2>/dev/null)" != overlay ]] \
 		|| { echo "armbian-install clone: the running system is a live medium, use a normal install" >&2; return "$INSTALL_EX_USAGE"; }
 	local root_disk; root_disk="$(partitioner_root_disk)"
+	local disks; disks="$(partitioner_root_disks | wc -l)"
+	(( disks <= 1 )) \
+		|| { echo "armbian-install clone: the system is on $disks disks. Clone copies one disk: use a normal install" >&2; return "$INSTALL_EX_USAGE"; }
 	[[ -n "$root_disk" && -b "/dev/$root_disk" ]] \
 		|| { echo "armbian-install clone: cannot find the disk of the running system" >&2; return "$INSTALL_EX_NODEV"; }
 	# UFS: the bootloader is on a boot LU. Clone copies the general LU only.
@@ -993,6 +1010,8 @@ partitioner_api() {
 		clone-size)
 			# The smallest target for clone, in bytes: the copy, and for GPT the backup table.
 			local disk; disk="$(partitioner_root_disk)"
+			# The system on several disks: clone copies one.
+			(( $(partitioner_root_disks | wc -l) <= 1 )) || return "$INSTALL_EX_USAGE"
 			[[ -b "/dev/$disk" ]] || return "$INSTALL_EX_NODEV"
 			# UFS, a split install, or a boot mount on an unknown disk: clone cannot copy it.
 			! install_ufs_host_of "$disk" >/dev/null || return "$INSTALL_EX_USAGE"

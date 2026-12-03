@@ -93,6 +93,15 @@ DOS='{"partitiontable":{"label":"dos","partitions":[{"start":32768,"size":65536}
 	[ "$status" -eq "$INSTALL_EX_USAGE" ]
 }
 
+@test "clone mounts: a mount shown twice is frozen once" {
+	# An LV over two partitions of the disk: lsblk shows / under both.
+	run install_clone_mounts /dev/x $'/boot/efi\n/\n/\n'
+	[ "$status" -eq 0 ]
+	[ "${lines[0]}" = "/boot/efi" ]
+	[ "${lines[1]}" = "/" ]
+	[ "${#lines[@]}" -eq 2 ]
+}
+
 @test "clone mounts: deepest first, no swap, no empty lines" {
 	run install_clone_mounts /dev/x $'\n/\n/boot\n[SWAP]\n/boot/efi\n'
 	[ "$status" -eq 0 ]

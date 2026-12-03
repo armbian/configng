@@ -431,6 +431,20 @@ setup() {
 	[ "$output" = "vda" ]
 }
 
+@test "root disks: an LV over two disks lists both, once each" {
+	partitioner_root_part() { echo /dev/mapper/vg-root; }
+	lsblk() { printf 'vg-root lvm\nsda2 part\nsda disk\nvg-root lvm\nsdb1 part\nsdb disk\nsda3 part\nsda disk\n'; }
+	run partitioner_root_disks
+	[ "$output" = $'sda\nsdb' ]
+}
+
+@test "clone-size: a system on two disks is refused" {
+	partitioner_root_disk() { echo sda; }
+	partitioner_root_disks() { printf 'sda\nsdb\n'; }
+	run partitioner_api clone-size
+	[ "$status" -eq "$INSTALL_EX_USAGE" ]
+}
+
 @test "root disk: LVM on LUKS gives the disk" {
 	blkid() { echo '/dev/mapper/vg-root: UUID="3333-4444" TYPE="ext4"'; }
 	sed() { [[ "$*" == *root=* ]] && echo "UUID=3333-4444" || command sed "$@"; }

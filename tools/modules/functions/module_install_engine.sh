@@ -2591,7 +2591,8 @@ install_clone_mounts() {
 	[[ -n "$raw" ]] || raw="$(lsblk -nr -o MOUNTPOINT "$disk" 2>/dev/null)" || return "$INSTALL_EX_USAGE"
 	# lsblk -r escapes a space as \x20.
 	# No mounts: grep finds no line. That is a success, also with pipefail.
-	{ grep -v -e '^$' -e '^\[SWAP\]$' <<<"$raw" || true; } | sed 's/\\x20/ /g' | awk '{ print length($0) "\t" $0 }' | sort -rn | cut -f2-
+	# A mount can show twice, for example an LV over two partitions: freeze it once.
+	{ grep -v -e '^$' -e '^\[SWAP\]$' <<<"$raw" || true; } | sed 's/\\x20/ /g' | awk '!seen[$0]++ { print length($0) "\t" $0 }' | sort -rn | cut -f2-
 }
 
 install_clone_copy() {
