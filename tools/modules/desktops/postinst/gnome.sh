@@ -154,6 +154,14 @@ if [ -f /usr/share/applications/org.gnome.Ptyxis.desktop ]; then
 	EOF
 fi
 
+# No donation reminder notification, where GNOME has one.
+if grep -qs donation-reminder-enabled /usr/share/glib-2.0/schemas/org.gnome.settings-daemon.plugins.housekeeping.gschema.xml; then
+	cat > /usr/share/glib-2.0/schemas/90_armbian-housekeeping.gschema.override <<- EOF
+		[org.gnome.settings-daemon.plugins.housekeeping]
+		donation-reminder-enabled=false
+	EOF
+fi
+
 #compile schemas
 if [ -d /usr/share/glib-2.0/schemas ]; then
 	glib-compile-schemas /usr/share/glib-2.0/schemas
