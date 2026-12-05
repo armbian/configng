@@ -836,6 +836,11 @@ function module_desktops() {
 			# install branding
 			module_desktop_branding "$de"
 
+			# The greeter's default session. The branding template has xfce.
+			if [[ "$DESKTOP_DM" == lightdm && -f /etc/lightdm/lightdm.conf.d/11-armbian.conf ]]; then
+				sed -i "s/^user-session=.*/user-session=${DESKTOP_SESSION:-$de}/" /etc/lightdm/lightdm.conf.d/11-armbian.conf
+			fi
+
 			# Flip netplan renderer from systemd-networkd to
 			# NetworkManager. On a minimal-image base the baseline
 			# is systemd-networkd; the desktop's NM-applet / Quick
@@ -1245,9 +1250,8 @@ function module_desktops() {
 					rm -f /run/cutefish-dm/autologin
 				;;
 				lightdm)
-					# map DE name to actual xsession file in /usr/share/xsessions/
-					local session="$de"
-					[[ "$session" == "i3-wm" ]] && session="i3"
+					# The session file name: the YAML session, else the DE name.
+					local session="${DESKTOP_SESSION:-$de}"
 					mkdir -p /etc/lightdm/lightdm.conf.d
 					cat > /etc/lightdm/lightdm.conf.d/22-armbian-autologin.conf <<- EOF
 					[Seat:*]

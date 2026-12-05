@@ -1,6 +1,7 @@
 name: i3-wm
 description: "i3 - lightweight tiling window manager"
 display_manager: lightdm
+session: i3
 status: community
 
 tiers:

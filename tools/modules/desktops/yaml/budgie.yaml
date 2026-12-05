@@ -1,6 +1,7 @@
 name: budgie
 description: "Budgie - elegant desktop from Solus project"
 display_manager: lightdm
+session: budgie-desktop
 status: community
 
 tiers:
