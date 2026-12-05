@@ -453,7 +453,10 @@ function _tp_apply() {
 
 	echo "Applied tuning profile: ${profile}"
 	if _tp_root_is_ext4; then
-		echo "  ext4 commit interval on / : $(findmnt -no OPTIONS / 2>/dev/null | tr ',' '\n' | grep '^commit=' | cut -d= -f2 || echo "${commit} (at next boot)")s"
+		# ext4 lists no commit= at its default of 5 seconds.
+		local live_commit
+		live_commit="$(findmnt -no OPTIONS / 2>/dev/null | tr ',' '\n' | sed -n 's/^commit=//p')"
+		echo "  ext4 commit interval on / : ${live_commit:-5}s"
 	else
 		echo "  ext4 commit interval      : skipped (/ is $(findmnt -no FSTYPE / 2>/dev/null))"
 	fi
