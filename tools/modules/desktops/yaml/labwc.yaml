@@ -3,8 +3,9 @@ description: "labwc - lightweight stacking Wayland compositor"
 display_manager: lightdm
 status: community
 
-# Panel, launcher, wallpaper and notifications: waybar, fuzzel, swaybg and
-# mako. postinst/labwc.sh installs the Armbian config to /etc/xdg/labwc.
+# Panel (Raspberry Pi OS layout), launcher, wallpaper and notifications:
+# wf-panel, fuzzel, swaybg and mako. postinst/labwc.sh installs the Armbian
+# config to /etc/xdg/labwc.
 tiers:
   minimal:
     packages:
@@ -16,7 +17,7 @@ tiers:
       - xserver-xorg
       - numix-gtk-theme
       - numix-icon-theme
-      - waybar
+      - wf-shell
       - fuzzel
       - swaybg
       - mako-notifier
