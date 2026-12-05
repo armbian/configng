@@ -151,6 +151,10 @@ DOS='{"partitiontable":{"label":"dos","partitions":[{"start":32768,"size":65536}
 	# The second line must come within 1 s: dd reports 45 % before its pause.
 	first_two() { install_clone_copy /dev/null /dev/null 1048576 1 0 90 | { read -r a; read -r -t 1 b; echo "$a $b"; }; }
 	run first_two
+	echo "# DEBUG output=[$output]" >&3
+	dbg() { install_clone_copy /dev/null /dev/null 1048576 1 0 90 | while IFS= read -r l; do echo "# DEBUG $(date +%s.%N) [$l]" >&3; done; }
+	echo "# DEBUG start $(date +%s.%N)" >&3; dbg
+	echo "# DEBUG dd=$(type -t dd) read=$(type -t read) bash=$BASH_VERSION" >&3
 	[ "$output" = "0 45" ]
 }
 
