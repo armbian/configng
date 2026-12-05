@@ -1594,12 +1594,15 @@ _module_desktops_change_tier() {
 	local to_install=()
 	local to_remove=()
 	if [[ "$direction" == "upgrade" ]]; then
-		# packages in target but not in current
-		while IFS= read -r pkg; do
-			[[ -n "$pkg" ]] && to_install+=("$pkg")
-		done < <(awk 'NR==FNR{a[$0]=1; next} !($0 in a)' \
-			<(printf '%s\n' "${current_arr[@]}") \
-			<(printf '%s\n' "${target_arr[@]}"))
+		# Packages of the target tier that are not installed. Not "target
+		# minus current": both come from today's YAML, so a package added
+		# to the current tier after the install would never come.
+		local installed_set
+		installed_set=" $(dpkg-query -W -f='${db:Status-Abbrev} ${Package}\n' "${target_arr[@]}" 2>/dev/null \
+			| awk '$1 == "ii" {print $2}' | tr '\n' ' ') "
+		for pkg in "${target_arr[@]}"; do
+			[[ "$installed_set" == *" $pkg "* ]] || to_install+=("$pkg")
+		done
 	else
 		# downgrade: packages in current but not in target,
 		# intersected with the install manifest so user-installed

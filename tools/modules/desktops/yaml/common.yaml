@@ -324,12 +324,12 @@ tier_overrides:
           # fastfetch: not in noble, and no riscv64 build in the Armbian beta repository.
           riscv64:  { packages_remove: [fastfetch] }
       resolute:
-        # armbian-firstrun-gui (apt.armbian.com) has no resolute/riscv64
-        # build yet. Transient: drop the riscv64 entry once published.
+        # No resolute/riscv64 build yet of armbian-firstrun-gui
+        # (apt.armbian.com) and nala (armbian/external). Transient: drop
+        # each package from the list when its own build is published.
         architectures:
           amd64:    { packages: [intel-lpmd, ubuntu-drivers-common] }
           arm64:    { packages: [ubuntu-drivers-common] }
-          # nala: no resolute/riscv64 build either.
           riscv64:  { packages_remove: [armbian-firstrun-gui, nala] }
       bookworm:
         # fonts-ubuntu is an Ubuntu-only package; Debian doesn't
