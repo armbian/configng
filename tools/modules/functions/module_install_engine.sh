@@ -2618,19 +2618,25 @@ install_clone_copy() {
 	{
 		# editorconfig-checker-disable
 		dd if="$src" of="$dst" bs=4M count="$bytes" iflag=count_bytes,fullblock oflag=direct conv=fsync status=progress 2>&1 >/dev/null \
-			| stdbuf -oL tr '\r' '\n' \
 			| {
 				# Bash, not awk: mawk (the awk of Debian and Ubuntu) reads its input in
 				# blocks, and the percentages come only at the end of the copy.
-				local line p last="$lo"
-				while IFS= read -r line; do
-					if [[ "$line" =~ ^([0-9]+)\ bytes ]]; then
-						p=$((lo + (hi - lo) * BASH_REMATCH[1] / bytes))
-						if ((p > hi)); then p=$hi; fi
-						if ((p != last)); then echo "$p"; last=$p; fi
-					elif [[ -n "${line//[[:space:]]/}" ]]; then
-						echo "$line" >>"$INSTALL_LOG"
-					fi
+				# Bash splits at "\r" itself, not "stdbuf tr": on the Ubuntu 26.04 CI
+				# runner, the percentages from tr still came only at the end.
+				# dd ends each progress line with "\r", the summary lines with "\n".
+				local chunk line p last="$lo"
+				while IFS= read -r -d $'\r' chunk || [[ -n "$chunk" ]]; do
+					while [[ -n "$chunk" ]]; do
+						line="${chunk%%$'\n'*}"
+						if [[ "$chunk" == *$'\n'* ]]; then chunk="${chunk#*$'\n'}"; else chunk=; fi
+						if [[ "$line" =~ ^([0-9]+)\ bytes ]]; then
+							p=$((lo + (hi - lo) * BASH_REMATCH[1] / bytes))
+							if ((p > hi)); then p=$hi; fi
+							if ((p != last)); then echo "$p"; last=$p; fi
+						elif [[ -n "${line//[[:space:]]/}" ]]; then
+							echo "$line" >>"$INSTALL_LOG"
+						fi
+					done
 				done
 			} >&"$pfd"
 		# editorconfig-checker-enable

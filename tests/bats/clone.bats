@@ -139,7 +139,6 @@ DOS='{"partitiontable":{"label":"dos","partitions":[{"start":32768,"size":65536}
 
 @test "clone copy: the first percentage comes before dd reports, once" {
 	blockdev() { :; }
-	stdbuf() { shift; "$@"; }
 	dd() { printf '%s\r' "0 bytes copied" "524288 bytes copied" "1048576 bytes copied" >&2; }
 	run install_clone_copy /dev/null /dev/null 1048576 1 0 90
 	[ "$status" -eq 0 ]
@@ -149,9 +148,19 @@ DOS='{"partitiontable":{"label":"dos","partitions":[{"start":32768,"size":65536}
 @test "clone copy: each percentage comes when dd reports it, not at the end" {
 	blockdev() { :; }
 	dd() { printf '%s\r' "524288 bytes copied" >&2; sleep 2; printf '%s\r' "1048576 bytes copied" >&2; }
-	# The real stdbuf: without it, tr buffers its output.
 	# The second line must come within 1 s: dd reports 45 % before its pause.
 	first_two() { install_clone_copy /dev/null /dev/null 1048576 1 0 90 | { read -r a; read -r -t 1 b; echo "$a $b"; }; }
 	run first_two
 	[ "$output" = "0 45" ]
+}
+
+@test "clone copy: the summary lines of dd end with a newline, not a carriage return" {
+	blockdev() { :; }
+	log="$BATS_TEST_TMPDIR/log"
+	INSTALL_LOG="$log"
+	dd() { printf '524288 bytes copied\r1+0 records in\n1+0 records out\n1048576 bytes copied, 1 s\n' >&2; }
+	run install_clone_copy /dev/null /dev/null 1048576 1 0 90
+	[ "$status" -eq 0 ]
+	[ "$output" = $'0\n45\n90' ]
+	[ "$(cat "$log")" = $'1+0 records in\n1+0 records out' ]
 }
