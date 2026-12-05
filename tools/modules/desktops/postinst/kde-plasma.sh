@@ -151,8 +151,9 @@ PYEOF
 	then
 		mv "$page.new" "$page"
 	else
-		rm -f "$page.new"
-		cp "$page.distrib" "$page"
+		# Not filtered: give the page back to the package.
+		rm -f "$page.new" "$page"
+		dpkg-divert --quiet --local --rename --remove "$page"
 	fi
 fi
 
