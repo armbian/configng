@@ -1,0 +1,59 @@
+* {
+	font-family: sans-serif, "Font Awesome 6 Free", "Font Awesome 5 Free";
+	font-size: 13px;
+	border: none;
+	border-radius: 0;
+	min-height: 0;
+}
+
+window#waybar {
+	background: rgba(22, 22, 22, 0.92);
+	color: #e6e6e6;
+	border-bottom: 1px solid #222222;
+}
+
+#image.armbian {
+	padding: 0 8px;
+}
+
+#image.armbian:hover,
+#custom-power:hover,
+#taskbar button:hover {
+	background: #3a1a16;
+}
+
+#taskbar button {
+	padding: 0 4px;
+	border-bottom: 2px solid transparent;
+}
+
+#taskbar button.active {
+	border-bottom: 2px solid #f71000;
+}
+
+#clock {
+	font-weight: bold;
+}
+
+#tray,
+#pulseaudio,
+#battery {
+	padding: 0 6px;
+}
+
+#pulseaudio.muted {
+	color: #757575;
+}
+
+#battery.warning:not(.charging) {
+	color: #e6c15a;
+}
+
+#battery.critical:not(.charging) {
+	color: #f7604a;
+}
+
+#custom-power {
+	padding: 0 12px;
+	color: #f71000;
+}

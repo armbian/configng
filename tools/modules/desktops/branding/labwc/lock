@@ -1,0 +1,5 @@
+#!/bin/sh
+exec swaylock -f -s fill -c 161616 \
+	-i /usr/share/backgrounds/armbian-lightdm/armbian03-Dre0x-Minum-dark-blurred-3840x2160.jpg \
+	--inside-color 161616cc --ring-color f71000 --key-hl-color ff7a66 \
+	--line-color 00000000 --text-color e6e6e6
