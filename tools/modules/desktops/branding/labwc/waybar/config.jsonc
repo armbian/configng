@@ -1,0 +1,47 @@
+{
+	"layer": "top",
+	"position": "top",
+	"height": 30,
+	"spacing": 6,
+	"modules-left": ["image#armbian", "wlr/taskbar"],
+	"modules-center": ["clock"],
+	"modules-right": ["tray", "pulseaudio", "battery", "custom/power"],
+
+	"image#armbian": {
+		"path": "/usr/share/icons/hicolor/scalable/apps/armbian-start.svg",
+		"size": 20,
+		"tooltip": false,
+		"on-click": "fuzzel --config /etc/xdg/labwc/fuzzel.ini"
+	},
+	"wlr/taskbar": {
+		"format": "{icon}",
+		"icon-size": 18,
+		"icon-theme": "Papirus-Dark",
+		"tooltip-format": "{title}",
+		"on-click": "activate",
+		"on-click-middle": "close"
+	},
+	"clock": {
+		"format": "{:%a %d %b  %H:%M}",
+		"tooltip-format": "<tt>{calendar}</tt>"
+	},
+	"tray": {
+		"icon-size": 16,
+		"spacing": 8
+	},
+	"pulseaudio": {
+		"format": "{icon} {volume}%",
+		"format-muted": "\uf6a9 muted",
+		"format-icons": { "default": ["\uf026", "\uf027", "\uf028"] },
+		"on-click": "pavucontrol"
+	},
+	"battery": {
+		"format": "{icon} {capacity}%",
+		"format-icons": ["\uf244", "\uf243", "\uf242", "\uf241", "\uf240"]
+	},
+	"custom/power": {
+		"format": "\uf011",
+		"tooltip-format": "Power",
+		"on-click": "sh -c 'case $(printf \"Lock\\nLog out\\nReboot\\nPower off\\n\" | fuzzel --config /etc/xdg/labwc/fuzzel.ini --dmenu --lines 4 --width 16) in Lock) /etc/xdg/labwc/lock ;; \"Log out\") labwc --exit ;; Reboot) systemctl reboot ;; \"Power off\") systemctl poweroff ;; esac'"
+	}
+}
