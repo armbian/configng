@@ -98,45 +98,56 @@ EOF
 page=/usr/share/plasma-systemmonitor/overview.page
 if [ -f "$page" ] || [ -f "$page.distrib" ]; then
 	dpkg-divert --quiet --local --rename --add "$page"
-	if python3 - "$page.distrib" "$page.new" <<- 'PYEOF'
-	import re, sys
-	src, dst = sys.argv[1], sys.argv[2]
-	groups, cur = [], None
-	for line in open(src, encoding="utf-8"):
-	    if line.startswith("["):
-	        cur = [line.strip(), []]
-	        groups.append(cur)
-	    elif cur is not None:
-	        cur[1].append(line)
-	    else:
-	        groups.append(["", [line]])
-	def value(body, key):
-	    for l in body:
-	        if l.startswith(key + "="):
-	            return l.split("=", 1)[1].strip()
-	    return ""
-	gpu = {re.match(r"\[(Face-\d+)\]", h).group(1) for h, b in groups
-	       if re.fullmatch(r"\[Face-\d+\]\[Sensors\]", h) and "gpu/" in value(b, "totalSensors")}
-	if not gpu:
-	    sys.exit(1)
-	out, i = [], 0
-	for h, b in groups:
-	    face = re.match(r"\[(Face-\d+)\]", h)
-	    if face and face.group(1) in gpu:
-	        continue
-	    if h.startswith("[page]") and value(b, "face") in gpu:
-	        # Remove the separator above the chart too.
-	        if out and out[-1][0].startswith("[page]") and value(out[-1][1], "isSeparator") == "true" \
-	                and out[-1][0].rsplit("][", 1)[0] == h.rsplit("][", 1)[0]:
-	            out.pop()
-	        continue
-	    out.append([h, b])
-	with open(dst, "w", encoding="utf-8") as f:
-	    for h, b in out:
-	        if h:
-	            f.write(h + "\n")
-	        f.writelines(b)
-	PYEOF
+	# Plain << keeps the tabs: Python needs them.
+	if python3 - "$page.distrib" "$page.new" << 'PYEOF'
+import re, sys
+src, dst = sys.argv[1], sys.argv[2]
+groups, cur = [], None
+for line in open(src, encoding="utf-8"):
+	if line.startswith("["):
+		cur = [line.strip(), []]
+		groups.append(cur)
+	elif cur is not None:
+		cur[1].append(line)
+	else:
+		groups.append(["", [line]])
+
+def value(body, key):
+	for l in body:
+		if l.startswith(key + "="):
+			return l.split("=", 1)[1].strip()
+	return ""
+
+def face(header):
+	m = re.match(r"\[(Face-\d+)\]", header)
+	return m.group(1) if m else None
+
+gpu = set()
+for h, b in groups:
+	if h.endswith("][Sensors]") and face(h) and "gpu/" in value(b, "totalSensors"):
+		gpu.add(face(h))
+if not gpu:
+	sys.exit(1)
+
+out = []
+for h, b in groups:
+	if face(h) in gpu:
+		continue
+	if h.startswith("[page]") and value(b, "face") in gpu:
+		# Remove the separator above the chart too.
+		prev = out[-1][0] if out else ""
+		same_column = prev.rsplit("][", 1)[0] == h.rsplit("][", 1)[0]
+		if same_column and value(out[-1][1], "isSeparator") == "true":
+			out.pop()
+		continue
+	out.append([h, b])
+
+with open(dst, "w", encoding="utf-8") as f:
+	for h, b in out:
+		if h:
+			f.write(h + "\n")
+		f.writelines(b)
+PYEOF
 	then
 		mv "$page.new" "$page"
 	else
