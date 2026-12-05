@@ -10,6 +10,8 @@ tiers:
       - i3status
       - i3lock
       - lightdm
+      # The applet needs a polkit agent. Name one, else apt picks cinnamon.
+      - mate-polkit
       - slick-greeter
       - xserver-xorg
       - xinit
@@ -32,6 +34,8 @@ tiers:
       - rofi
       - thunar
       - xdg-user-dirs
+      # The i3 config locks the screen with xss-lock.
+      - xss-lock
 
 releases:
   bookworm:
@@ -43,8 +47,6 @@ releases:
   trixie:
     architectures: [arm64, amd64, armhf, riscv64]
     packages:
-      # The applet needs a polkit agent. Name one, else apt picks cinnamon.
-      - mate-polkit
       - accountsservice
       - libu2f-udev
       - pipewire-audio
@@ -84,8 +86,6 @@ releases:
     # Includes loong64, which is a sid-only Armbian arch.
     architectures: [arm64, amd64, armhf, riscv64, loong64]
     packages:
-      # The applet needs a polkit agent. Name one, else apt picks cinnamon.
-      - mate-polkit
       - network-manager-applet
       - nm-connection-editor
       - accountsservice
@@ -115,6 +115,13 @@ releases:
       - polkitd
       - pkexec
       - libfido2-1
+      - pipewire-audio
+      - pipewire-pulse
+      # pactl for the volume keys in the i3 config
+      - pulseaudio-utils
+      - wireplumber
     packages_remove:
       # pavumeter remains absent from the Ubuntu archive (dropped in plucky).
       - pavumeter
+      - pulseaudio
+      - pulseaudio-module-bluetooth

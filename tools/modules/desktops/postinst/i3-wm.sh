@@ -18,6 +18,13 @@ if [ ! -f /usr/share/xsessions/i3.desktop ]; then
 	XSEOF
 fi
 
+# i3status: no IPv6 address, and no Wi-Fi or battery blocks where there is none
+if [ -f /etc/i3status.conf ]; then
+	sed -i '/^order += "ipv6"/d; s/format_down = "W: down"/format_down = ""/' /etc/i3status.conf
+	sed -n '/^battery all {/,/^}/p' /etc/i3status.conf | grep -q format_down || \
+		sed -i '/^battery all {/a\        format_down = ""' /etc/i3status.conf
+fi
+
 # set wallpaper and startup apps in i3 config
 if [ -f /etc/i3/config ]; then
 	# wallpaper
@@ -31,6 +38,8 @@ if [ -f /etc/i3/config ]; then
 	# start dunst
 	grep -q "dunst" /etc/i3/config || \
 		echo "exec --no-startup-id dunst" >> /etc/i3/config
+	# dmenu is not installed: launch applications with rofi
+	sed -i 's/ dmenu_run$/ rofi -show drun/' /etc/i3/config
 
 	# copy patched config to skel so users don't get the first-run wizard
 	mkdir -p /etc/skel/.config/i3
