@@ -21,8 +21,8 @@ fi
 # i3status: no IPv6 address, and no Wi-Fi or battery blocks where there is none
 if [ -f /etc/i3status.conf ]; then
 	sed -i '/^order += "ipv6"/d; s/format_down = "W: down"/format_down = ""/' /etc/i3status.conf
-	sed -n '/^battery all {/,/^}/p' /etc/i3status.conf | grep -q format_down || \
-		sed -i '/^battery all {/a\        format_down = ""' /etc/i3status.conf
+	sed -i '/^battery all {/,/^}/{/format_down/d}' /etc/i3status.conf
+	sed -i '/^battery all {/a\        format_down = ""' /etc/i3status.conf
 fi
 
 # set wallpaper and startup apps in i3 config
@@ -38,6 +38,13 @@ if [ -f /etc/i3/config ]; then
 	# start dunst
 	grep -q "dunst" /etc/i3/config || \
 		echo "exec --no-startup-id dunst" >> /etc/i3/config
+	# polkit agent: dex skips an autostart entry for MATE only (bookworm)
+	agent=/etc/xdg/autostart/polkit-mate-authentication-agent-1.desktop
+	if grep -q '^OnlyShowIn=MATE' "$agent" 2> /dev/null; then
+		agent_exec=$(sed -n 's/^Exec=//p' "$agent" | head -n 1)
+		grep -qF "$agent_exec" /etc/i3/config || \
+			echo "exec --no-startup-id $agent_exec" >> /etc/i3/config
+	fi
 	# dmenu is not installed: launch applications with rofi
 	sed -i 's/ dmenu_run$/ rofi -show drun/' /etc/i3/config
 
