@@ -151,7 +151,9 @@ DOS='{"partitiontable":{"label":"dos","partitions":[{"start":32768,"size":65536}
 	dd() { printf '%s\r' "524288 bytes copied" >&2; sleep 2; printf '%s\r' "1048576 bytes copied" >&2; }
 	# The real stdbuf: without it, tr buffers its output.
 	# The second line must come within 1 s: dd reports 45 % before its pause.
-	first_two() { install_clone_copy /dev/null /dev/null 1048576 1 0 90 | { read -r a; read -r -t 1 b; echo "$a $b"; }; }
+	# The reader closes the pipe after two lines. The CI runner ignores SIGPIPE:
+	# the next echo then prints a write error to stderr. Drop it.
+	first_two() { install_clone_copy /dev/null /dev/null 1048576 1 0 90 2>/dev/null | { read -r a; read -r -t 1 b; echo "$a $b"; }; }
 	run first_two
 	[ "$output" = "0 45" ]
 }
