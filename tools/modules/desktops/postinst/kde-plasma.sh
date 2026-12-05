@@ -92,6 +92,59 @@ Engine=none
 Theme=None
 EOF
 
+# System Monitor: ksystemstats has GPU sensors only for AMD, Intel and
+# NVIDIA PCI GPUs. Elsewhere (ARM boards, VMs) the Overview page warns that
+# sensors are missing. Divert the page and remove its GPU chart.
+page=/usr/share/plasma-systemmonitor/overview.page
+if [ -f "$page" ] || [ -f "$page.distrib" ]; then
+	dpkg-divert --quiet --local --rename --add "$page"
+	if python3 - "$page.distrib" "$page.new" <<- 'PYEOF'
+	import re, sys
+	src, dst = sys.argv[1], sys.argv[2]
+	groups, cur = [], None
+	for line in open(src, encoding="utf-8"):
+	    if line.startswith("["):
+	        cur = [line.strip(), []]
+	        groups.append(cur)
+	    elif cur is not None:
+	        cur[1].append(line)
+	    else:
+	        groups.append(["", [line]])
+	def value(body, key):
+	    for l in body:
+	        if l.startswith(key + "="):
+	            return l.split("=", 1)[1].strip()
+	    return ""
+	gpu = {re.match(r"\[(Face-\d+)\]", h).group(1) for h, b in groups
+	       if re.fullmatch(r"\[Face-\d+\]\[Sensors\]", h) and "gpu/" in value(b, "totalSensors")}
+	if not gpu:
+	    sys.exit(1)
+	out, i = [], 0
+	for h, b in groups:
+	    face = re.match(r"\[(Face-\d+)\]", h)
+	    if face and face.group(1) in gpu:
+	        continue
+	    if h.startswith("[page]") and value(b, "face") in gpu:
+	        # Remove the separator above the chart too.
+	        if out and out[-1][0].startswith("[page]") and value(out[-1][1], "isSeparator") == "true" \
+	                and out[-1][0].rsplit("][", 1)[0] == h.rsplit("][", 1)[0]:
+	            out.pop()
+	        continue
+	    out.append([h, b])
+	with open(dst, "w", encoding="utf-8") as f:
+	    for h, b in out:
+	        if h:
+	            f.write(h + "\n")
+	        f.writelines(b)
+	PYEOF
+	then
+		mv "$page.new" "$page"
+	else
+		rm -f "$page.new"
+		cp "$page.distrib" "$page"
+	fi
+fi
+
 # Debian kwallet-pam 6.7.4-3 adds pam_kwallet5 to common-auth. Then
 # sudo and polkit ask for a password after a fingerprint match
 # (Debian #1146345). SDDM loads pam_kwallet5 itself, so login still
