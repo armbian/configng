@@ -41,6 +41,9 @@ tiers:
       - gir1.2-notify-0.7
       # System summary. armbian-bsp-cli shows the Armbian penguin in it.
       - fastfetch
+      # APT frontend with parallel downloads. Rust build from armbian/external:
+      # one binary, no Python. No armhf and loong64 builds.
+      - nala
       - upower
       # Graphical first-run wizard (armbian/external). Runs only while
       # /root/.not_logged_in_yet exists. Not on bookworm, jammy, armhf, loong64.
@@ -307,8 +310,9 @@ tier_overrides:
       amd64: { packages: [update-manager, software-properties-gtk, switcheroo-control, bolt, thermald] }
       arm64: { packages: [update-manager, software-properties-gtk] }
       # armbian-firstrun-gui: no armhf and loong64 builds.
-      armhf: { packages_remove: [armbian-firstrun-gui] }
-      loong64: { packages_remove: [armbian-firstrun-gui] }
+      # nala: no armhf and loong64 builds. The release's nala is the Python one.
+      armhf: { packages_remove: [armbian-firstrun-gui, nala] }
+      loong64: { packages_remove: [armbian-firstrun-gui, nala] }
     releases:
       # software-properties-gtk imports UbuntuDrivers on Ubuntu. Without
       # ubuntu-drivers-common, Software & Updates and Additional Drivers
@@ -320,12 +324,13 @@ tier_overrides:
           # fastfetch: not in noble, and no riscv64 build in the Armbian beta repository.
           riscv64:  { packages_remove: [fastfetch] }
       resolute:
-        # armbian-firstrun-gui (apt.armbian.com) has no resolute/riscv64
-        # build yet. Transient: drop the riscv64 entry once published.
+        # No resolute/riscv64 build yet of armbian-firstrun-gui
+        # (apt.armbian.com) and nala (armbian/external). Transient: drop
+        # each package from the list when its own build is published.
         architectures:
           amd64:    { packages: [intel-lpmd, ubuntu-drivers-common] }
           arm64:    { packages: [ubuntu-drivers-common] }
-          riscv64:  { packages_remove: [armbian-firstrun-gui] }
+          riscv64:  { packages_remove: [armbian-firstrun-gui, nala] }
       bookworm:
         # fonts-ubuntu is an Ubuntu-only package; Debian doesn't
         # ship it. Strip it on every Debian release. The Ubuntu
