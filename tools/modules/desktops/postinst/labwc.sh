@@ -13,3 +13,15 @@ if [ -d "$config_src" ]; then
 	cp -R --no-preserve=ownership "$config_src/." /etc/xdg/labwc/
 	chmod 755 /etc/xdg/labwc/lock
 fi
+
+# Browser launcher in the panel, as on Raspberry Pi OS. The mid and full
+# tiers install a browser; the minimal tier has none.
+panel=/etc/xdg/labwc/wf-panel.ini
+if [ -f "$panel" ] && ! grep -q '^launcher_1_browser' "$panel"; then
+	for app in chromium google-chrome firefox-esr firefox; do
+		if [ -f "/usr/share/applications/${app}.desktop" ]; then
+			sed -i "/^launcher_2_files/i launcher_1_browser = ${app}.desktop" "$panel"
+			break
+		fi
+	done
+fi
