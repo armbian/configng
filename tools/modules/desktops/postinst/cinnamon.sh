@@ -144,6 +144,21 @@ switch-enabled=false
 tile-enabled=false
 unplug-enabled=false" >> $keys
 
+# Panel and menu launchers. The Cinnamon defaults name firefox and
+# gnome-terminal, which are not installed: the panel shows only Nemo.
+# Pin the file manager, the installed browsers and Terminator.
+apps=(nemo.desktop)
+for app in chromium.desktop chromium-browser.desktop google-chrome.desktop terminator.desktop; do
+	[ -f "/usr/share/applications/${app}" ] && apps+=("${app}")
+done
+gwl=/usr/share/cinnamon/applets/grouped-window-list@cinnamon.org
+if [ -d "$gwl" ]; then
+	printf '{"pinned-apps": {"override-props": true, "default": [%s]}}\n' \
+		"$(printf '"%s",' "${apps[@]}" | sed 's/,$//')" > "$gwl/settings-override.json"
+fi
+printf "[org/cinnamon]\nfavorite-apps=[%s, 'cinnamon-settings.desktop']\n" \
+	"$(printf "'%s'," "${apps[@]}" | sed 's/,$//; s/,/, /g')" > /etc/dconf/db/local.d/01-launchers
+
 echo "user-db:user
 system-db:local" >> $profile
 
