@@ -84,6 +84,9 @@ tiers:
       - herdr
       # Tool version manager. The Omarchy bash config activates it.
       - mise
+      # Passwordless installs from the menu (omarchy-pkg-add-curated) and
+      # installs started without a terminal run through pkexec.
+      - pkexec
     packages_remove:
       - terminator
   mid:
