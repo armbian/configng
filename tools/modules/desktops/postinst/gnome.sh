@@ -41,6 +41,19 @@ for app in armbian-imager.desktop "Armbian Imager.desktop"; do
 		favorites="${favorites}, '${app}'"
 	fi
 done
+# Full tier apps. VS Code: the new file name, else the old one.
+for app in com.microsoft.VSCode.desktop code.desktop; do
+	if [ -f "/usr/share/applications/${app}" ]; then
+		favorites="${favorites}, '${app}'"
+		break
+	fi
+done
+# Discord: amd64 only.
+for app in thunderbird.desktop discord.desktop; do
+	if [ -f "/usr/share/applications/${app}" ]; then
+		favorites="${favorites}, '${app}'"
+	fi
+done
 
 # Tray icons. Debian and Ubuntu use different UUIDs. GNOME skips a missing one.
 extensions="'appindicatorsupport@rgcjonas.gmail.com', 'ubuntu-appindicators@ubuntu.com'"
