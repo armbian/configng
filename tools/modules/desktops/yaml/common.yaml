@@ -439,9 +439,14 @@ tier_overrides:
     #              simpler than a per-release allow-list.
     #
     # discord: mirrored on apt.armbian.com for amd64 only. No sid build.
+    # Coding agents: Claude Code, the Claude app, Codex, OpenCode (Z.ai
+    # and other providers) and Pi. armbian/external builds them for amd64
+    # and arm64, on every release except jammy. Keep both lists the same.
     architectures:
       amd64:
-        packages: [discord]
+        packages: [discord, claude-code, claude-desktop, codex, opencode, pi-coding-agent]
+      arm64:
+        packages: &coding_agents [claude-code, claude-desktop, codex, opencode, pi-coding-agent]
       riscv64:
         packages_remove: [code]
       armhf:
@@ -474,7 +479,10 @@ tier_overrides:
         # this is a jammy-only hole. Strip on jammy/riscv64 so the
         # full-tier install doesn't fail with 'E: Unable to locate
         # package libreoffice'.
+        # No coding agents: armbian/external does not build for jammy.
         architectures:
+          amd64:    { packages_remove: *coding_agents }
+          arm64:    { packages_remove: *coding_agents }
           armhf:    { packages_remove: [thunderbird] }
           riscv64:  { packages_remove: [thunderbird, libreoffice, libreoffice-gtk3] }
       resolute:
