@@ -3,6 +3,11 @@
         "DisableTelemetry": true,
         "DisableFirefoxStudies": true,
         "AppAutoUpdate": false,
-        "StartPageURL": "https://www.armbian.com"
+        "StartPageURL": "https://www.armbian.com",
+        "Extensions": {
+            "Install": [
+                "https://addons.thunderbird.net/thunderbird/downloads/latest/thunderai/latest.xpi"
+            ]
+        }
     }
 }
