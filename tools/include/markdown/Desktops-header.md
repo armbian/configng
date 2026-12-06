@@ -46,6 +46,7 @@ Armbian maintains and tests the **Supported** desktops. Community members mainta
 | COSMIC | Supported | Modern Wayland desktop with tiling, from System76 | ~1.4 GB |
 | MATE | Community | Classic GNOME 2 fans, low-resource systems | ~350 MB |
 | i3-wm | Community | Developers, keyboard-driven workflows | ~150 MB |
+| labwc | Community | Lightweight Wayland, classic floating windows | ~200 MB |
 | Enlightenment | Community | EFL-based, lightweight and stylish | ~250 MB |
 
 Mid and full tiers add roughly 500 MB and 2 GB on top of these minimum figures, depending on which tier extras your release/architecture combination ships.

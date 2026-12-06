@@ -1,0 +1,66 @@
+name: labwc
+description: "labwc - lightweight stacking Wayland compositor"
+display_manager: lightdm
+status: community
+
+# Panel (Raspberry Pi OS layout), launcher, wallpaper and notifications:
+# wf-panel, fuzzel, swaybg and mako. postinst/labwc.sh installs the Armbian
+# config to /etc/xdg/labwc.
+tiers:
+  minimal:
+    packages:
+      - labwc
+      - xwayland
+      - lightdm
+      - slick-greeter
+      # The greeter runs on X.
+      - xserver-xorg
+      - numix-gtk-theme
+      - numix-icon-theme
+      - wf-shell
+      - fuzzel
+      - swaybg
+      - mako-notifier
+      - swaylock
+      - swayidle
+      - grim
+      - slurp
+      - wl-clipboard
+      - wlr-randr
+      - brightnessctl
+      - xdg-desktop-portal-wlr
+      - xdg-desktop-portal-gtk
+      - lxpolkit
+      - pavucontrol
+      - thunar
+      - papirus-icon-theme
+      # SVG loader: the panel logo and the Papirus icons are SVG.
+      - librsvg2-common
+      - fonts-font-awesome
+      - accountsservice
+      - xdg-user-dirs
+      - pipewire-audio
+      - pipewire-pulse
+      - wireplumber
+      - network-manager-gnome
+
+releases:
+  trixie:
+    architectures: [arm64, amd64, armhf, riscv64]
+
+  forky:
+    architectures: [arm64, amd64, armhf, riscv64]
+    packages:
+      # Debian renamed network-manager-gnome.
+      - network-manager-applet
+      - nm-connection-editor
+    packages_remove:
+      - network-manager-gnome
+
+  sid:
+    architectures: [arm64, amd64, armhf, riscv64, loong64]
+    packages:
+      - network-manager-applet
+      - nm-connection-editor
+    packages_remove:
+      - network-manager-gnome

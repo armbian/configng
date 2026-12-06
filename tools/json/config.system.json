@@ -555,6 +555,117 @@
                             "help": "i3 - lightweight tiling window manager"
                         },
                         {
+                            "id": "LABW00",
+                            "description": "labwc",
+                            "short": "labwc",
+                            "condition": "{ ! module_desktops installed && module_desktop_supported labwc; } || module_desktops status de=labwc",
+                            "sub": [
+                                {
+                                    "id": "LABW01",
+                                    "description": "Install labwc (minimal)",
+                                    "short": "labwc",
+                                    "command": [
+                                        "module_desktops install de=labwc tier=minimal"
+                                    ],
+                                    "status": "Stable",
+                                    "author": "@igorpecovnik",
+                                    "condition": "! module_desktops installed && module_desktop_supported labwc",
+                                    "help": "Install labwc: stacking Wayland compositor, display manager, base utilities. ~400 MB."
+                                },
+                                {
+                                    "id": "LABW05",
+                                    "description": "Install labwc (mid)",
+                                    "short": "labwc mid",
+                                    "command": [
+                                        "module_desktops install de=labwc tier=mid"
+                                    ],
+                                    "status": "Stable",
+                                    "author": "@igorpecovnik",
+                                    "condition": "! module_desktops installed && module_desktop_supported labwc",
+                                    "help": "Install labwc: minimal + browser + everyday tools. ~1 GB."
+                                },
+                                {
+                                    "id": "LABW06",
+                                    "description": "Install labwc (full)",
+                                    "short": "labwc full",
+                                    "command": [
+                                        "module_desktops install de=labwc tier=full"
+                                    ],
+                                    "status": "Stable",
+                                    "author": "@igorpecovnik",
+                                    "condition": "! module_desktops installed && module_desktop_supported labwc",
+                                    "help": "Install labwc: mid + LibreOffice, GIMP, Inkscape, Thunderbird, Audacity. ~2.5 GB."
+                                },
+                                {
+                                    "id": "LABW02",
+                                    "description": "Uninstall labwc",
+                                    "command": [
+                                        "module_desktops remove de=labwc"
+                                    ],
+                                    "status": "Stable",
+                                    "author": "@igorpecovnik",
+                                    "condition": "module_desktops status de=labwc",
+                                    "help": "Uninstall the labwc desktop environment"
+                                },
+                                {
+                                    "id": "LABW03",
+                                    "description": "Enable autologin (labwc)",
+                                    "command": [
+                                        "module_desktops auto de=labwc"
+                                    ],
+                                    "status": "Stable",
+                                    "author": "@igorpecovnik",
+                                    "condition": "module_desktops status de=labwc && ! module_desktops login de=labwc",
+                                    "help": "Enable automatic desktop login for labwc"
+                                },
+                                {
+                                    "id": "LABW04",
+                                    "description": "Disable autologin (labwc)",
+                                    "command": [
+                                        "module_desktops manual de=labwc"
+                                    ],
+                                    "status": "Stable",
+                                    "author": "@igorpecovnik",
+                                    "condition": "module_desktops status de=labwc && module_desktops login de=labwc",
+                                    "help": "Disable automatic desktop login for labwc"
+                                },
+                                {
+                                    "id": "LABW07",
+                                    "description": "Change labwc to minimal",
+                                    "command": [
+                                        "module_desktops set-tier de=labwc tier=minimal"
+                                    ],
+                                    "status": "Stable",
+                                    "author": "@igorpecovnik",
+                                    "condition": "module_desktops status de=labwc && ! module_desktops at-tier de=labwc tier=minimal",
+                                    "help": "Downgrade labwc to the minimal tier"
+                                },
+                                {
+                                    "id": "LABW08",
+                                    "description": "Change labwc to mid",
+                                    "command": [
+                                        "module_desktops set-tier de=labwc tier=mid"
+                                    ],
+                                    "status": "Stable",
+                                    "author": "@igorpecovnik",
+                                    "condition": "module_desktops status de=labwc && ! module_desktops at-tier de=labwc tier=mid",
+                                    "help": "Move labwc to the mid tier"
+                                },
+                                {
+                                    "id": "LABW09",
+                                    "description": "Change labwc to full",
+                                    "command": [
+                                        "module_desktops set-tier de=labwc tier=full"
+                                    ],
+                                    "status": "Stable",
+                                    "author": "@igorpecovnik",
+                                    "condition": "module_desktops status de=labwc && ! module_desktops at-tier de=labwc tier=full",
+                                    "help": "Upgrade labwc to the full tier"
+                                }
+                            ],
+                            "help": "labwc - lightweight stacking Wayland compositor"
+                        },
+                        {
                             "id": "KDEP00",
                             "description": "KDE Plasma",
                             "short": "KDE Plasma",

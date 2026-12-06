@@ -1,0 +1,21 @@
+# Armbian colors: near-black, Armbian red accent.
+border.width: 1
+padding.height: 6
+window.active.border.color: #f71000
+window.inactive.border.color: #222222
+window.active.title.bg.color: #161616
+window.inactive.title.bg.color: #101010
+window.active.label.text.color: #e6e6e6
+window.inactive.label.text.color: #757575
+window.active.button.unpressed.image.color: #e6e6e6
+window.inactive.button.unpressed.image.color: #757575
+window.button.hover.bg.color: #3a1a16
+menu.border.color: #3d3d3d
+menu.items.bg.color: #161616
+menu.items.text.color: #e6e6e6
+menu.items.active.bg.color: #f71000
+menu.items.active.text.color: #ffffff
+menu.separator.color: #3d3d3d
+osd.bg.color: #161616
+osd.border.color: #f71000
+osd.label.text.color: #e6e6e6
