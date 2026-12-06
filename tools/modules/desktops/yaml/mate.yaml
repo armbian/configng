@@ -25,6 +25,8 @@ tiers:
       - gtk2-engines-murrine
       - gtk2-engines-pixbuf
       - gvfs-backends
+      # Secret Service: lightdm PAM unlocks the login keyring.
+      - gnome-keyring
       - libpam-gnome-keyring
       - lm-sensors
       - numix-gtk-theme
