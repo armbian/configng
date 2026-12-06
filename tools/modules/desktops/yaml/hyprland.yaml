@@ -84,6 +84,10 @@ tiers:
       - herdr
       # Tool version manager. The Omarchy bash config activates it.
       - mise
+      # Claude Code for the agents panel, and the Claude desktop app.
+      # Mirrored to the Armbian repository for amd64 and arm64.
+      - claude-code
+      - claude-desktop
     packages_remove:
       - terminator
   mid:
