@@ -306,9 +306,13 @@ tier_overrides:
     # amd64 laptops: dual-GPU launch (switcheroo-control), Thunderbolt
     # devices (bolt), Intel thermal control (thermald). intel-lpmd: Intel
     # low power mode, only in the releases listed below.
+    #
+    # armbian-netbird: NetBird VPN client (armbian/external). amd64, arm64
+    # and riscv64. No jammy build. No bookworm and resolute riscv64 build.
     architectures:
-      amd64: { packages: [update-manager, software-properties-gtk, switcheroo-control, bolt, thermald] }
-      arm64: { packages: [update-manager, software-properties-gtk] }
+      amd64: { packages: [update-manager, software-properties-gtk, switcheroo-control, bolt, thermald, armbian-netbird] }
+      arm64: { packages: [update-manager, software-properties-gtk, armbian-netbird] }
+      riscv64: { packages: [armbian-netbird] }
       # armbian-firstrun-gui: no armhf and loong64 builds.
       # nala: no armhf and loong64 builds. The release's nala is the Python one.
       armhf: { packages_remove: [armbian-firstrun-gui, nala] }
@@ -330,7 +334,7 @@ tier_overrides:
         architectures:
           amd64:    { packages: [intel-lpmd, ubuntu-drivers-common] }
           arm64:    { packages: [ubuntu-drivers-common] }
-          riscv64:  { packages_remove: [armbian-firstrun-gui, nala] }
+          riscv64:  { packages_remove: [armbian-firstrun-gui, nala, armbian-netbird] }
       bookworm:
         # fonts-ubuntu is an Ubuntu-only package; Debian doesn't
         # ship it. Strip it on every Debian release. The Ubuntu
@@ -342,6 +346,7 @@ tier_overrides:
           amd64:  { packages_remove: [fonts-ubuntu] }
           arm64:  { packages_remove: [fonts-ubuntu] }
           armhf:  { packages_remove: [fonts-ubuntu] }
+          riscv64: { packages_remove: [armbian-netbird] }
       trixie:
         architectures:
           amd64:    { packages_remove: [fonts-ubuntu] }
@@ -373,10 +378,10 @@ tier_overrides:
         # Jammy has no libcamera plugins for PipeWire and GStreamer.
         # fastfetch: not in jammy, and no riscv64 build in the Armbian beta repository.
         architectures:
-          amd64:    { packages_remove: [pipewire-libcamera, gstreamer1.0-libcamera] }
-          arm64:    { packages_remove: [pipewire-libcamera, gstreamer1.0-libcamera] }
+          amd64:    { packages_remove: [pipewire-libcamera, gstreamer1.0-libcamera, armbian-netbird] }
+          arm64:    { packages_remove: [pipewire-libcamera, gstreamer1.0-libcamera, armbian-netbird] }
           armhf:    { packages_remove: [pipewire-libcamera, gstreamer1.0-libcamera] }
-          riscv64:  { packages_remove: [pipewire-libcamera, gstreamer1.0-libcamera, fastfetch] }
+          riscv64:  { packages_remove: [pipewire-libcamera, gstreamer1.0-libcamera, fastfetch, armbian-netbird] }
   mid:
     # armbian-imager (apt.armbian.com) is only published for amd64
     # and arm64 — strip it on every other arch. Arch-wide so the
@@ -432,7 +437,11 @@ tier_overrides:
     #              (bookworm, jammy) still work, but we don't
     #              currently test armhf on those, so arch-wide is
     #              simpler than a per-release allow-list.
+    #
+    # discord: mirrored on apt.armbian.com for amd64 only. No sid build.
     architectures:
+      amd64:
+        packages: [discord]
       riscv64:
         packages_remove: [code]
       armhf:
@@ -483,6 +492,6 @@ tier_overrides:
         # vendor debs may break) — strip on amd64/arm64 here. armhf and
         # riscv64 already get `code` stripped arch-wide above.
         architectures:
-          amd64:    { packages_remove: [code] }
+          amd64:    { packages_remove: [code, discord] }
           arm64:    { packages_remove: [code] }
           armhf:    { packages_remove: [thunderbird] }
