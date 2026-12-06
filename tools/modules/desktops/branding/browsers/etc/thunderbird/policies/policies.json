@@ -6,7 +6,9 @@
         "StartPageURL": "https://www.armbian.com",
         "Extensions": {
             "Install": [
-                "https://addons.thunderbird.net/thunderbird/downloads/latest/thunderai/latest.xpi"
+                "https://addons.thunderbird.net/thunderbird/downloads/latest/thunderai/latest.xpi",
+                "https://addons.thunderbird.net/thunderbird/downloads/latest/ublock-origin/latest.xpi",
+                "https://addons.thunderbird.net/thunderbird/downloads/latest/dkim-verifier/latest.xpi"
             ]
         }
     }
