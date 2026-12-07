@@ -853,3 +853,45 @@ _extlinux_fixture() {
 	run install_rewrite_rpi_cmdline "$f" "UUID=x"
 	[ "$status" -eq 71 ]
 }
+
+# --- grub-install command line -----------------------------------------------
+
+# Stubs for install_grub_install: chroot records the command it would run.
+_grub_stubs() {
+	mountpoint() { return 0; }
+	mount() { :; }
+	umount() { :; }
+	install_enable_os_prober() { :; }
+	install_setup_grub_firstboot() { :; }
+	uname() { echo x86_64; }
+	chroot() {
+		if [[ "$2" == grub-install && "$3" == --help ]]; then
+			echo "$GRUB_HELP"
+		elif [[ "$4" == grub-install* ]]; then
+			echo "$4" >"$TMP/grub_cmd"
+		fi
+	}
+}
+
+@test "grub: dual-boot keeps the EFI fallback where grub-install can (Ubuntu)" {
+	_grub_stubs
+	GRUB_HELP="      --no-extra-removable   Do not install bootloader code to the removable"
+	install_grub_install "$TMP" dualboot
+	[[ "$(cat "$TMP/grub_cmd")" == *" --no-extra-removable"* ]]
+	[[ "$(cat "$TMP/grub_cmd")" != *" --removable"* ]]
+}
+
+@test "grub: dual-boot without the option (Debian) adds nothing" {
+	_grub_stubs
+	GRUB_HELP="      --removable            the installation device is removable."
+	install_grub_install "$TMP" dualboot
+	[[ "$(cat "$TMP/grub_cmd")" != *"removable"* ]]
+}
+
+@test "grub: a sole-OS install writes the EFI fallback" {
+	_grub_stubs
+	GRUB_HELP="      --no-extra-removable   Do not install bootloader code to the removable"
+	install_grub_install "$TMP" solo
+	[[ "$(cat "$TMP/grub_cmd")" == *" --removable"* ]]
+	[[ "$(cat "$TMP/grub_cmd")" != *"--no-extra-removable"* ]]
+}

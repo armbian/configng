@@ -1062,6 +1062,10 @@ install_grub_install() {
 		grub_cmd="grub-install --target=$arch_target --efi-directory=/boot/efi --bootloader-id=Armbian"
 		if [[ "$mode" == dualboot ]]; then
 			install_enable_os_prober "$rootfs"
+			# Ubuntu's grub-install also writes /EFI/BOOT/BOOTX64.EFI by default.
+			# Here that file belongs to Windows: keep it.
+			chroot "$rootfs" grub-install --help 2>/dev/null | grep -q -- --no-extra-removable \
+				&& grub_cmd+=" --no-extra-removable"
 		else
 			grub_cmd+=" --removable"
 		fi
