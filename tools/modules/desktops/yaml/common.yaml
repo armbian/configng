@@ -42,7 +42,7 @@ tiers:
       # System summary. armbian-bsp-cli shows the Armbian penguin in it.
       - fastfetch
       # APT frontend with parallel downloads. Rust build from armbian/external:
-      # one binary, no Python. No armhf and loong64 builds.
+      # one binary, no Python. No armhf, loong64 and jammy builds.
       - nala
       - upower
       # Graphical first-run wizard (armbian/external). Runs only while
@@ -285,8 +285,11 @@ releases:
     # VA-API drivers are in the Mesa driver package on resolute.
     packages_remove:
       - mesa-va-drivers
+  # Debian removed network-manager-vpnc after trixie.
   forky:
-    # network-manager-vpnc is removed from forky (testing).
+    packages_remove:
+      - network-manager-vpnc
+  sid:
     packages_remove:
       - network-manager-vpnc
   # armbian-firstrun-gui needs Rust 1.85. These releases have no build.
@@ -296,6 +299,8 @@ releases:
   jammy:
     packages_remove:
       - armbian-firstrun-gui
+      # No nala build for jammy.
+      - nala
 
 tier_overrides:
   minimal:
@@ -450,6 +455,9 @@ tier_overrides:
       riscv64:
         packages_remove: [code]
       armhf:
+        packages_remove: [code]
+      # No VS Code build for loong64.
+      loong64:
         packages_remove: [code]
     releases:
       bookworm:

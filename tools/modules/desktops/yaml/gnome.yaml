@@ -230,7 +230,7 @@ releases:
       - ubuntu-session
 
   resolute:
-    # Ubuntu 26.04 LTS — same as questing; pavumeter still absent.
+    # Ubuntu 26.04 LTS.
     architectures: [arm64, amd64]
     packages:
       - polkitd
@@ -247,8 +247,6 @@ releases:
       - pipewire-pulse
       - wireplumber
     packages_remove:
-      # pavumeter remains absent from the Ubuntu archive (dropped in plucky).
-      - pavumeter
       - pulseaudio
       - pulseaudio-module-bluetooth
     packages_uninstall:
