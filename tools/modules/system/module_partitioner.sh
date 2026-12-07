@@ -760,10 +760,12 @@ partitioner_menu() {
 # ---- non-interactive CLI ----------------------------------------------------
 
 partitioner_cli_install() {
-	# partitioner_cli_install --target /dev/X --boot MODE --fs FS [--size GiB] [--replace /dev/Xn[,/dev/Xm]] [crypt flags] [--yes]
+	# partitioner_cli_install --target /dev/X --boot MODE --fs FS [--size GiB] [--replace /dev/Xn[,/dev/Xm]] [crypt flags] [--progress] [--yes]
 	# The crypt flags set the build framework's CRYPTROOT_* switches; those
 	# can also come from the environment.
-	local target="" boot="" fs="ext4" assume_yes=0 size_gib=0 pwfile="" replace=""
+	# --progress: stdout carries only the percentages, one per line, as clone
+	# --progress. The other messages go to stderr.
+	local target="" boot="" fs="ext4" assume_yes=0 size_gib=0 pwfile="" replace="" info=1
 	INSTALL_LOG="/var/log/armbian-install.log"
 	while [[ $# -gt 0 ]]; do
 		case "$1" in
@@ -785,6 +787,7 @@ partitioner_cli_install() {
 					--luks-params)     CRYPTROOT_PARAMETERS="$2" ;;
 				esac
 				shift 2 ;;
+			--progress) info=2; shift ;;
 			--yes|-y) assume_yes=1; shift ;;
 			*) echo "armbian-install: unknown argument '$1'" >&2; return "$INSTALL_EX_USAGE" ;;
 		esac
@@ -872,7 +875,7 @@ partitioner_cli_install() {
 				resolved+="${resolved:+,}$rp"
 			done
 			replace="$resolved"
-			echo "Installing Armbian alongside Windows on $target in place of $replace ($fs)..."
+			echo "Installing Armbian alongside Windows on $target in place of $replace ($fs)..." >&"$info"
 			install_run_dualboot "$target" "$fs" "$INSTALL_EXCLUDE" 0 "$replace"
 		else
 			[[ "$size_gib" =~ ^[0-9]+$ && "$size_gib" -gt 0 ]] || { echo "armbian-install: --size <GiB> or --replace <partition> is required for uefi-dualboot" >&2; return "$INSTALL_EX_USAGE"; }
@@ -885,17 +888,17 @@ partitioner_cli_install() {
 					return "$INSTALL_EX_USAGE"
 				fi
 			fi
-			echo "Installing Armbian alongside Windows on $target (${size_gib}GiB, $fs)..."
+			echo "Installing Armbian alongside Windows on $target (${size_gib}GiB, $fs)..." >&"$info"
 			install_run_dualboot "$target" "$fs" "$INSTALL_EXCLUDE" "$want"
 		fi
 	elif [[ "$boot" == split-emmc ]]; then
-		echo "Installing Armbian: boot on $emmc (eMMC), root on $target ($fs), data at /emmc_storage..."
+		echo "Installing Armbian: boot on $emmc (eMMC), root on $target ($fs), data at /emmc_storage..." >&"$info"
 		install_run_split "$emmc" "$target" "$fs" "$INSTALL_EXCLUDE"
 	else
 		if [[ "$boot" == mtd ]]; then
 			export INSTALL_MTD_LIST="$(partitioner_mtd_list)"
 			[[ -n "$INSTALL_MTD_LIST" ]] || { echo "armbian-install: --boot mtd but no MTD/SPI device found (need mtdblock or /proc/mtd spl/boot)" >&2; return "$INSTALL_EX_NODEV"; }
-			echo "Installing Armbian: boot on MTD/SPI [$INSTALL_MTD_LIST], root on $target ($fs)..."
+			echo "Installing Armbian: boot on MTD/SPI [$INSTALL_MTD_LIST], root on $target ($fs)..." >&"$info"
 		elif [[ "$boot" == ufs ]]; then
 			install_ufs_luns | grep -qx "${target#/dev/} general" \
 				|| { echo "armbian-install: --boot ufs needs the UFS general LU as target, $target is not" >&2
@@ -903,14 +906,14 @@ partitioner_cli_install() {
 					return "$INSTALL_EX_USAGE"; }
 			export INSTALL_UFS_BOOT_LUN="$(install_ufs_boot_lun "${target#/dev/}")"
 			[[ -n "$INSTALL_UFS_BOOT_LUN" ]] || { echo "armbian-install: --boot ufs but no UFS boot LU found" >&2; return "$INSTALL_EX_NODEV"; }
-			echo "Installing Armbian: idblock on UFS boot LU $INSTALL_UFS_BOOT_LUN, root on $target ($fs)..."
+			echo "Installing Armbian: idblock on UFS boot LU $INSTALL_UFS_BOOT_LUN, root on $target ($fs)..." >&"$info"
 		else
-			echo "Installing Armbian to $target ($boot, $fs)..."
+			echo "Installing Armbian to $target ($boot, $fs)..." >&"$info"
 		fi
 		install_run_scenario "$boot" "$target" "$fs" "$INSTALL_EXCLUDE"
 	fi
 	local rc=$?
-	[[ "$rc" == 0 ]] && echo "Done." || echo "Failed (code $rc). See ${INSTALL_LOG:-install log}." >&2
+	[[ "$rc" == 0 ]] && echo "Done." >&"$info" || echo "Failed (code $rc). See ${INSTALL_LOG:-install log}." >&2
 	return "$rc"
 }
 
@@ -1242,6 +1245,8 @@ partitioner_help() {
 	             uefi-dualboot only: install in place of these adjacent
 	             partitions of another Linux install (erased); Windows is
 	             not changed
+	    --progress  only the percentages on stdout, one per line;
+	                the other messages go to stderr
 	    --yes    required to actually modify the target
 
 	Encrypted root (LUKS), as the build framework's CRYPTROOT_* switches.
