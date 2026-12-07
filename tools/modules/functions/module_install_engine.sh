@@ -945,12 +945,14 @@ install_mtd_image() {
 	# BOOTLOADER_MTD_IMAGE and BOOTLOADER_MTD_IMAGE_SATA in platform_install.sh.
 	# A SATA image can switch a shared M.2 slot to SATA, so use it only for a
 	# SATA disk. Echo nothing when the board declares no image.
+	# INSTALL_TARGET_TRAN names the transport of the disk to boot when <rootfs_mount> is
+	# not on it (clone: the copy is not mounted).
 	# Fail when the declared image is missing: the writer's own choice can be the wrong image.
 	[[ -n "${BOOTLOADER_MTD_IMAGE:-}" ]] || return 0
 	local image="$2/$BOOTLOADER_MTD_IMAGE"
 	if [[ -n "${BOOTLOADER_MTD_IMAGE_SATA:-}" ]]; then
 		local boot="$1/boot" tran; [[ -d "$boot" ]] || boot="$1"
-		tran="$(_install_rootfs_tran "$boot")"
+		tran="${INSTALL_TARGET_TRAN:-$(_install_rootfs_tran "$boot")}"
 		# install_detect_targets also counts ata as SATA. An unknown transport (NFS,
 		# overlay) is not a SATA disk: keep the default image.
 		case "$tran" in

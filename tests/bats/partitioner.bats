@@ -689,9 +689,9 @@ _clone_setup() {
 	partitioner_clone_disk() { echo "${dev#/dev/}"; }
 	install_ufs_host_of() { return 1; }
 	partitioner_boot_elsewhere() { return 1; }
-	partitioner_target_role() { echo nvme; }
+	partitioner_target_role() { [[ "$1" == "$dev" ]] && echo "${ROLE:-nvme}"; }
 	install_run_clone() { echo copied >>"$BATS_TEST_TMPDIR/log"; }
-	partitioner_cli_flash() { echo "flash $*" >>"$BATS_TEST_TMPDIR/log"; }
+	partitioner_cli_flash() { echo "flash $* tran=${INSTALL_TARGET_TRAN:-}" >>"$BATS_TEST_TMPDIR/log"; }
 	: >"$BATS_TEST_TMPDIR/log"
 }
 
@@ -720,9 +720,9 @@ _clone_setup() {
 	_clone_setup
 	partitioner_modes_for() { echo "mtd sd"; }
 	install_run_clone() { echo copied >>"$BATS_TEST_TMPDIR/log"; echo 100; }
-	partitioner_cli_flash() { echo "Writing u-boot..."; echo "flash $*" >>"$BATS_TEST_TMPDIR/log"; }
+	partitioner_cli_flash() { echo "Writing u-boot..."; echo "flash $* tran=${INSTALL_TARGET_TRAN:-}" >>"$BATS_TEST_TMPDIR/log"; }
 	partitioner_cli_clone --target "$dev" --spi --progress --yes >"$BATS_TEST_TMPDIR/out" 2>"$BATS_TEST_TMPDIR/err"
-	[ "$(cat "$BATS_TEST_TMPDIR/log")" = $'copied\nflash --target mtd --yes' ]
+	[ "$(cat "$BATS_TEST_TMPDIR/log")" = $'copied\nflash --target mtd --yes tran=nvme' ]
 	[ "$(cat "$BATS_TEST_TMPDIR/out")" = "100" ]
 	grep -q "Writing u-boot" "$BATS_TEST_TMPDIR/err"
 }
@@ -742,6 +742,24 @@ _clone_setup() {
 	_clone_setup
 	partitioner_modes_for() { echo "emmc sd"; }
 	run partitioner_cli_clone --target "$dev" --yes
+	[ "$status" -eq 0 ]
+	[ "$(cat "$BATS_TEST_TMPDIR/log")" = copied ]
+}
+
+@test "cli: clone to SATA writes the SPI image for SATA" {
+	local dev=""
+	_clone_setup
+	partitioner_modes_for() { echo "mtd sd"; }
+	ROLE=sata partitioner_cli_clone --target "$dev" --spi --yes >/dev/null 2>&1
+	[ "$(cat "$BATS_TEST_TMPDIR/log")" = $'copied\nflash --target mtd --yes tran=sata' ]
+}
+
+@test "cli: clone resolves a /dev/disk/by-id link before the checks" {
+	local dev=""
+	_clone_setup
+	partitioner_modes_for() { [[ "$1" == nvme ]] && echo "emmc sd"; }
+	ln -s "$dev" "$BATS_TEST_TMPDIR/by-id-link"
+	run partitioner_cli_clone --target "$BATS_TEST_TMPDIR/by-id-link" --yes
 	[ "$status" -eq 0 ]
 	[ "$(cat "$BATS_TEST_TMPDIR/log")" = copied ]
 }

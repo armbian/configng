@@ -1013,6 +1013,8 @@ partitioner_cli_clone() {
 		esac
 	done
 	[[ -b "$target" ]] || { echo "armbian-install clone: --target must be a block device" >&2; return "$INSTALL_EX_NODEV"; }
+	# The checks use kernel names: resolve /dev/disk/by-id and by-path links.
+	target="$(readlink -f "$target")"
 	# A live ISO runs from an overlay: its medium is not an installed system.
 	[[ "$(findmnt -no FSTYPE / 2>/dev/null)" != overlay ]] \
 		|| { echo "armbian-install clone: the running system is a live medium, use a normal install" >&2; return "$INSTALL_EX_USAGE"; }
@@ -1036,8 +1038,9 @@ partitioner_cli_clone() {
 			return "$INSTALL_EX_NODEV" ;;
 	esac
 	# The board must start from the copy without the source media.
-	local boots
-	boots="$(partitioner_clone_boot "$(partitioner_target_role "$target")" "${target#/dev/}")"
+	local boots role
+	role="$(partitioner_target_role "$target")"
+	boots="$(partitioner_clone_boot "$role" "${target#/dev/}")"
 	case "$boots" in
 		no)
 			echo "armbian-install clone: this board cannot start from $target on its own. Use a normal install: armbian-install" >&2
@@ -1056,9 +1059,10 @@ partitioner_cli_clone() {
 		echo "Copying /dev/$root_disk to $target..."
 		install_run_clone "/dev/$root_disk" "$target" "$verify" 3 3>/dev/null || rc=$?
 	fi
-	# After the copy: the bootloader to SPI. stdout carries only the percentages.
+	# After the copy: the bootloader to SPI, the image for the target's transport (a SATA
+	# image for SATA). stdout carries only the percentages.
 	if [[ "$rc" == 0 && "$boots" == spi ]]; then
-		partitioner_cli_flash --target mtd --yes >&2 || rc=$?
+		INSTALL_TARGET_TRAN="$role" partitioner_cli_flash --target mtd --yes >&2 || rc=$?
 	fi
 	if [[ "$rc" == 0 ]]; then
 		echo "Done. Power off, remove /dev/$root_disk, then start from $target." >&2
