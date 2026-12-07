@@ -277,6 +277,33 @@ partitioner_modes_for() {
 	echo "${m[@]}"
 }
 
+# Can a raw copy (clone) of the boot media start from this target without other media?
+# It copies the bootloader area too, so it starts where a self-contained mode works:
+#   yes  uefi, bios, emmc (the BootROM reads SD/eMMC), spi (u-boot in SPI scans the
+#        target), native (Raspberry Pi firmware)
+#   spi  mtd: only after u-boot is written to the SPI flash (clone --spi)
+#   no   only modes that keep the bootloader on the current media (sd, standalone,
+#        split-emmc), or no mode at all
+partitioner_clone_boot() {
+	local role="$1" disk="$2" m
+	local -a modes=()
+	read -r -a modes <<<"$(partitioner_modes_for "$role" "$disk")"
+	for m in "${modes[@]}"; do
+		case "$m" in uefi|bios|emmc|spi|native) echo yes; return 0 ;; esac
+	done
+	for m in "${modes[@]}"; do
+		[[ "$m" == mtd ]] && { echo spi; return 0; }
+	done
+	echo no
+}
+
+# The role of a target disk ("mmc", "nvme", ...) from install_detect_targets. Empty: not a target.
+partitioner_target_role() {
+	local records
+	records="$(install_detect_targets "$(partitioner_root_disk)")" || return 0
+	awk -F'\t' -v d="${1#/dev/}" '$1 == d { print $2 }' <<<"$records"
+}
+
 partitioner_ufs_blank_msg() {
 	echo "The UFS module has no usable logical unit, it is not provisioned yet. Provision it with Armbian Imager, or over EDL with edl-ng and the board's provision XML from github.com/armbian/qcombin, then run armbian-install again."
 }
@@ -971,7 +998,7 @@ partitioner_boot_elsewhere() {
 # end of the last partition. The whole target is lost. Both disks then have the
 # same IDs: remove the source before the next boot.
 partitioner_cli_clone() {
-	local target="" verify=0 progress=0 assume_yes=0
+	local target="" verify=0 progress=0 assume_yes=0 spi=0
 	INSTALL_LOG="/var/log/armbian-install.log"
 	{ : >>"$INSTALL_LOG"; } 2>/dev/null || INSTALL_LOG=/dev/null
 	while [[ $# -gt 0 ]]; do
@@ -980,6 +1007,7 @@ partitioner_cli_clone() {
 				target="$2"; shift 2 ;;
 			--verify) verify=1; shift ;;
 			--progress) progress=1; shift ;;
+			--spi) spi=1; shift ;;
 			--yes|-y) assume_yes=1; shift ;;
 			*) echo "armbian-install clone: unknown option '$1'" >&2; return "$INSTALL_EX_USAGE" ;;
 		esac
@@ -1007,6 +1035,16 @@ partitioner_cli_clone() {
 		2) echo "armbian-install clone: cannot find the disk of a boot mount (/boot, /boot/efi, /boot/firmware)" >&2
 			return "$INSTALL_EX_NODEV" ;;
 	esac
+	# The board must start from the copy without the source media.
+	local boots
+	boots="$(partitioner_clone_boot "$(partitioner_target_role "$target")" "${target#/dev/}")"
+	case "$boots" in
+		no)
+			echo "armbian-install clone: this board cannot start from $target on its own. Use a normal install: armbian-install" >&2
+			return "$INSTALL_EX_USAGE" ;;
+		spi)
+			[[ "$spi" == 1 ]] || { echo "armbian-install clone: this board starts from $target only with ${BOOTLOADER_NAME:-u-boot} in the SPI flash. Add --spi to write it after the copy" >&2; return "$INSTALL_EX_USAGE"; } ;;
+	esac
 	if [[ "$assume_yes" != 1 ]]; then
 		echo "armbian-install clone: refusing to overwrite all of $target without --yes" >&2
 		return "$INSTALL_EX_USAGE"
@@ -1017,6 +1055,10 @@ partitioner_cli_clone() {
 	else
 		echo "Copying /dev/$root_disk to $target..."
 		install_run_clone "/dev/$root_disk" "$target" "$verify" 3 3>/dev/null || rc=$?
+	fi
+	# After the copy: the bootloader to SPI. stdout carries only the percentages.
+	if [[ "$rc" == 0 && "$boots" == spi ]]; then
+		partitioner_cli_flash --target mtd --yes >&2 || rc=$?
 	fi
 	if [[ "$rc" == 0 ]]; then
 		echo "Done. Power off, remove /dev/$root_disk, then start from $target." >&2
@@ -1053,6 +1095,12 @@ partitioner_api() {
 			fi
 			[[ "$boot" == uefi ]] && uefi=1
 			install_plan_layout "$boot" "$fs" "$uefi" "$cap" "$sec" 0 "" "$crypt" ;;
+		clone-boot)
+			# Can a clone start from --target on its own: yes, spi (with clone --spi) or no.
+			[[ "${1:-}" == --target && -n "${2:-}" ]] || { echo "usage: armbian-install --api clone-boot --target /dev/X" >&2; return "$INSTALL_EX_USAGE"; }
+			local cb_target; cb_target="$(readlink -f "$2")"
+			[[ -b "$cb_target" ]] || { echo "armbian-install: $2 is not a block device" >&2; return "$INSTALL_EX_NODEV"; }
+			partitioner_clone_boot "$(partitioner_target_role "$cb_target")" "${cb_target#/dev/}" ;;
 		clone-size)
 			# The smallest target for clone, in bytes: the copy, and for GPT the backup table.
 			# The system on several disks: clone copies one.
@@ -1071,7 +1119,7 @@ partitioner_api() {
 			if [[ "$label" == gpt ]]; then tail="$(install_clone_gpt_tail "/dev/$disk" "$sec")" || return; fi
 			echo "$((span + tail))" ;;
 		*)
-			echo "usage: armbian-install --api {detect|plan|clone-size}" >&2; return "$INSTALL_EX_USAGE" ;;
+			echo "usage: armbian-install --api {detect|plan|clone-size|clone-boot}" >&2; return "$INSTALL_EX_USAGE" ;;
 	esac
 }
 
@@ -1129,13 +1177,17 @@ partitioner_help() {
 	    writes the running system's u-boot; the interactive TUI offers it too
 
 	Copy this system as it is (raw copy of the boot media) - all of the target is lost:
-	  armbian-install clone --target /dev/mmcblk1 --yes [--verify] [--progress]
+	  armbian-install clone --target /dev/mmcblk1 --yes [--verify] [--progress] [--spi]
 	    copies up to the end of the last partition; then power off and remove
 	    the source media, because both disks have the same IDs
+	    refused when the board cannot start from the target on its own;
+	    --spi writes ${BOOTLOADER_NAME:-u-boot} to the SPI flash after the copy, where the
+	    board needs it to start from the target (e.g. NVMe)
 
 	Machine-readable:
 	  armbian-install --api detect
 	  armbian-install --api clone-size                         # smallest clone target, bytes
+	  armbian-install --api clone-boot --target /dev/nvme0n1   # clone starts there: yes, spi or no
 	  armbian-install --api plan --target /dev/sdX --boot uefi --fs ext4
 	EOF
 	# editorconfig-checker-enable
