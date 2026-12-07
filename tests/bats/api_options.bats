@@ -66,6 +66,8 @@ setup() {
 	db="$(jq -c .dualboot <<<"$output")"
 	[ "$(jq -r .windows <<<"$db")" = /dev/nvme0n1p3 ]
 	[ "$(jq -r .free_mib <<<"$db")" -eq 2048 ]
+	# The free region right after Windows: a shrink adds to it.
+	[ "$(jq -r .after_windows_mib <<<"$db")" -eq 1024 ]
 	# 8000 MiB used: + 25 % + 1 GiB.
 	[ "$(jq -r .min_new_mib <<<"$db")" -eq 11024 ]
 	# 1024 MiB after Windows + (140 GiB - 8 GiB) - 18 MiB.
@@ -79,9 +81,13 @@ setup() {
 	install_detect_windows() { printf 'esp=/dev/nvme0n1p1\nwindows=/dev/nvme0n1p3\n'; }
 	install_dualboot_blocker() { echo "hibernated"; return 1; }
 	install_linux_groups() { :; }
+	install_part_span() { echo "300 205100"; }
+	install_free_region_at() { echo "205100 205612"; }
 	run partitioner_api_options /dev/nvme0n1
 	[ "$(jq -r .dualboot.blocker <<<"$output")" = hibernated ]
 	[ "$(jq -r .dualboot.max_new_mib <<<"$output")" -eq 2048 ]
+	# The free space after Windows is told also when Windows cannot shrink.
+	[ "$(jq -r .dualboot.after_windows_mib <<<"$output")" -eq 512 ]
 }
 
 @test "api: options needs --target" {

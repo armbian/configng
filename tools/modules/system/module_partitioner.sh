@@ -1188,20 +1188,24 @@ partitioner_api_options() {
 # largest --size: the largest free region, or the free space after Windows
 # plus what Windows can give (8 GiB over the NTFS minimum, as the engine).
 # blocker is the text that tells why Windows cannot shrink, empty when it can.
+# after_windows_mib is the free space right after Windows: a shrink adds to it, so
+# Windows gets smaller by --size minus this.
 partitioner_api_dualboot() {
-	local disk="$1" free_mib max_mib min_mib used_mib win blocker groups="[]"
+	local disk="$1" free_mib max_mib min_mib used_mib win blocker groups="[]" tail_mib=0 span after
 	used_mib="$(df -B1M --output=used / 2>/dev/null | tail -n 1 | tr -dc 0-9)"
 	min_mib=$(( ${used_mib:-0} * 5 / 4 + 1024 ))
 	free_mib="$(install_largest_free_mib "$disk")"
 	max_mib="${free_mib:-0}"
 	win="$(install_detect_windows "$disk" 2>/dev/null | sed -n 's/^windows=//p')"
 	blocker="$(install_dualboot_blocker "$disk")"
-	if [[ -z "$blocker" && -n "$win" ]]; then
-		local wsize wmin span after tail_mib=0 shrink_mib
+	if [[ -n "$win" ]] && span="$(install_part_span "$disk" "$win")"; then
+		after="$(install_free_region_at "$disk" "${span##* }")" && tail_mib=$(( ${after##* } - ${after%% *} ))
+	fi
+	if [[ -z "$blocker" && -n "$win" && -n "$span" ]]; then
+		local wsize wmin shrink_mib
 		wsize="$(blockdev --getsize64 "$win" 2>/dev/null || echo 0)"
 		wmin="$(install_windows_min_bytes "$win")"
-		if (( wmin > 0 )) && span="$(install_part_span "$disk" "$win")"; then
-			after="$(install_free_region_at "$disk" "${span##* }")" && tail_mib=$(( ${after##* } - ${after%% *} ))
+		if (( wmin > 0 )); then
 			shrink_mib=$(( (wsize - wmin) / 1048576 - 8192 ))
 			(( shrink_mib < 0 )) && shrink_mib=0
 			# The engine frees 18 MiB more than --size.
@@ -1215,8 +1219,8 @@ partitioner_api_dualboot() {
 			'. + [{parts: ($p | split(",")), size: $b, fs: ($f | split("+") | map(select(. != "-")))}]' <<<"$groups")"
 	done < <(install_linux_groups "$disk")
 	jq -n --arg windows "$win" --argjson free "$free_mib" --argjson min "$min_mib" --argjson max "$max_mib" \
-		--arg blocker "$blocker" --argjson replace "$groups" \
-		'{windows: $windows, free_mib: $free, min_new_mib: $min, max_new_mib: $max, blocker: $blocker, replace: $replace}'
+		--argjson after "$tail_mib" --arg blocker "$blocker" --argjson replace "$groups" \
+		'{windows: $windows, free_mib: $free, after_windows_mib: $after, min_new_mib: $min, max_new_mib: $max, blocker: $blocker, replace: $replace}'
 }
 
 partitioner_help() {
