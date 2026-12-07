@@ -143,7 +143,7 @@ releases:
       - ubuntu-session
 
   resolute:
-    # Ubuntu 26.04 LTS — same as questing; pavumeter still absent.
+    # Ubuntu 26.04 LTS.
     architectures: [arm64, amd64, armhf, riscv64]
     packages:
       # Without a polkit agent, admin actions fail with no password prompt.
@@ -157,7 +157,5 @@ releases:
     packages_remove:
       - pulseaudio
       - pulseaudio-module-bluetooth
-      # pavumeter remains absent from the Ubuntu archive (dropped in plucky).
-      - pavumeter
     packages_uninstall:
       - ubuntu-session
