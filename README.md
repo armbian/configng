@@ -56,11 +56,14 @@ armbian-config
 bin/armbian-config          Entry point script
 tools/config-assemble.sh    Assembles modules and jobs (production / testing)
 tools/config-markdown.py    Generates Markdown docs from the merged JSON
-tools/json/                 Per-section JSON (help, localisation, network, software, system, temp)
 tools/include/markdown/     Per-ID header/footer Markdown snippets
 tools/include/images/       Per-ID images and gallery albums
-share/                      .desktop entry, polkit rules, and application icons
-tests/                      Per-feature unit test .conf files and bats test suites
+share/applications/         configng.desktop launcher entry
+share/armbian-config/       dialog(1) runtime configuration (rc files)
+share/icons/hicolor/        Application icons (multiple sizes + scalable SVG)
+share/polkit-1/rules.d/     Polkit rules (power management)
+tests/                      Per-feature .conf test cases
+tests/bats/                 Bats test suites + lsblk JSON fixtures
 debian.conf                 Debian packaging metadata
 ```
 
@@ -78,23 +81,23 @@ bin/armbian-config
 Generate the Markdown documentation (requires an assembled JSON):
 
 ```bash
-python3 tools/config-markdown.py -u   # user docs
-python3 tools/config-markdown.py -t   # technical docs
+python3 tools/config-markdown.py -u   # user documentation
+python3 tools/config-markdown.py -t   # technical documentation
 ```
 
 Unit tests live in `tests/`. Each `<ID>.conf` file defines a `testcase()` shell function that returns 0 on success; see [`tests/README.md`](tests/README.md) for the format. Bats-based tests for the installer engine live under `tests/bats/`, with JSON fixtures under `tests/bats/fixtures/`.
 
 ## Built With
 
-- **Bash** — the `armbian-config` entry point, assembly tooling (`tools/config-assemble.sh`), and the modules under `tools/modules/`
+- **Bash** — the `armbian-config` entry point, assembly tooling (`tools/config-assemble.sh`), and the modules shipped under `tools/`
 - **Python 3** — documentation generator (`tools/config-markdown.py`) and the desktop matrix audit tooling under `tools/modules/desktops/github/`
-- **JSON** — configuration data under `tools/json/` and bats test fixtures
-- **YAML** — GitHub Actions workflows, labeler/labels config, and desktop matrix definitions
+- **JSON** — configuration data under `tools/json/` and bats test fixtures under `tests/bats/fixtures/`
+- **YAML** — GitHub Actions workflows, labeler/labels config, and the desktop matrix definitions under `tools/modules/desktops/yaml/`
 - **Bats** + `jq` — installer-engine unit and integration tests under `tests/bats/`
 - **whiptail** — interactive text UI (dialogs), per the Debian packaging dependencies
 - **QML / Qt** — SDDM "plasma-chili" greeter theme bundled under `tools/modules/desktops/greeters/sddm/`
 
-Debian packaging (see `debian.conf`) declares runtime dependencies including `bash`, `jq`, `whiptail`, `sudo`, `systemd`, `iproute2`, `gpg`, `python3-yaml`, `rsync`, `parted`, `dosfstools`, `e2fsprogs`, `btrfs-progs`, `f2fs-tools`, and `ntfs-3g`.
+Debian packaging (see `debian.conf` and the `maintenance-build-debian.yml` workflow) declares runtime dependencies including `bash`, `jq`, `whiptail`, `sudo`, `systemd`, `iproute2`, `gpg`, `python3-yaml`, `rsync`, `parted`, `dosfstools`, `e2fsprogs`, `btrfs-progs`, `f2fs-tools`, and `ntfs-3g`.
 
 ## Continuous Integration
 
