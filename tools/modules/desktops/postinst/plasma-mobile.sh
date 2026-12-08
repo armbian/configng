@@ -121,31 +121,32 @@ BindReadOnlyPaths=${welcome}/os-release:/etc/os-release
 Environment=XDG_DATA_DIRS=${welcome}:/usr/local/share:/usr/share
 EOF
 
-# Armbian Config is a keyboard text menu: hide it on the touch screen.
-# Only the Plasma Mobile session reads this folder. Other desktops on
-# the same system still show Armbian Config.
-session=/usr/share/armbian/plasma-mobile-session
-mkdir -p "$session/applications"
-# KDE ignores Hidden=true here. Copy the entry and add NoDisplay=true.
-if [ -f /usr/share/applications/configng.desktop ]; then
-	sed -e '/^NoDisplay=/d' -e '/^\[Desktop Entry\]/a NoDisplay=true' \
-		/usr/share/applications/configng.desktop > "$session/applications/configng.desktop"
-fi
-cat > /etc/profile.d/armbian-plasma-mobile.sh <<- EOF
+# Settings for the Plasma Mobile session only. startplasmamobile reads
+# /etc/profile first, then plasma-mobile-envmanager writes its defaults.
+cat > /etc/profile.d/armbian-plasma-mobile.sh << 'EOF'
 # Armbian: settings for the Plasma Mobile session only.
-if [ "\$DESKTOP_SESSION" = "plasma-mobile" ]; then
-	# The session reads /etc/profile twice: add the folder once.
-	case ":\${XDG_DATA_DIRS}:" in
-	*:${session}:*) ;;
-	*) export XDG_DATA_DIRS="${session}:\${XDG_DATA_DIRS:-/usr/local/share:/usr/share}" ;;
-	esac
+if [ "$DESKTOP_SESSION" = "plasma-mobile" ]; then
+	# Armbian Config is a keyboard text menu: hide it on the touch
+	# screen. The home screen hides the apps in this list. The envmanager
+	# rewrites its own copy at every login, so keep ours in ~/.config:
+	# that one wins. Other desktops still show Armbian Config.
+	if command -v kreadconfig6 > /dev/null; then
+		hide_file="$HOME/.config/applications-blacklistrc"
+		hide_mobile="$HOME/.config/plasma-mobile/applications-blacklistrc"
+		if [ -z "$(kreadconfig6 --file "$hide_file" --group Applications --key blacklist)" ]; then
+			[ -f "$hide_mobile" ] || PLASMA_PLATFORM=phone:handset QT_QPA_PLATFORM=offscreen plasma-mobile-envmanager --apply-settings > /dev/null 2>&1
+			hide_list=$(kreadconfig6 --file "$hide_mobile" --group Applications --key blacklist)
+			kwriteconfig6 --file "$hide_file" --group Applications --key blacklist "${hide_list:+$hide_list,}configng"
+		fi
+		unset hide_file hide_mobile hide_list
+	fi
 	# en_US shows a 12-hour clock. Outside the 12-hour countries, use
 	# en_GB for the time: English, 24-hour. A Plasma setting still wins.
-	case "\${LANG}:\${LC_TIME}" in
+	case "${LANG}:${LC_TIME}" in
 	en_US*:)
-		tz=\$(readlink /etc/localtime | sed 's|.*/zoneinfo/||')
-		country=\$(awk -F'\t' -v tz="\$tz" '\$3 == tz { print \$1; exit }' /usr/share/zoneinfo/zone.tab 2> /dev/null)
-		case "\$country" in
+		tz=$(readlink /etc/localtime | sed 's|.*/zoneinfo/||')
+		country=$(awk -F'\t' -v tz="$tz" '$3 == tz { print $1; exit }' /usr/share/zoneinfo/zone.tab 2> /dev/null)
+		case "$country" in
 		"" | US | CA | AU | NZ | IN | PH | PK | BD | EG | SA | MY | CO | LR) ;;
 		*) export LC_TIME=en_GB.UTF-8 ;;
 		esac
