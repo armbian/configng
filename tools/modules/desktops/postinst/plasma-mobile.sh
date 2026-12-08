@@ -65,17 +65,17 @@ EOF
 # The KDE default is Konsole, which is not installed. KDE starts
 # "<terminal> -e sh -c ...", but qmlkonsole 26.08 takes the command
 # after -e as one argument. The wrapper joins the arguments.
-# Uninstall leaves this setting: then the wrapper starts the KDE
-# default terminals, so other desktops still open terminal apps.
+# Uninstall leaves this setting: then the wrapper starts the system
+# default terminal, so other desktops still open terminal apps.
 terminal=/usr/share/armbian/plasma-mobile/terminal
 mkdir -p "${terminal%/*}"
 cat > "$terminal" << 'EOF'
 #!/bin/bash
 if ! command -v qmlkonsole > /dev/null; then
-	for fallback in konsole xterm; do
+	for fallback in x-terminal-emulator konsole xterm; do
 		command -v "$fallback" > /dev/null && exec "$fallback" "$@"
 	done
-	echo "No terminal found: install qmlkonsole or konsole." >&2
+	echo "No terminal found: install a terminal, such as konsole." >&2
 	exit 1
 fi
 if [[ "$1" == "-e" ]]; then
