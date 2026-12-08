@@ -56,6 +56,11 @@ releases:
     architectures: [arm64, amd64]
 
 tier_overrides:
+  minimal:
+    # No update-manager from common. COSMIC Store (mid) shows and installs updates.
+    architectures:
+      amd64: { packages_remove: [update-manager] }
+      arm64: { packages_remove: [update-manager] }
   mid:
     # COSMIC has no PDF viewer. noble has no papers: evince.
     releases:
