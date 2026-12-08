@@ -35,6 +35,10 @@ install -Dv /dev/null $profile
 # deconf dump org/nemo/ > nemo_backup
 # deconf dump org/cinnamon/ > cinnamon_desktop_backup
 
+# The terminal: gnome-terminal (cinnamon.yaml). An older install can have
+# only another x-terminal-emulator: branding runs again without installs.
+cinnamon_terminal=$(command -v gnome-terminal || readlink -f /usr/bin/x-terminal-emulator)
+
 echo "[org/nemo/list-view]
 default-visible-columns=['name', 'size', 'type', 'date_modified', 'owner', 'permissions']
 
@@ -84,10 +88,10 @@ primary-color='#456789'
 secondary-color='#FFFFFF'
 
 [org/cinnamon/desktop/applications/terminal]
-exec='/usr/bin/gnome-terminal'
+exec='${cinnamon_terminal}'
 
 [org/cinnamon/desktop/default-applications/terminal]
-exec='/usr/bin/gnome-terminal'
+exec='${cinnamon_terminal}'
 
 [org/cinnamon/desktop/interface]
 clock-show-date=true
@@ -146,7 +150,7 @@ unplug-enabled=false" >> $keys
 
 # Panel and menu launchers. The Cinnamon defaults name firefox, which is
 # not installed. Pin the file manager, the installed browsers and the
-# terminal (gnome-terminal comes with cinnamon-core).
+# terminal (gnome-terminal, cinnamon.yaml).
 apps=(nemo.desktop)
 for app in chromium.desktop chromium-browser.desktop google-chrome.desktop org.gnome.Terminal.desktop; do
 	[ -f "/usr/share/applications/${app}" ] && apps+=("${app}")

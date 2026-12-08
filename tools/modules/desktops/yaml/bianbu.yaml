@@ -70,11 +70,11 @@ repo:
 tiers:
   minimal:
     packages:
+      # bare-bones DE + SpacemiT K1 hardware enablement
+      - bianbu-desktop-minimal-en
       # Terminator: the bianbu meta packages may not have a terminal.
       - terminator
       - gir1.2-notify-0.7
-      # bare-bones DE + SpacemiT K1 hardware enablement
-      - bianbu-desktop-minimal-en
       - img-gpu-powervr
       - k1x-vpu-firmware
       - spacemit-uart-bt

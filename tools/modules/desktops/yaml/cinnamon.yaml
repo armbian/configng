@@ -8,6 +8,9 @@ tiers:
     packages:
       - cinnamon
       - cinnamon-desktop-environment
+      # cinnamon.sh makes it the terminal. cinnamon-core also accepts
+      # any x-terminal-emulator, which an older install may have.
+      - gnome-terminal
       - slick-greeter
       - blueman
       - bluez
