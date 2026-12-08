@@ -59,13 +59,14 @@ function _module_desktops_write_apt_pin() {
 
 	# Packages where apt.armbian.com hosts a real .deb that should
 	# always win over Ubuntu's snap-transitional / older Debian
-	# version. Wildcards cover the codec / l10n meta-packages.
-	local force_pkgs="chromium chromium-* firefox firefox-esr firefox-l10n-* thunderbird thunderbird-l10n-* google-chrome-stable code microsoft-edge-stable"
+	# version. Wildcards cover the codec / l10n meta-packages: Debian
+	# names them *-l10n-*, Ubuntu *-locale-*.
+	local force_pkgs="chromium chromium-* firefox firefox-esr firefox-l10n-* firefox-locale-* thunderbird thunderbird-l10n-* thunderbird-locale-* google-chrome-stable code microsoft-edge-stable"
 
 	# Subset to deprioritize from the Ubuntu archive — only those
 	# that have a Ubuntu equivalent. `code` and `microsoft-edge-stable`
 	# are Microsoft-only, no Ubuntu version to push down.
-	local strip_pkgs="chromium chromium-* firefox firefox-esr firefox-l10n-* thunderbird thunderbird-l10n-* google-chrome-stable"
+	local strip_pkgs="chromium chromium-* firefox firefox-esr firefox-l10n-* firefox-locale-* thunderbird thunderbird-l10n-* thunderbird-locale-* google-chrome-stable"
 
 	if ! cat > "$pin_tmp" <<- EOF
 	# Managed by armbian-config (module_desktops). Do not edit by hand.
