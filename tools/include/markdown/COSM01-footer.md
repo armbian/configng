@@ -17,6 +17,12 @@
 
 === "Packages"
 
+    Armbian definition:
+
+    - [`yaml/cosmic.yaml`](https://github.com/armbian/configng/blob/main/tools/modules/desktops/yaml/cosmic.yaml): packages by tier and release
+    - [`postinst/cosmic.sh`](https://github.com/armbian/configng/blob/main/tools/modules/desktops/postinst/cosmic.sh): setup after install
+    - [`branding/cosmic/`](https://github.com/armbian/configng/blob/main/tools/modules/desktops/branding/cosmic): Armbian defaults and branding
+
     COSMIC comes from the Pop!_OS archive. Armbian mirrors it in armbian/external: [`cosmic-noble`](https://github.com/armbian/external/blob/main/mirror/cosmic-noble.yaml) and [`cosmic-resolute`](https://github.com/armbian/external/blob/main/mirror/cosmic-resolute.yaml). The desktop packages:
 
     - `cosmic-session`: session, pulls in the parts below
