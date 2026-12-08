@@ -253,13 +253,21 @@ function deg(s, d,   v) {
 city="${tz##*/}"
 city="${city//_/ }"
 
+# Write a copy, then move it in one step: a failed write leaves no
+# partial location, which the check above would take as the user's.
 mkdir -p "${config%/*}" || exit 1
+tmp="$config.armbian-new"
+rm -f "$tmp"
+if [[ -f "$config" ]]; then
+	cp "$config" "$tmp" || exit 1
+fi
 for key in "locationName:$city" "latitude:$lat" "longitude:$lon" "timezone:$tz" "index:0"; do
-	kwriteconfig6 --file "$config" --group WeatherLocations --group armbian \
-		--key "${key%%:*}" -- "${key#*:}" || exit 1
+	kwriteconfig6 --file "$tmp" --group WeatherLocations --group armbian \
+		--key "${key%%:*}" -- "${key#*:}" || { rm -f "$tmp"; exit 1; }
 done
-kwriteconfig6 --file "$config" --group General --key temperatureUnits "$unit" || exit 1
-kwriteconfig6 --file "$config" --group General --key firstStartup false || exit 1
+kwriteconfig6 --file "$tmp" --group General --key temperatureUnits "$unit" || { rm -f "$tmp"; exit 1; }
+kwriteconfig6 --file "$tmp" --group General --key firstStartup false || { rm -f "$tmp"; exit 1; }
+mv -f "$tmp" "$config" || { rm -f "$tmp"; exit 1; }
 mark_done
 EOF
 chmod 755 "$weather"
