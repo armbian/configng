@@ -99,7 +99,6 @@ tiers:
       - loupe                # GTK4 image viewer; on bookworm fall back via release block
       - vlc                  # media player
       - file-roller          # archive manager
-      - transmission-gtk     # torrent client
       - armbian-imager       # SD-card image flasher (from apt.armbian.com)
       - cups-pk-helper       # polkit bridge — lets GNOME/KDE printer panels
                              # unlock cups config without sudo. Other DEs
@@ -110,10 +109,7 @@ tiers:
       # or runtime armbian-config invocation) gets the same set.
       # Mesa runtime + Vulkan drivers give GL/Vulkan-capable DEs a
       # hardware path instead of llvmpipe; mesa-utils + vulkan-tools
-      # are the canonical probing surface; glmark2-* are the
-      # GL/GLES bench binaries (no plain 'glmark2' / 'glmark2-es2'
-      # package exists — Debian only ships the window-system-
-      # specific variants).
+      # are the canonical probing surface.
       # Verified present on Debian bookworm/trixie/forky/sid and
       # Ubuntu jammy/noble/resolute across amd64/arm64/armhf/riscv64.
       - libgl1-mesa-dri       # Mesa DRI drivers (OpenGL hardware path)
@@ -121,10 +117,6 @@ tiers:
       - mesa-utils            # glxinfo, glxgears, es2_info, etc.
       - mesa-vulkan-drivers   # Vulkan ICD drivers (Panfrost, Lima, Radeon, Intel, …)
       - vulkan-tools          # vulkaninfo, vkcube
-      - glmark2-wayland       # GL benchmark — Wayland backend
-      - glmark2-es2-wayland   # GLES2 benchmark — Wayland backend
-      - glmark2-x11           # GL benchmark — X11 backend
-      - glmark2-es2-x11       # GLES2 benchmark — X11 backend
       # Fingerprint reader stack. Standard on every modern business
       # laptop (ThinkPad / Latitude / EliteBook / ...). Installing
       # the packages doesn't auto-enable fingerprint auth - PAM
@@ -409,14 +401,13 @@ tier_overrides:
       jammy:
         # loupe was introduced with GNOME 44/45; Ubuntu 22.04 (jammy)
         # shipped GNOME 42 and has no loupe package on any arch.
-        # Jammy has one glmark2 package per API, with no X11 split.
         # mesa-vulkan-drivers is not built for jammy/riscv64 (transient
         # archive hole, Ubuntu 22.04 riscv64 port; noble+ ship it).
         architectures:
-          amd64:    { packages: &jammy_glmark2 [glmark2, glmark2-es2], packages_remove: &jammy_mid_rm [loupe, glmark2-x11, glmark2-es2-x11] }
-          arm64:    { packages: *jammy_glmark2, packages_remove: *jammy_mid_rm }
-          armhf:    { packages: *jammy_glmark2, packages_remove: *jammy_mid_rm }
-          riscv64:  { packages: *jammy_glmark2, packages_remove: [loupe, glmark2-x11, glmark2-es2-x11, mesa-vulkan-drivers] }
+          amd64:    { packages_remove: &jammy_mid_rm [loupe] }
+          arm64:    { packages_remove: *jammy_mid_rm }
+          armhf:    { packages_remove: *jammy_mid_rm }
+          riscv64:  { packages_remove: [loupe, mesa-vulkan-drivers] }
       resolute:
         # loupe/armhf still missing — no GNOME armhf build.
         architectures:
