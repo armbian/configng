@@ -51,6 +51,13 @@ tiers:
       - xdg-user-dirs
       - xdg-user-dirs-gtk
 
+  mid:
+    # Xfce has Mousepad and Ristretto (xfce4-goodies); xfce.sh makes them
+    # the default apps.
+    packages_remove:
+      - gnome-text-editor
+      - loupe
+
 releases:
   bookworm:
     architectures: [arm64, amd64, armhf]

@@ -27,13 +27,19 @@ tiers:
       - libpam-gnome-keyring
 
   mid:
-    # COSMIC ships its own text editor and image viewer.
+    # COSMIC ships its own text editor, image viewer and video player.
     packages_remove:
       - gnome-text-editor
       - loupe
+      - vlc
     packages:
       - cosmic-viewer
       - cosmic-player
+      # COSMIC Player uses GStreamer: codecs for H.264, AAC and others.
+      - gstreamer1.0-libav
+      - gstreamer1.0-plugins-bad
+      # COSMIC has no disk utility.
+      - gnome-disk-utility
       - cosmic-store
       # Store backends: Flathub (postinst adds the remote) and apt
       # through PackageKit. appstream downloads the apt app catalog.
@@ -48,3 +54,21 @@ releases:
     architectures: [arm64, amd64]
   resolute:
     architectures: [arm64, amd64]
+
+tier_overrides:
+  minimal:
+    # No update-manager from common. COSMIC Store (mid) shows and installs updates.
+    architectures:
+      amd64: { packages_remove: [update-manager] }
+      arm64: { packages_remove: [update-manager] }
+  mid:
+    # COSMIC has no PDF viewer. noble has no papers: evince.
+    releases:
+      resolute:
+        architectures:
+          amd64: { packages: [papers] }
+          arm64: { packages: [papers] }
+      noble:
+        architectures:
+          amd64: { packages: [evince] }
+          arm64: { packages: [evince] }
