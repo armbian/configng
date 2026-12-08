@@ -92,6 +92,12 @@ tiers:
       - network-manager-openvpn-gnome
       # Input methods for Settings > Keyboard (CJK and others).
       - ibus
+      # GNOME Software: apps from apt and Flathub. Minimal has
+      # update-manager for updates (common.yaml).
+      - gnome-software
+      - packagekit
+      - appstream
+      - gnome-software-plugin-flatpak
 
   full:
     packages:
@@ -138,16 +144,6 @@ releases:
       - polkitd
       - pkexec
       - libu2f-udev
-      # GNOME Software stack — graphical "Software" app for browsing
-      # apt + flatpak apps and showing rich app metadata. On noble
-      # the fwupd plugin doesn't exist as a separate package —
-      # gnome-software has fwupd integration built in. The standalone
-      # gnome-software-plugin-fwupd .deb first appears in oracular
-      # (25.04) and resolute (26.04). Adding it here would fail with
-      # "Unable to locate package".
-      - packagekit
-      - gnome-software-plugin-flatpak
-      - appstream
       # papers is not in noble.
       - evince
       # PipeWire replaces pulseaudio, as on Ubuntu.
@@ -236,11 +232,6 @@ releases:
       - polkitd
       - pkexec
       - libfido2-1
-      # GNOME Software stack (see noble block above for rationale).
-      - packagekit
-      - gnome-software-plugin-flatpak
-      - gnome-software-plugin-fwupd
-      - appstream
       - ptyxis
       # PipeWire replaces pulseaudio, as on Ubuntu.
       - pipewire-audio
@@ -251,3 +242,18 @@ releases:
       - pulseaudio-module-bluetooth
     packages_uninstall:
       - ubuntu-session
+
+tier_overrides:
+  mid:
+    # gnome-software 48 and later has the apt (PackageKit) and fwupd
+    # plugins in separate packages. The flatpak plugin satisfies the
+    # dependency, and Recommends are off: without the deb plugin,
+    # Software shows no apt apps. Older releases have both built in.
+    releases:
+      trixie: &gs_plugins
+        architectures:
+          amd64: { packages: [gnome-software-plugin-deb, gnome-software-plugin-fwupd] }
+          arm64: { packages: [gnome-software-plugin-deb, gnome-software-plugin-fwupd] }
+      forky: *gs_plugins
+      sid: *gs_plugins
+      resolute: *gs_plugins
