@@ -2,7 +2,7 @@ module_options+=(
 	["module_desktops,author"]="@igorpecovnik"
 	["module_desktops,feature"]="module_desktops"
 	["module_desktops,desc"]="Install and manage desktop environments (YAML-driven)"
-	["module_desktops,example"]="install remove disable enable status auto manual login supported installed help upgrade downgrade tier at-tier set-tier"
+	["module_desktops,example"]="install remove disable enable status auto manual login supported installed help upgrade downgrade tier at-tier set-tier translations"
 	["module_desktops,status"]="Active"
 	["module_desktops,arch"]=""
 	["module_desktops,help_install"]="Install desktop (de=name tier=minimal|mid|full [mode=build])"
@@ -20,6 +20,7 @@ module_options+=(
 	["module_desktops,help_tier"]="Print the installed tier of a desktop, or 'not installed' (de=name)"
 	["module_desktops,help_at-tier"]="Silent gate: exit 0 if a desktop is installed AND at the given tier (de=name tier=X)"
 	["module_desktops,help_set-tier"]="Move installed desktop to a target tier; auto-detects upgrade vs downgrade (de=name tier=X)"
+	["module_desktops,help_translations"]="Install the translations of the system language (LANG in /etc/default/locale)"
 )
 
 #
@@ -1504,6 +1505,13 @@ function module_desktops() {
 				_module_desktops_change_tier downgrade "$de" "$tier"
 			fi
 			return $?
+		;;
+
+		"${commands[16]}")
+			# translations — for a language chosen after the desktop install:
+			# armbian-firstlogin on desktop images, or a new system locale.
+			pkg_update || true
+			_module_desktops_install_translations
 		;;
 
 		*)
