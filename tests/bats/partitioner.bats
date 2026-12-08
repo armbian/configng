@@ -877,3 +877,13 @@ _progress_setup() {
 	[ "$(cat "$BATS_TEST_TMPDIR/out")" = "10" ]
 	grep -q "Failed (code 7)" "$BATS_TEST_TMPDIR/err"
 }
+
+@test "cli: --progress keeps package messages off stdout" {
+	local dev=""
+	_progress_setup
+	partitioner_ensure_fs_tool() { echo "Installing f2fs-tools ..."; }
+	partitioner_cli_install --target "$dev" --boot uefi --fs f2fs --progress --yes \
+		>"$BATS_TEST_TMPDIR/out" 2>"$BATS_TEST_TMPDIR/err"
+	[ "$(cat "$BATS_TEST_TMPDIR/out")" = $'0\n50\n100' ]
+	grep -q "Installing f2fs-tools" "$BATS_TEST_TMPDIR/err"
+}

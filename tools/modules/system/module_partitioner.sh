@@ -850,11 +850,11 @@ partitioner_cli_install() {
 		[[ "$emmc" != "$target" ]] || { echo "armbian-install: --boot split-emmc target must differ from the eMMC ($emmc)" >&2; return "$INSTALL_EX_USAGE"; }
 		! install_disk_in_use "$emmc" || { echo "armbian-install: --boot split-emmc would erase the eMMC ($emmc), which is in use (mounted, swap, or lsblk failed)" >&2; return "$INSTALL_EX_USAGE"; }
 	fi
-	if ! partitioner_ensure_fs_tool "$fs" 0; then
+	if ! partitioner_ensure_fs_tool "$fs" 0 >&"$info"; then
 		echo "armbian-install: the packages for a $fs root are unavailable: $(partitioner_fs_packages "$fs" | xargs)" >&2
 		return "$INSTALL_EX_TOOL"
 	fi
-	if [[ "${CRYPTROOT_ENABLE:-no}" == yes ]] && ! partitioner_ensure_crypt_tools 0; then
+	if [[ "${CRYPTROOT_ENABLE:-no}" == yes ]] && ! partitioner_ensure_crypt_tools 0 >&"$info"; then
 		echo "armbian-install: the packages for an encrypted root are unavailable: $(install_crypt_packages | xargs)" >&2
 		return "$INSTALL_EX_TOOL"
 	fi
@@ -1179,7 +1179,7 @@ partitioner_api_options() {
 		--argjson size "$(blockdev --getsize64 "$target" 2>/dev/null || echo 0)" \
 		--argjson modes "$modes_json" --argjson bitlocker "$bitlocker" --argjson dualboot "$dualboot" \
 		'{target: $target, role: $role, size: $size, error: $error, modes: $modes,
-		  fs: $ARGS.positional, bitlocker: $bitlocker, dualboot: $dualboot}' --args "${fs[@]}"
+			fs: $ARGS.positional, bitlocker: $bitlocker, dualboot: $dualboot}' --args "${fs[@]}"
 }
 
 # The dual-boot facts of a disk with Windows, as JSON. min_new_mib is the
@@ -1194,10 +1194,12 @@ partitioner_api_dualboot() {
 	local disk="$1" free_mib max_mib min_mib used_mib win blocker groups="[]" tail_mib=0 span after
 	used_mib="$(df -B1M --output=used / 2>/dev/null | tail -n 1 | tr -dc 0-9)"
 	min_mib=$(( ${used_mib:-0} * 5 / 4 + 1024 ))
-	free_mib="$(install_largest_free_mib "$disk")"
-	max_mib="${free_mib:-0}"
+	# Windows first: parted (the free-space probe) can make udev probe the disk again, and
+	# lsblk shows no file system types until it is done.
 	win="$(install_detect_windows "$disk" 2>/dev/null | sed -n 's/^windows=//p')"
 	blocker="$(install_dualboot_blocker "$disk")"
+	free_mib="$(install_largest_free_mib "$disk")"
+	max_mib="${free_mib:-0}"
 	if [[ -n "$win" ]] && span="$(install_part_span "$disk" "$win")"; then
 		after="$(install_free_region_at "$disk" "${span##* }")" && tail_mib=$(( ${after##* } - ${after%% *} ))
 	fi
