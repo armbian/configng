@@ -156,9 +156,14 @@ grep -qs '^\[WeatherLocations\]' "$config" && exit 0
 tz=$(timedatectl show -p Timezone --value 2> /dev/null)
 [[ "$tz" == */* && "$tz" != Etc/* ]] || exit 0
 # zone.tab: "SI	+4603+01431	Europe/Ljubljana". ISO 6709 coordinates.
-coord=$(awk -F'\t' -v tz="$tz" '$3 == tz { print $2; exit }' \
+read -r country coord < <(awk -F'\t' -v tz="$tz" '$3 == tz { print $1, $2; exit }' \
 	/usr/share/zoneinfo/zone.tab /usr/share/zoneinfo/zone1970.tab 2> /dev/null)
 [[ -n "$coord" ]] || exit 0
+# The locale (often en_US) does not tell the unit: use the country.
+case "${country%%,*}" in
+	US | LR | BS | BZ | KY | PW | FM | MH) unit=Fahrenheit ;;
+	*) unit=Celsius ;;
+esac
 read -r lat lon < <(echo "$coord" | awk '{
 	n = match(substr($0, 2), /[+-]/)
 	a = substr($0, 1, n); o = substr($0, n + 1)
@@ -173,6 +178,7 @@ city="${city//_/ }"
 
 mkdir -p "${config%/*}"
 kwriteconfig6 --file "$config" --group General --key firstStartup false
+kwriteconfig6 --file "$config" --group General --key temperatureUnits "$unit"
 for key in "locationName:$city" "latitude:$lat" "longitude:$lon" "timezone:$tz" "index:0"; do
 	kwriteconfig6 --file "$config" --group WeatherLocations --group armbian \
 		--key "${key%%:*}" -- "${key#*:}"
