@@ -1,6 +1,9 @@
 name: kde-plasma
 description: "KDE Plasma - feature-rich customizable desktop"
 display_manager: sddm
+# SDDM autologin needs the session file name: plasma.desktop (Wayland on
+# Plasma 6, X11 on Plasma 5).
+session: plasma
 status: supported
 
 # KDE Plasma minimal already ships its own konsole, dolphin, ark

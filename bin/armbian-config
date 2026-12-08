@@ -71,7 +71,12 @@ checkpoint mark "Initializing script"
 if [[ -z $DIALOG ]]; then
 # Check for dialog tools in order of preference: dialog > whiptail > read
 # dialog has more features (like --item-help, --backtitle, etc.)
-if [[ -x "$(command -v dialog)" ]]; then
+# dialog and whiptail need a terminal. Without one (ssh with a command,
+# cron, a GUI that calls --api), they exit at once: a progress gauge then
+# loses the exit code of apt. Use read there.
+if ! [[ -n "$TERM" && "$TERM" != dumb ]] || ! tput longname > /dev/null 2>&1 || ! { : > /dev/tty; } 2> /dev/null; then
+	DIALOG="read"
+elif [[ -x "$(command -v dialog)" ]]; then
 	DIALOG="dialog"
 elif [[ -x "$(command -v whiptail)" ]]; then
 	DIALOG="whiptail"
