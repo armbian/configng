@@ -15,13 +15,21 @@
 
     COSMIC Store installs apps from Flathub and from the apt repositories.
 
-=== "Packages"
+=== "Development"
 
-    Armbian definition:
+    Start here to change this desktop.
+
+    Desktop files:
 
     - [`yaml/cosmic.yaml`](https://github.com/armbian/configng/blob/main/tools/modules/desktops/yaml/cosmic.yaml): packages by tier and release
     - [`postinst/cosmic.sh`](https://github.com/armbian/configng/blob/main/tools/modules/desktops/postinst/cosmic.sh): setup after install
-    - [`branding/cosmic/`](https://github.com/armbian/configng/blob/main/tools/modules/desktops/branding/cosmic): Armbian defaults and branding
+    - [`branding/cosmic/`](https://github.com/armbian/configng/tree/main/tools/modules/desktops/branding/cosmic): default settings
+
+    Shared files:
+
+    - [`yaml/common.yaml`](https://github.com/armbian/configng/blob/main/tools/modules/desktops/yaml/common.yaml): packages for every desktop
+    - [`module_desktop_branding.sh`](https://github.com/armbian/configng/blob/main/tools/modules/desktops/module_desktop_branding.sh): installs wallpapers, icons and login screen themes
+    - [`branding/wallpapers/`](https://github.com/armbian/configng/tree/main/tools/modules/desktops/branding/wallpapers): wallpapers
 
     COSMIC comes from the Pop!_OS archive. Armbian mirrors it in armbian/external: [`cosmic-noble`](https://github.com/armbian/external/blob/main/mirror/cosmic-noble.yaml) and [`cosmic-resolute`](https://github.com/armbian/external/blob/main/mirror/cosmic-resolute.yaml). The desktop packages:
 
