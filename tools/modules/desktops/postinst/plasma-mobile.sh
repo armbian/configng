@@ -32,6 +32,11 @@ cat > "$updates/armbian-branding.js" <<- EOF
 		if (d.wallpaperPlugin == "org.kde.image" && (!image || image == "Next" || image.indexOf("/wallpapers/Next") >= 0)) {
 			d.writeConfig("Image", "file://${package}/");
 		}
+		// The favourites bar background covers the logo on the wallpaper.
+		d.currentConfigGroup = ["General"];
+		if (d.configKeys.indexOf("showFavoritesBarBackground") < 0) {
+			d.writeConfig("showFavoritesBarBackground", false);
+		}
 	});
 EOF
 
