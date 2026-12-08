@@ -14,9 +14,6 @@ repo:
 
 tiers:
   minimal:
-    # Cutefish ships its own terminal.
-    packages_remove:
-      - terminator
     packages:
       - cutefish-desktop
       - xwayland
