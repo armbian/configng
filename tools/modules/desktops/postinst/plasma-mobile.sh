@@ -1,0 +1,58 @@
+#!/bin/bash
+set +e
+
+# Armbian branding for Plasma Mobile. System defaults only: users can
+# still change everything.
+light=/usr/share/backgrounds/armbian/armbian18-Dre0x-Minum-light-3840x2160.jpg
+dark=/usr/share/backgrounds/armbian/armbian03-Dre0x-Minum-dark-3840x2160.jpg
+
+# Wallpaper package. Plasma shows images_dark with a dark color scheme.
+package=/usr/share/wallpapers/Armbian
+mkdir -p "$package/contents/images" "$package/contents/images_dark"
+ln -sf "$light" "$package/contents/images/3840x2160.jpg"
+ln -sf "$dark" "$package/contents/images_dark/3840x2160.jpg"
+cat > "$package/metadata.json" <<- EOF
+{
+    "KPlugin": {
+        "Authors": [ { "Name": "Dre0x" } ],
+        "Id": "Armbian",
+        "Name": "Armbian"
+    }
+}
+EOF
+
+# Home screen wallpaper. Plasma runs each update script once per user
+# at login. It changes only the Plasma default.
+updates=/usr/share/plasma/shells/org.kde.plasma.mobileshell/contents/updates
+mkdir -p "$updates"
+cat > "$updates/armbian-branding.js" <<- EOF
+	desktops().forEach(function (d) {
+		d.currentConfigGroup = ["Wallpaper", "org.kde.image", "General"];
+		var image = d.readConfig("Image");
+		if (d.wallpaperPlugin == "org.kde.image" && (!image || image == "Next" || image.indexOf("/wallpapers/Next") >= 0)) {
+			d.writeConfig("Image", "file://${package}/");
+		}
+	});
+EOF
+
+# Welcome screen. It shows the Breeze "Next" images and NAME from
+# os-release ("Powered by"). Armbian keeps NAME from Debian or Ubuntu.
+# Give the welcome screen only its own images and os-release.
+welcome=/usr/share/armbian/plasma-mobile
+for variant in "images:$light" "images_dark:$dark"; do
+	dir="$welcome/wallpapers/Next/contents/${variant%%:*}"
+	mkdir -p "$dir"
+	# The welcome screen loads these names. Qt reads the JPEG content.
+	for size in 5120x2880 1440x2960; do
+		ln -sf "${variant#*:}" "$dir/$size.png"
+	done
+done
+sed 's/^NAME=.*/NAME="Armbian"/' /etc/os-release > "$welcome/os-release"
+
+dropin='/etc/systemd/user/app-plasma\x2dmobile\x2dinitial\x2dstart@.service.d'
+mkdir -p "$dropin"
+cat > "$dropin/armbian-branding.conf" <<- EOF
+[Service]
+BindReadOnlyPaths=${welcome}/os-release:/etc/os-release
+Environment=XDG_DATA_DIRS=${welcome}:/usr/local/share:/usr/share
+EOF
