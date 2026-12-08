@@ -36,9 +36,6 @@ tiers:
       # mtp-probe for the libmtp udev rules (phones, players).
       - libmtp-runtime
       - profile-sync-daemon
-      - terminator
-      # Terminator notification plugins need it.
-      - gir1.2-notify-0.7
       # System summary. armbian-bsp-cli shows the Armbian penguin in it.
       - fastfetch
       # APT frontend with parallel downloads. Rust build from armbian/external:
