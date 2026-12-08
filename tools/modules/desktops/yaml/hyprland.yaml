@@ -119,6 +119,8 @@ tiers:
       - glmark2-es2-wayland
       - glmark2-x11
       - glmark2-es2-x11
+      - code
+      - thunderbird
   full:
     # The Omarchy base set (upstream install/omarchy-base.packages, Debian
     # names from the armbian-hyprland-shell deps.map) and the tools that the

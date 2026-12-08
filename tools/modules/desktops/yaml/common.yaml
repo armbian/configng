@@ -100,6 +100,7 @@ tiers:
       - vlc                  # media player
       - file-roller          # archive manager
       - armbian-imager       # SD-card image flasher (from apt.armbian.com)
+      - code                 # VS Code (from apt.armbian.com)
       - cups-pk-helper       # polkit bridge — lets GNOME/KDE printer panels
                              # unlock cups config without sudo. Other DEs
                              # get this transitively via system-config-printer.
@@ -142,6 +143,17 @@ tiers:
       # WWAN modems in laptops and LTE modules on boards.
       - modemmanager
       - usb-modeswitch
+      # Mail.
+      - thunderbird
+      # Tools that coding agents call. gh: not on forky armhf.
+      - git
+      - gh
+      - ripgrep
+      - fd-find
+      - fzf
+      - jq
+      - python3-venv
+      - pipx
 
   full:
     packages:
@@ -152,9 +164,7 @@ tiers:
       - libreoffice-gtk3
       - gimp
       - inkscape
-      - thunderbird
       - audacity
-      - code                  # vscode (from apt.armbian.com)
 
 # Browser substitution table for the literal `browser` token in any
 # tier. The parser replaces `browser` with the right package per
@@ -381,38 +391,7 @@ tier_overrides:
     # and arm64 — strip it on every other arch. Arch-wide so the
     # exclusion applies across all releases.
     # Intel VA-API video decode: amd64 only.
-    architectures:
-      amd64:
-        packages: [intel-media-va-driver, i965-va-driver, libmfx-gen1.2]
-      armhf:
-        packages_remove: [armbian-imager]
-      riscv64:
-        packages_remove: [armbian-imager]
-      loong64:
-        packages_remove: [armbian-imager]
-    releases:
-      bookworm:
-        # loupe is GNOME 46+; bookworm shipped with GNOME 43 era and
-        # has no loupe package on any arch.
-        architectures:
-          amd64:  { packages_remove: [loupe] }
-          arm64:  { packages_remove: [loupe] }
-          armhf:  { packages_remove: [loupe] }
-      jammy:
-        # loupe was introduced with GNOME 44/45; Ubuntu 22.04 (jammy)
-        # shipped GNOME 42 and has no loupe package on any arch.
-        # mesa-vulkan-drivers is not built for jammy/riscv64 (transient
-        # archive hole, Ubuntu 22.04 riscv64 port; noble+ ship it).
-        architectures:
-          amd64:    { packages_remove: &jammy_mid_rm [loupe] }
-          arm64:    { packages_remove: *jammy_mid_rm }
-          armhf:    { packages_remove: *jammy_mid_rm }
-          riscv64:  { packages_remove: [loupe, mesa-vulkan-drivers] }
-      resolute:
-        # loupe/armhf still missing — no GNOME armhf build.
-        architectures:
-          armhf:  { packages_remove: [loupe] }
-  full:
+    #
     # `code` (Microsoft VSCode) is published on apt.armbian.com for
     # amd64/arm64/armhf only (no riscv64 upstream build).
     #   - riscv64: no binary at all → strip arch-wide.
@@ -430,72 +409,75 @@ tier_overrides:
     #              (bookworm, jammy) still work, but we don't
     #              currently test armhf on those, so arch-wide is
     #              simpler than a per-release allow-list.
+    # No VS Code build for loong64.
     #
     # discord: mirrored on apt.armbian.com for amd64 only. No sid build.
-    # Coding agents: Claude Code, the Claude app, Codex, OpenCode (Z.ai
-    # and other providers) and Pi. armbian/external builds them for amd64
-    # and arm64, on every release except jammy. Keep both lists the same.
+    # opencode: coding agent, any model provider. Built for amd64 and
+    # arm64, on every release except jammy.
     architectures:
       amd64:
-        packages: [discord, claude-code, claude-desktop, codex, opencode, pi-coding-agent]
+        packages: [intel-media-va-driver, i965-va-driver, libmfx-gen1.2, discord, opencode]
       arm64:
-        packages: &coding_agents [claude-code, claude-desktop, codex, opencode, pi-coding-agent]
-      riscv64:
-        packages_remove: [code]
+        packages: [opencode]
       armhf:
-        packages_remove: [code]
-      # No VS Code build for loong64.
+        packages_remove: [armbian-imager, code]
+      riscv64:
+        packages_remove: [armbian-imager, code]
       loong64:
-        packages_remove: [code]
+        packages_remove: [armbian-imager, code]
     releases:
+      # thunderbird: no build on armhf (all releases) and on noble and
+      # resolute riscv64. Ubuntu's amd64/arm64 thunderbird .deb is a
+      # snap-shim wrapper; apt.armbian.com hosts a real .deb that wins.
       bookworm:
-        # thunderbird is missing on bookworm/armhf.
+        # loupe is GNOME 46+; bookworm shipped with GNOME 43 era and
+        # has no loupe package on any arch.
         architectures:
-          armhf:  { packages_remove: [thunderbird] }
+          amd64:  { packages_remove: [loupe] }
+          arm64:  { packages_remove: [loupe] }
+          armhf:  { packages_remove: [loupe, thunderbird] }
       trixie:
-        # thunderbird is missing on trixie/armhf.
         architectures:
           armhf:  { packages_remove: [thunderbird] }
       noble:
-        # Ubuntu's thunderbird .deb on amd64/arm64 is a snap-shim
-        # wrapper, but apt.armbian.com hosts a real thunderbird .deb
-        # for those arches that wins by version. armhf and riscv64
-        # have no upstream Ubuntu deb at all and we don't (yet) ship
-        # them via apt.armbian.com — strip on those arches only.
         architectures:
           armhf:    { packages_remove: [thunderbird] }
           riscv64:  { packages_remove: [thunderbird] }
       jammy:
-        # libreoffice + libreoffice-gtk3 were never built for
-        # jammy/riscv64 — Ubuntu 22.04's riscv64 port in
-        # ports.ubuntu.com/ubuntu-ports/dists/jammy/ has no
-        # libreoffice package in any component (main / universe /
-        # restricted / multiverse). Other jammy arches (amd64, arm64,
-        # armhf) ship it fine. noble/resolute riscv64 also ship it —
-        # this is a jammy-only hole. Strip on jammy/riscv64 so the
-        # full-tier install doesn't fail with 'E: Unable to locate
-        # package libreoffice'.
-        # No coding agents: armbian/external does not build for jammy.
+        # loupe was introduced with GNOME 44/45; Ubuntu 22.04 (jammy)
+        # shipped GNOME 42 and has no loupe package on any arch.
+        # mesa-vulkan-drivers is not built for jammy/riscv64 (transient
+        # archive hole, Ubuntu 22.04 riscv64 port; noble+ ship it).
+        # No opencode: armbian/external does not build for jammy.
         architectures:
-          amd64:    { packages_remove: *coding_agents }
-          arm64:    { packages_remove: *coding_agents }
-          armhf:    { packages_remove: [thunderbird] }
-          riscv64:  { packages_remove: [thunderbird, libreoffice, libreoffice-gtk3] }
+          amd64:    { packages_remove: &jammy_mid_rm [loupe, opencode] }
+          arm64:    { packages_remove: *jammy_mid_rm }
+          armhf:    { packages_remove: [loupe, thunderbird] }
+          riscv64:  { packages_remove: [loupe, mesa-vulkan-drivers, thunderbird] }
       resolute:
+        # loupe/armhf still missing — no GNOME armhf build.
         architectures:
-          armhf:    { packages_remove: [thunderbird] }
+          armhf:    { packages_remove: [loupe, thunderbird] }
           riscv64:  { packages_remove: [thunderbird] }
       forky:
-        # thunderbird is missing on forky/armhf — carry the trixie gap
-        # forward; other arches are fine.
+        # gh: not in Debian forky, and apt.armbian.com has no armhf build.
         architectures:
-          armhf:    { packages_remove: [thunderbird] }
+          armhf:    { packages_remove: [thunderbird, gh] }
       sid:
-        # thunderbird is missing on sid/armhf — same gap as trixie/forky.
         # `code` is not tracked for sid in apt.armbian.com (Debian unstable;
         # vendor debs may break) — strip on amd64/arm64 here. armhf and
-        # riscv64 already get `code` stripped arch-wide above.
+        # riscv64 already get `code` stripped arch-wide above. No discord
+        # sid build.
         architectures:
-          amd64:    { packages_remove: [code, discord] }
-          arm64:    { packages_remove: [code] }
-          armhf:    { packages_remove: [thunderbird] }
+          amd64:  { packages_remove: [code, discord] }
+          arm64:  { packages_remove: [code] }
+          armhf:  { packages_remove: [thunderbird] }
+  full:
+    # Coding agents and AI apps install from the app store, not from a tier.
+    releases:
+      jammy:
+        # libreoffice + libreoffice-gtk3 were never built for
+        # jammy/riscv64 — Ubuntu 22.04's riscv64 port has no libreoffice
+        # package in any component. noble/resolute riscv64 ship it.
+        architectures:
+          riscv64:  { packages_remove: [libreoffice, libreoffice-gtk3] }

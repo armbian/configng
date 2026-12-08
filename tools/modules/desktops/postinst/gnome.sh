@@ -41,7 +41,7 @@ for app in armbian-imager.desktop "Armbian Imager.desktop"; do
 		favorites="${favorites}, '${app}'"
 	fi
 done
-# Full tier apps. VS Code: the new file name, else the old one.
+# VS Code (mid tier): the new file name, else the old one.
 for app in com.microsoft.VSCode.desktop code.desktop; do
 	if [ -f "/usr/share/applications/${app}" ]; then
 		favorites="${favorites}, '${app}'"
