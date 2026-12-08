@@ -21,18 +21,6 @@ The browser shipped at mid and full tiers is chosen automatically: `chromium` on
 - Sets up Profile Sync Daemon (psd) to keep browser profiles in RAM, reducing flash media wear.
 - Removes a small set of unwanted extras pulled in by some meta-packages (e.g. Ubuntu's `apport` crash reporter, snap-related stubs).
 
-**Packages from Armbian**
-
-Armbian builds some desktop packages in [armbian/external](https://github.com/armbian/external). Every desktop installs these packages. Each link opens the package definition, with its releases and architectures.
-
-| Tier | Packages |
-|---|---|
-| Minimal | [`armbian-firstrun-gui`](https://github.com/armbian/external/blob/main/build/armbian-firstrun-gui.yaml), [`armbian-netbird`](https://github.com/armbian/external/blob/main/build/armbian-netbird.yaml), [`fastfetch`](https://github.com/armbian/external/blob/main/build/fastfetch.yaml), [`nala`](https://github.com/armbian/external/blob/main/build/nala.yaml), [`network-manager-config-connectivity-armbian`](https://github.com/armbian/external/blob/main/build/network-manager-config-connectivity-armbian.yaml), [`profile-sync-daemon`](https://github.com/armbian/external/blob/main/build/profile-sync-daemon.yaml), [`software-properties-gtk`](https://github.com/armbian/external/blob/main/build/software-properties.yaml), [`update-manager`](https://github.com/armbian/external/blob/main/build/update-manager.yaml) |
-| Mid | [`armbian-imager`](https://github.com/armbian/external/blob/main/mirror/armbian-imager.yaml), [`google-chrome-stable`](https://github.com/armbian/external/blob/main/mirror/google-chrome.yaml) (amd64), `chromium` (Ubuntu: [`noble`](https://github.com/armbian/external/blob/main/mirror/chromium-noble.yaml), [`resolute`](https://github.com/armbian/external/blob/main/mirror/chromium-resolute.yaml)), Mesa [`libgl1-mesa-dri`](https://github.com/armbian/external/blob/main/build/mesa.yaml), [`libglx-mesa0`](https://github.com/armbian/external/blob/main/build/mesa.yaml), [`mesa-vulkan-drivers`](https://github.com/armbian/external/blob/main/build/mesa.yaml) |
-| Full | [`claude-code`](https://github.com/armbian/external/blob/main/mirror/claude-code.yaml), [`claude-desktop`](https://github.com/armbian/external/blob/main/mirror/claude-desktop.yaml), [`code`](https://github.com/armbian/external/blob/main/mirror/code.yaml), [`codex`](https://github.com/armbian/external/blob/main/build/codex.yaml), [`discord`](https://github.com/armbian/external/blob/main/mirror/discord.yaml), [`opencode`](https://github.com/armbian/external/blob/main/build/opencode.yaml), [`pi-coding-agent`](https://github.com/armbian/external/blob/main/build/pi-coding-agent.yaml), `thunderbird` (Ubuntu: [`noble`](https://github.com/armbian/external/blob/main/mirror/thunderbird-noble.yaml), [`resolute`](https://github.com/armbian/external/blob/main/mirror/thunderbird-resolute.yaml)) |
-
-Some desktops add their own packages. Their **Packages** tab lists them.
-
 **Switching tiers after install**
 
 You don't need to reinstall to add or remove tier extras. The desktop menu offers "Change *desktop* to *tier*" entries for any tier other than the one currently installed. Behind the scenes:
