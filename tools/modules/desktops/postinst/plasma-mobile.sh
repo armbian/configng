@@ -231,3 +231,9 @@ if ! grep -qs '^homepage=' /etc/xdg/angelfishrc; then
 	kwriteconfig6 --file /etc/xdg/angelfishrc --group Browser --key newTabUrl https://www.armbian.com
 	kwriteconfig6 --file /etc/xdg/angelfishrc --group Browser --key searchBaseUrl "https://duckduckgo.com/?q="
 fi
+
+# Discover: Flathub has more apps for phones.
+if command -v flatpak > /dev/null; then
+	flatpak remote-add --system --if-not-exists flathub \
+		https://dl.flathub.org/repo/flathub.flatpakrepo 2> /dev/null
+fi

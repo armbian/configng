@@ -29,6 +29,21 @@ tiers:
       - kalk
       - koko
       - plasma-discover
+      # Phone basics: contacts, camera, music, documents, voice
+      # recorder, QR scanner, calendar, link to a PC.
+      - plasma-phonebook
+      - plasma-camera
+      - elisa
+      - okular-mobile
+      - krecorder
+      - qrca
+      - merkuro
+      - kdeconnect
+      # Location service for apps (maps, GPS).
+      - geoclue-2.0
+      # Discover installs Flathub apps: postinst adds the remote.
+      - flatpak
+      - plasma-discover-backend-flatpak
       - modemmanager
       - usb-modeswitch
       # Qt reads the SVG icons with this plugin. Without it, apps have no icons.
