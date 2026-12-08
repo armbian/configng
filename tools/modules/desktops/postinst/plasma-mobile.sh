@@ -104,8 +104,8 @@ for page in time wifi; do
 	mkdir -p "$dir/contents/ui"
 	cat > "$dir/metadata.json" <<- EOF
 	{
-	    "KPackageStructure": "KPackage/GenericQML",
-	    "KPlugin": { "Id": "${id}" }
+		"KPackageStructure": "KPackage/GenericQML",
+		"KPlugin": { "Id": "${id}" }
 	}
 	EOF
 	cat > "$dir/contents/ui/main.qml" <<- EOF
@@ -113,9 +113,9 @@ for page in time wifi; do
 	import org.kde.plasma.mobileinitialstart.initialstart
 
 	InitialStartModule {
-	    name: ""
-	    available: false
-	    contentItem: Item {}
+		name: ""
+		available: false
+		contentItem: Item {}
 	}
 	EOF
 done
