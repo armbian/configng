@@ -221,3 +221,12 @@ EOF
 if ! grep -qs '^colorScheme=' /etc/xdg/qmlkonsolerc; then
 	kwriteconfig6 --file /etc/xdg/qmlkonsolerc --group General --key colorScheme BreezeModified
 fi
+
+# Angelfish opens noai.duckduckgo.com, which shows an "AI turned off"
+# popup. Use the Armbian home page, like the other browsers, and the
+# plain DuckDuckGo search.
+if ! grep -qs '^homepage=' /etc/xdg/angelfishrc; then
+	kwriteconfig6 --file /etc/xdg/angelfishrc --group Browser --key homepage https://www.armbian.com
+	kwriteconfig6 --file /etc/xdg/angelfishrc --group Browser --key newTabUrl https://www.armbian.com
+	kwriteconfig6 --file /etc/xdg/angelfishrc --group Browser --key searchBaseUrl "https://duckduckgo.com/?q="
+fi
