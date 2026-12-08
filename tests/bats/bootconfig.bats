@@ -427,6 +427,12 @@ _extlinux_fixture() {
 	_install_rootfs_tran() { :; }
 	run install_write_bootloader mtd /dev/mtdblock0 "$TMP" "$dir" mtdblock0
 	[ "$output" = "args=5:$dir/spi.bin" ]
+	# A clone names the target transport: it wins over the running /boot.
+	_install_rootfs_tran() { echo mmc; }
+	INSTALL_TARGET_TRAN=sata run install_write_bootloader mtd /dev/mtdblock0 "$TMP" "$dir" mtdblock0
+	[ "$output" = "args=5:$dir/spi-sata.bin" ]
+	INSTALL_TARGET_TRAN=nvme run install_write_bootloader mtd /dev/mtdblock0 "$TMP" "$dir" mtdblock0
+	[ "$output" = "args=5:$dir/spi.bin" ]
 	# A declared image missing from the package fails before the writer runs.
 	rm "$dir/spi-sata.bin"
 	_install_rootfs_tran() { echo sata; }

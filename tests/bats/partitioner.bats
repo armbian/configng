@@ -654,3 +654,171 @@ _boot_mocks() {
 	run partitioner_boot_elsewhere nvme0n1
 	[ "$status" -eq 2 ]
 }
+
+@test "clone boot: a self-contained mode means the clone starts" {
+	partitioner_modes_for() { echo "uefi"; }
+	[ "$(partitioner_clone_boot "" sda)" = yes ]
+	partitioner_modes_for() { echo "emmc sd"; }
+	[ "$(partitioner_clone_boot mmc mmcblk1)" = yes ]
+	partitioner_modes_for() { echo "spi standalone sd"; }
+	[ "$(partitioner_clone_boot nvme nvme0n1)" = yes ]
+	partitioner_modes_for() { echo "native sd"; }
+	[ "$(partitioner_clone_boot usb sda)" = yes ]
+}
+
+@test "clone boot: SPI flash without u-boot needs the SPI write" {
+	partitioner_modes_for() { echo "mtd sd split-emmc"; }
+	[ "$(partitioner_clone_boot nvme nvme0n1)" = spi ]
+}
+
+@test "clone boot: boot on the current media, or no mode, means no" {
+	partitioner_modes_for() { echo "sd split-emmc"; }
+	[ "$(partitioner_clone_boot nvme nvme0n1)" = no ]
+	partitioner_modes_for() { echo "standalone sd"; }
+	[ "$(partitioner_clone_boot usb sda)" = no ]
+	partitioner_modes_for() { echo ""; }
+	[ "$(partitioner_clone_boot nvme nvme0n1)" = no ]
+}
+
+# A block device as clone target, and stubs up to the copy.
+_clone_setup() {
+	local d
+	for d in /dev/loop0 /dev/sda /dev/vda /dev/nvme0n1 /dev/mmcblk0; do [[ -b "$d" ]] && { dev="$d"; break; }; done
+	[[ -n "${dev:-}" ]] || skip "no block device to point --target at"
+	findmnt() { echo ext4; }
+	partitioner_clone_disk() { echo "${dev#/dev/}"; }
+	install_ufs_host_of() { return 1; }
+	partitioner_boot_elsewhere() { return 1; }
+	partitioner_target_role() { [[ "$1" == "$dev" ]] && echo "${ROLE:-nvme}"; }
+	install_run_clone() { echo copied >>"$BATS_TEST_TMPDIR/log"; }
+	partitioner_cli_flash() { echo "flash $* tran=${INSTALL_TARGET_TRAN:-}" >>"$BATS_TEST_TMPDIR/log"; }
+	install_mtd_holds() { return 1; }
+	: >"$BATS_TEST_TMPDIR/log"
+}
+
+@test "cli: clone to a target the board cannot start from is refused before any copy" {
+	local dev=""
+	_clone_setup
+	partitioner_modes_for() { echo "sd split-emmc"; }
+	run partitioner_cli_clone --target "$dev" --yes
+	[ "$status" -eq "$INSTALL_EX_USAGE" ]
+	[[ "$output" == *"cannot start from"* ]]
+	[ ! -s "$BATS_TEST_TMPDIR/log" ]
+}
+
+@test "cli: clone that needs SPI is refused without --spi" {
+	local dev=""
+	_clone_setup
+	partitioner_modes_for() { echo "mtd sd"; }
+	run partitioner_cli_clone --target "$dev" --yes
+	[ "$status" -eq "$INSTALL_EX_USAGE" ]
+	[[ "$output" == *"--spi"* ]]
+	[ ! -s "$BATS_TEST_TMPDIR/log" ]
+}
+
+@test "cli: clone --spi writes u-boot to SPI after the copy, stdout only percentages" {
+	local dev=""
+	_clone_setup
+	partitioner_modes_for() { echo "mtd sd"; }
+	install_run_clone() { echo copied >>"$BATS_TEST_TMPDIR/log"; echo 100; }
+	partitioner_cli_flash() { echo "Writing u-boot..."; echo "flash $* tran=${INSTALL_TARGET_TRAN:-}" >>"$BATS_TEST_TMPDIR/log"; }
+	partitioner_cli_clone --target "$dev" --spi --progress --yes >"$BATS_TEST_TMPDIR/out" 2>"$BATS_TEST_TMPDIR/err"
+	[ "$(cat "$BATS_TEST_TMPDIR/log")" = $'copied\nflash --target mtd --yes tran=nvme' ]
+	[ "$(cat "$BATS_TEST_TMPDIR/out")" = "100" ]
+	grep -q "Writing u-boot" "$BATS_TEST_TMPDIR/err"
+}
+
+@test "cli: a failed clone does not write SPI" {
+	local dev=""
+	_clone_setup
+	partitioner_modes_for() { echo "mtd sd"; }
+	install_run_clone() { return 7; }
+	run partitioner_cli_clone --target "$dev" --spi --yes
+	[ "$status" -eq 7 ]
+	[ ! -s "$BATS_TEST_TMPDIR/log" ]
+}
+
+@test "cli: clone where the board starts from the target needs no --spi" {
+	local dev=""
+	_clone_setup
+	partitioner_modes_for() { echo "emmc sd"; }
+	run partitioner_cli_clone --target "$dev" --yes
+	[ "$status" -eq 0 ]
+	[ "$(cat "$BATS_TEST_TMPDIR/log")" = copied ]
+}
+
+@test "cli: clone to SATA writes the SPI image for SATA" {
+	local dev=""
+	_clone_setup
+	partitioner_modes_for() { echo "mtd sd"; }
+	ROLE=sata partitioner_cli_clone --target "$dev" --spi --yes >/dev/null 2>&1
+	[ "$(cat "$BATS_TEST_TMPDIR/log")" = $'copied\nflash --target mtd --yes tran=sata' ]
+}
+
+@test "cli: clone resolves a /dev/disk/by-id link before the checks" {
+	local dev=""
+	_clone_setup
+	partitioner_modes_for() { [[ "$1" == nvme ]] && echo "emmc sd"; }
+	ln -s "$dev" "$BATS_TEST_TMPDIR/by-id-link"
+	run partitioner_cli_clone --target "$BATS_TEST_TMPDIR/by-id-link" --yes
+	[ "$status" -eq 0 ]
+	[ "$(cat "$BATS_TEST_TMPDIR/log")" = copied ]
+}
+
+@test "cli: clone --spi keeps a SPI flash that holds this u-boot already" {
+	local dev=""
+	_clone_setup
+	partitioner_modes_for() { echo "mtd sd"; }
+	install_mtd_holds() { return 0; }
+	run partitioner_cli_clone --target "$dev" --spi --yes
+	[ "$status" -eq 0 ]
+	[ "$(cat "$BATS_TEST_TMPDIR/log")" = copied ]
+	[[ "$output" == *"holds this u-boot already"* ]]
+}
+
+@test "cli: clone --spi to USB tells to try another USB port" {
+	local dev=""
+	_clone_setup
+	partitioner_modes_for() { echo "mtd sd"; }
+	ROLE=usb run partitioner_cli_clone --target "$dev" --spi --yes
+	[ "$status" -eq 0 ]
+	[[ "$output" == *"another USB port"* ]]
+	ROLE=nvme run partitioner_cli_clone --target "$dev" --spi --yes
+	[[ "$output" != *"another USB port"* ]]
+}
+
+@test "mtd holds: each u-boot file at the start of a partition, else no" {
+	local d="$BATS_TEST_TMPDIR/ub" spi="$BATS_TEST_TMPDIR/mtd"
+	mkdir -p "$d" "$spi"
+	head -c 4096 /dev/urandom >"$d/idbloader-spi.img"
+	head -c 8192 /dev/urandom >"$d/u-boot.itb"
+	{ cat "$d/idbloader-spi.img"; head -c 1000 /dev/zero; } >"$spi/mtd0"
+	head -c 4096 /dev/zero >"$spi/mtd1"
+	{ cat "$d/u-boot.itb"; head -c 1000 /dev/zero; } >"$spi/mtd2"
+	_install_mtd_devs() { printf '%s\n' "$spi/mtd0" "$spi/mtd1" "$spi/mtd2"; }
+	install_mtd_holds "$d"
+	# Another u-boot.itb: write.
+	head -c 8192 /dev/urandom >"$d/u-boot.itb"
+	run install_mtd_holds "$d"
+	[ "$status" -eq 1 ]
+	# The selected image only.
+	run install_mtd_holds "$d" "$d/idbloader-spi.img"
+	[ "$status" -eq 0 ]
+	# Nothing to compare: write.
+	run install_mtd_holds "$BATS_TEST_TMPDIR/none"
+	[ "$status" -eq 1 ]
+	_install_mtd_devs() { :; }
+	run install_mtd_holds "$d" "$d/idbloader-spi.img"
+	[ "$status" -eq 1 ]
+}
+
+@test "cli: clone --spi fails when the declared SPI image is missing" {
+	local dev=""
+	_clone_setup
+	partitioner_modes_for() { echo "mtd sd"; }
+	install_mtd_image() { return 1; }
+	install_mtd_holds() { echo holds >>"$BATS_TEST_TMPDIR/log"; return 0; }
+	run partitioner_cli_clone --target "$dev" --spi --yes
+	[ "$status" -eq "$INSTALL_EX_BOOTLOADER" ]
+	[ "$(cat "$BATS_TEST_TMPDIR/log")" = copied ]
+}
