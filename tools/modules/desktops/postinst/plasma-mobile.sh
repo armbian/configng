@@ -277,3 +277,9 @@ if command -v flatpak > /dev/null; then
 	flatpak remote-add --system --if-not-exists flathub \
 		https://dl.flathub.org/repo/flathub.flatpakrepo 2> /dev/null
 fi
+
+# Lock screen: the Armbian wallpaper, light or dark.
+cat > /etc/xdg/kscreenlockerrc << EOF
+[Greeter][Wallpaper][org.kde.image][General]
+Image=file://${package}/
+EOF
