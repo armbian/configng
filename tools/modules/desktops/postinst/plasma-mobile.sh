@@ -37,7 +37,7 @@ EOF
 
 # Welcome screen. It shows the Breeze "Next" images and NAME from
 # os-release ("Powered by"). Armbian keeps NAME from Debian or Ubuntu.
-# Give the welcome screen only its own images and os-release.
+# Give the welcome screen only its own images, pages and os-release.
 welcome=/usr/share/armbian/plasma-mobile
 for variant in "images:$light" "images_dark:$dark"; do
 	dir="$welcome/wallpapers/Next/contents/${variant%%:*}"
@@ -48,6 +48,30 @@ for variant in "images:$light" "images_dark:$dark"; do
 	done
 done
 sed 's/^NAME=.*/NAME="Armbian"/' /etc/os-release > "$welcome/os-release"
+
+# Armbian first login sets the time zone and the network. Hide these
+# welcome pages: a page here replaces the page with the same ID.
+for page in time wifi; do
+	id="org.kde.plasma.mobileinitialstart.${page}"
+	dir="$welcome/plasma/mobileinitialstart/${id}"
+	mkdir -p "$dir/contents/ui"
+	cat > "$dir/metadata.json" <<- EOF
+	{
+	    "KPackageStructure": "KPackage/GenericQML",
+	    "KPlugin": { "Id": "${id}" }
+	}
+	EOF
+	cat > "$dir/contents/ui/main.qml" <<- EOF
+	import QtQuick
+	import org.kde.plasma.mobileinitialstart.initialstart
+
+	InitialStartModule {
+	    name: ""
+	    available: false
+	    contentItem: Item {}
+	}
+	EOF
+done
 
 dropin='/etc/systemd/user/app-plasma\x2dmobile\x2dinitial\x2dstart@.service.d'
 mkdir -p "$dropin"
