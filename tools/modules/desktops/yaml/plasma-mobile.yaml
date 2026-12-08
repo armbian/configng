@@ -33,6 +33,13 @@ tiers:
       - usb-modeswitch
       # Qt reads the SVG icons with this plugin. Without it, apps have no icons.
       - qt6-svg-plugins
+      # Discover icons from Debian AppStream are JPEG XL: kimageformat6-plugins reads them.
+      - kimageformat6-plugins
+      # Noto Sans is the KDE font. Droid Sans Fallback has the dialer keys (＊ ＃ ＋).
+      - fonts-noto-core
+      - fonts-droid-fallback
+      # Pictures, Music and the other home folders: Photos fails without them.
+      - xdg-user-dirs
       # GPU runtime: common adds it only at mid.
       - libgl1-mesa-dri
       - mesa-vulkan-drivers
