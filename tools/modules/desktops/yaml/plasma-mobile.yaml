@@ -61,9 +61,6 @@ tiers:
       - libgl1-mesa-dri
       - mesa-vulkan-drivers
       - mesa-va-drivers
-    packages_remove:
-      # qmlkonsole is the touch terminal.
-      - terminator
 
 releases:
   forky:
