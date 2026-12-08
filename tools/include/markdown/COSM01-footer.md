@@ -17,10 +17,28 @@
 
 === "Packages"
 
-    COSMIC comes from the Pop!_OS archive. Armbian mirrors it in [armbian/external](https://github.com/armbian/external):
+    COSMIC comes from the Pop!_OS archive. Armbian mirrors it in armbian/external: [`cosmic-noble`](https://github.com/armbian/external/blob/main/mirror/cosmic-noble.yaml) and [`cosmic-resolute`](https://github.com/armbian/external/blob/main/mirror/cosmic-resolute.yaml). The desktop packages:
 
-    - Ubuntu noble: [`cosmic-noble`](https://github.com/armbian/external/blob/main/mirror/cosmic-noble.yaml)
-    - Ubuntu resolute: [`cosmic-resolute`](https://github.com/armbian/external/blob/main/mirror/cosmic-resolute.yaml)
+    - `cosmic-session`: session, pulls in the parts below
+    - `cosmic-comp`: compositor
+    - `cosmic-panel`: panel and dock
+    - `cosmic-applets`: panel applets
+    - `cosmic-app-library`: app library
+    - `cosmic-launcher`: launcher
+    - `cosmic-workspaces`: workspace overview
+    - `cosmic-bg`: wallpaper service
+    - `cosmic-notifications`: notifications
+    - `cosmic-osd`: on-screen display
+    - `cosmic-osk`: on-screen keyboard
+    - `cosmic-idle`: idle and screen lock
+    - `cosmic-settings`: settings app
+    - `cosmic-settings-daemon`: settings daemon
+    - `cosmic-randr`: display setup
+    - `cosmic-files`: file manager
+    - `cosmic-screenshot`: screenshots
+    - `cosmic-icons`: icon theme
+    - `cosmic-greeter`: login screen
+    - `xdg-desktop-portal-cosmic`: desktop portal
 
 === "Autologin"
 
