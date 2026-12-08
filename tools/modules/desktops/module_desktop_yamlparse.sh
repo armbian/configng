@@ -40,7 +40,7 @@ function module_desktop_yamlparse() {
 			echo ""
 			echo "Examples:"
 			echo "  module_desktop_yamlparse xfce"
-			echo "  module_desktop_yamlparse kde-neon arm64 noble"
+			echo "  module_desktop_yamlparse cutefish arm64 trixie"
 			echo "  module_desktop_yamlparse xfce arm64 trixie full"
 			return 0
 		;;

@@ -2,7 +2,7 @@ module_options+=(
 	["module_desktop_repo,author"]="@igorpecovnik"
 	["module_desktop_repo,feature"]="module_desktop_repo"
 	["module_desktop_repo,desc"]="Set up custom APT repository for desktop environments"
-	["module_desktop_repo,example"]="module_desktop_repo kde-neon"
+	["module_desktop_repo,example"]="module_desktop_repo cutefish"
 	["module_desktop_repo,status"]="Active"
 	["module_desktop_repo,arch"]="arm64 amd64 armhf riscv64"
 )
@@ -24,8 +24,8 @@ function module_desktop_repo() {
 			echo "Must be called after module_desktop_yamlparse to set repo variables."
 			echo ""
 			echo "Examples:"
-			echo "  module_desktop_yamlparse kde-neon"
-			echo "  module_desktop_repo kde-neon"
+			echo "  module_desktop_yamlparse cutefish"
+			echo "  module_desktop_repo cutefish"
 			return 0
 		;;
 		*)

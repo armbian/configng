@@ -666,60 +666,6 @@
                             "help": "KDE Plasma - feature-rich customizable desktop"
                         },
                         {
-                            "id": "KDEN00",
-                            "description": "KDE Neon",
-                            "short": "KDE Neon",
-                            "condition": "{ ! module_desktops installed && module_desktop_supported kde-neon; } || module_desktops status de=kde-neon",
-                            "sub": [
-                                {
-                                    "id": "KDEN01",
-                                    "description": "Install KDE Neon",
-                                    "short": "KDE Neon",
-                                    "command": [
-                                        "module_desktops install de=kde-neon tier=minimal"
-                                    ],
-                                    "status": "Stable",
-                                    "author": "@igorpecovnik",
-                                    "condition": "! module_desktops installed && module_desktop_supported kde-neon",
-                                    "help": "Install the KDE Neon desktop environment"
-                                },
-                                {
-                                    "id": "KDEN02",
-                                    "description": "Uninstall KDE Neon",
-                                    "command": [
-                                        "module_desktops remove de=kde-neon"
-                                    ],
-                                    "status": "Stable",
-                                    "author": "@igorpecovnik",
-                                    "condition": "module_desktops status de=kde-neon",
-                                    "help": "Uninstall the KDE Neon desktop environment"
-                                },
-                                {
-                                    "id": "KDEN03",
-                                    "description": "Enable autologin (KDE Neon)",
-                                    "command": [
-                                        "module_desktops auto de=kde-neon"
-                                    ],
-                                    "status": "Stable",
-                                    "author": "@igorpecovnik",
-                                    "condition": "module_desktops status de=kde-neon && ! module_desktops login de=kde-neon",
-                                    "help": "Enable automatic desktop login for KDE Neon"
-                                },
-                                {
-                                    "id": "KDEN04",
-                                    "description": "Disable autologin (KDE Neon)",
-                                    "command": [
-                                        "module_desktops manual de=kde-neon"
-                                    ],
-                                    "status": "Stable",
-                                    "author": "@igorpecovnik",
-                                    "condition": "module_desktops status de=kde-neon && module_desktops login de=kde-neon",
-                                    "help": "Disable automatic desktop login for KDE Neon"
-                                }
-                            ],
-                            "help": "KDE Neon - latest Plasma from KDE repos (Ubuntu only)"
-                        },
-                        {
                             "id": "BDGE00",
                             "description": "Budgie",
                             "short": "Budgie",
@@ -826,60 +772,6 @@
                                 }
                             ],
                             "help": "Deepin - DDE desktop environment"
-                        },
-                        {
-                            "id": "ENLT00",
-                            "description": "Enlightenment",
-                            "short": "Enlightenment",
-                            "condition": "{ ! module_desktops installed && module_desktop_supported enlightenment; } || module_desktops status de=enlightenment",
-                            "sub": [
-                                {
-                                    "id": "ENLT01",
-                                    "description": "Install Enlightenment",
-                                    "short": "Enlightenment",
-                                    "command": [
-                                        "module_desktops install de=enlightenment tier=minimal"
-                                    ],
-                                    "status": "Stable",
-                                    "author": "@igorpecovnik",
-                                    "condition": "! module_desktops installed && module_desktop_supported enlightenment",
-                                    "help": "Install Enlightenment (EFL-based) [community-supported, best-effort]."
-                                },
-                                {
-                                    "id": "ENLT02",
-                                    "description": "Uninstall Enlightenment",
-                                    "command": [
-                                        "module_desktops remove de=enlightenment"
-                                    ],
-                                    "status": "Stable",
-                                    "author": "@igorpecovnik",
-                                    "condition": "module_desktops status de=enlightenment",
-                                    "help": "Uninstall the Enlightenment desktop environment"
-                                },
-                                {
-                                    "id": "ENLT03",
-                                    "description": "Enable autologin (Enlightenment)",
-                                    "command": [
-                                        "module_desktops auto de=enlightenment"
-                                    ],
-                                    "status": "Stable",
-                                    "author": "@igorpecovnik",
-                                    "condition": "module_desktops status de=enlightenment && ! module_desktops login de=enlightenment",
-                                    "help": "Enable automatic desktop login for Enlightenment"
-                                },
-                                {
-                                    "id": "ENLT04",
-                                    "description": "Disable autologin (Enlightenment)",
-                                    "command": [
-                                        "module_desktops manual de=enlightenment"
-                                    ],
-                                    "status": "Stable",
-                                    "author": "@igorpecovnik",
-                                    "condition": "module_desktops status de=enlightenment && module_desktops login de=enlightenment",
-                                    "help": "Disable automatic desktop login for Enlightenment"
-                                }
-                            ],
-                            "help": "Enlightenment - EFL-based desktop"
                         },
                         {
                             "id": "HYPR00",

@@ -47,7 +47,7 @@ tiers:
 # The 2026-09 desktop audit (which checks packages.debian.org /
 # packages.ubuntu.com only) now shows those same core DDE packages are
 # ALSO absent for amd64 on bookworm, trixie, and noble — the only arch
-# this file ever offered. Unlike kde-neon.yaml/bianbu.yaml, this file
+# this file ever offered. Unlike cutefish.yaml/bianbu.yaml, this file
 # declares no `repo:` block, so DDE packages here really do have to
 # come from the plain distro archive, and they don't exist there on
 # any (release, arch) this YAML lists. There is currently no
@@ -56,11 +56,11 @@ tiers:
 # Stripping just the missing packages via packages_remove would "fix"
 # the apt failure but leave lightdm booting into a session with no
 # window manager or shell at all — same reasoning as the arm64 gap
-# above, worse than not offering the combination. Following
-# kde-neon.yaml's precedent for the same situation, disable every
+# above, worse than not offering the combination. Disable every
 # release below instead of shipping a broken install. Re-enable (with
 # an amd64/arm64 entry as appropriate) once DDE packages are available
 # again — most plausibly by adding a `repo:` block that points at a
-# real Deepin package repository, the way kde-neon points at KDE's.
+# real Deepin package repository, the way cutefish.yaml points at
+# the Cutefish one.
 releases: {}
 

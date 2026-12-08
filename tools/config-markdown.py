@@ -232,7 +232,7 @@ DESKTOPS_INTRO = {
 
 
 def _desktop_key(item):
-    """The de=<name> of a desktop action. KDE Plasma and KDE Neon share an id prefix."""
+    """The de=<name> of a desktop action. The id prefix does not always name the desktop."""
     cmd = item.get('command')
     cmd = (cmd[0] if isinstance(cmd, list) else cmd) or ''
     m = re.search(r'\bde=([A-Za-z0-9_-]+)', cmd)

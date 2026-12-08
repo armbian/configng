@@ -26,7 +26,7 @@ function module_desktop_supported() {
 			echo ""
 			echo "Examples:"
 			echo "  module_desktop_supported xfce              # check on current host"
-			echo "  module_desktop_supported kde-neon arm64 noble  # check specific arch/release"
+			echo "  module_desktop_supported cutefish arm64 trixie  # check specific arch/release"
 			return 0
 		;;
 		*)
