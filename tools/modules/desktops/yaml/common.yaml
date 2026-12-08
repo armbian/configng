@@ -104,6 +104,7 @@ tiers:
       - file-roller          # archive manager
       - transmission-gtk     # torrent client
       - armbian-imager       # SD-card image flasher (from apt.armbian.com)
+      - code                 # VS Code (from apt.armbian.com)
       - cups-pk-helper       # polkit bridge — lets GNOME/KDE printer panels
                              # unlock cups config without sudo. Other DEs
                              # get this transitively via system-config-printer.
@@ -165,7 +166,6 @@ tiers:
       - inkscape
       - thunderbird
       - audacity
-      - code                  # vscode (from apt.armbian.com)
 
 # Browser substitution table for the literal `browser` token in any
 # tier. The parser replaces `browser` with the right package per
@@ -392,39 +392,7 @@ tier_overrides:
     # and arm64 — strip it on every other arch. Arch-wide so the
     # exclusion applies across all releases.
     # Intel VA-API video decode: amd64 only.
-    architectures:
-      amd64:
-        packages: [intel-media-va-driver, i965-va-driver, libmfx-gen1.2]
-      armhf:
-        packages_remove: [armbian-imager]
-      riscv64:
-        packages_remove: [armbian-imager]
-      loong64:
-        packages_remove: [armbian-imager]
-    releases:
-      bookworm:
-        # loupe is GNOME 46+; bookworm shipped with GNOME 43 era and
-        # has no loupe package on any arch.
-        architectures:
-          amd64:  { packages_remove: [loupe] }
-          arm64:  { packages_remove: [loupe] }
-          armhf:  { packages_remove: [loupe] }
-      jammy:
-        # loupe was introduced with GNOME 44/45; Ubuntu 22.04 (jammy)
-        # shipped GNOME 42 and has no loupe package on any arch.
-        # Jammy has one glmark2 package per API, with no X11 split.
-        # mesa-vulkan-drivers is not built for jammy/riscv64 (transient
-        # archive hole, Ubuntu 22.04 riscv64 port; noble+ ship it).
-        architectures:
-          amd64:    { packages: &jammy_glmark2 [glmark2, glmark2-es2], packages_remove: &jammy_mid_rm [loupe, glmark2-x11, glmark2-es2-x11] }
-          arm64:    { packages: *jammy_glmark2, packages_remove: *jammy_mid_rm }
-          armhf:    { packages: *jammy_glmark2, packages_remove: *jammy_mid_rm }
-          riscv64:  { packages: *jammy_glmark2, packages_remove: [loupe, glmark2-x11, glmark2-es2-x11, mesa-vulkan-drivers] }
-      resolute:
-        # loupe/armhf still missing — no GNOME armhf build.
-        architectures:
-          armhf:  { packages_remove: [loupe] }
-  full:
+    #
     # `code` (Microsoft VSCode) is published on apt.armbian.com for
     # amd64/arm64/armhf only (no riscv64 upstream build).
     #   - riscv64: no binary at all → strip arch-wide.
@@ -442,23 +410,62 @@ tier_overrides:
     #              (bookworm, jammy) still work, but we don't
     #              currently test armhf on those, so arch-wide is
     #              simpler than a per-release allow-list.
+    # No VS Code build for loong64.
     #
     # discord: mirrored on apt.armbian.com for amd64 only. No sid build.
-    # Coding agents: Claude Code, the Claude app, Codex, OpenCode (Z.ai
-    # and other providers) and Pi. armbian/external builds them for amd64
-    # and arm64, on every release except jammy. Keep both lists the same.
+    # opencode: coding agent, any model provider. Built for amd64 and
+    # arm64, on every release except jammy.
     architectures:
       amd64:
-        packages: [discord, claude-code, claude-desktop, codex, opencode, pi-coding-agent]
+        packages: [intel-media-va-driver, i965-va-driver, libmfx-gen1.2, discord, opencode]
       arm64:
-        packages: &coding_agents [claude-code, claude-desktop, codex, opencode, pi-coding-agent]
-      riscv64:
-        packages_remove: [code]
+        packages: [opencode]
       armhf:
-        packages_remove: [code]
-      # No VS Code build for loong64.
+        packages_remove: [armbian-imager, code]
+      riscv64:
+        packages_remove: [armbian-imager, code]
       loong64:
-        packages_remove: [code]
+        packages_remove: [armbian-imager, code]
+    releases:
+      bookworm:
+        # loupe is GNOME 46+; bookworm shipped with GNOME 43 era and
+        # has no loupe package on any arch.
+        architectures:
+          amd64:  { packages_remove: [loupe] }
+          arm64:  { packages_remove: [loupe] }
+          armhf:  { packages_remove: [loupe] }
+      jammy:
+        # loupe was introduced with GNOME 44/45; Ubuntu 22.04 (jammy)
+        # shipped GNOME 42 and has no loupe package on any arch.
+        # Jammy has one glmark2 package per API, with no X11 split.
+        # mesa-vulkan-drivers is not built for jammy/riscv64 (transient
+        # archive hole, Ubuntu 22.04 riscv64 port; noble+ ship it).
+        architectures:
+          amd64:    { packages: &jammy_glmark2 [glmark2, glmark2-es2], packages_remove: &jammy_mid_rm [loupe, glmark2-x11, glmark2-es2-x11, opencode] }
+          arm64:    { packages: *jammy_glmark2, packages_remove: *jammy_mid_rm }
+          armhf:    { packages: *jammy_glmark2, packages_remove: *jammy_mid_rm }
+          riscv64:  { packages: *jammy_glmark2, packages_remove: [loupe, glmark2-x11, glmark2-es2-x11, mesa-vulkan-drivers] }
+      resolute:
+        # loupe/armhf still missing — no GNOME armhf build.
+        architectures:
+          armhf:  { packages_remove: [loupe] }
+      sid:
+        # `code` is not tracked for sid in apt.armbian.com (Debian unstable;
+        # vendor debs may break) — strip on amd64/arm64 here. armhf and
+        # riscv64 already get `code` stripped arch-wide above. No discord
+        # sid build.
+        architectures:
+          amd64:  { packages_remove: [code, discord] }
+          arm64:  { packages_remove: [code] }
+  full:
+    # Coding agents: Claude Code, the Claude app, Codex and Pi. OpenCode
+    # is in mid. armbian/external builds them for amd64 and arm64, on
+    # every release except jammy. Keep both lists the same.
+    architectures:
+      amd64:
+        packages: [claude-code, claude-desktop, codex, pi-coding-agent]
+      arm64:
+        packages: &coding_agents [claude-code, claude-desktop, codex, pi-coding-agent]
     releases:
       bookworm:
         # thunderbird is missing on bookworm/armhf.
@@ -504,10 +511,5 @@ tier_overrides:
           armhf:    { packages_remove: [thunderbird] }
       sid:
         # thunderbird is missing on sid/armhf — same gap as trixie/forky.
-        # `code` is not tracked for sid in apt.armbian.com (Debian unstable;
-        # vendor debs may break) — strip on amd64/arm64 here. armhf and
-        # riscv64 already get `code` stripped arch-wide above.
         architectures:
-          amd64:    { packages_remove: [code, discord] }
-          arm64:    { packages_remove: [code] }
           armhf:    { packages_remove: [thunderbird] }
