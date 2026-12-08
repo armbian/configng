@@ -108,6 +108,14 @@ releases:
       - gimp
       - inkscape
       - thunderbird
+      - git
+      - gh
+      - ripgrep
+      - fd-find
+      - fzf
+      - jq
+      - python3-venv
+      - pipx
       - audacity
       - code
       - discord
