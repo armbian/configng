@@ -188,6 +188,9 @@ releases:
     packages:
       # The update notifier is a separate package on Ubuntu noble and later.
       - plasma-discover-notifier
+      # plasma.desktop, the autologin session. kde-plasma-desktop accepts
+      # plasma-session-x11 in its place, which has only plasmax11.desktop.
+      - plasma-session-wayland
       - polkitd
       - pkexec
       - libfido2-1
