@@ -302,7 +302,5 @@ if command -v flatpak > /dev/null; then
 fi
 
 # Lock screen: the Armbian wallpaper, light or dark.
-cat > /etc/xdg/kscreenlockerrc << EOF
-[Greeter][Wallpaper][org.kde.image][General]
-Image=file://${package}/
-EOF
+kwriteconfig6 --file /etc/xdg/kscreenlockerrc --group Greeter --group Wallpaper \
+	--group org.kde.image --group General --key Image "file://${package}/"
