@@ -13,6 +13,10 @@
 
 === "Packages"
 
+    Armbian definition:
+
+    - [`yaml/hyprland.yaml`](https://github.com/armbian/configng/blob/main/tools/modules/desktops/yaml/hyprland.yaml): packages by tier and release
+
     Armbian builds the desktop packages in [armbian/external](https://github.com/armbian/external):
 
     - [`armbian-hyprland-shell`](https://github.com/armbian/external/blob/main/build/armbian-hyprland-shell.yaml): the desktop shell

@@ -7,6 +7,13 @@
     - `/usr/share/xsessions/cinnamon.desktop`
     - `/usr/share/xsessions/cinnamon2d.desktop`
 
+=== "Packages"
+
+    Armbian definition:
+
+    - [`yaml/cinnamon.yaml`](https://github.com/armbian/configng/blob/main/tools/modules/desktops/yaml/cinnamon.yaml): packages by tier and release
+    - [`postinst/cinnamon.sh`](https://github.com/armbian/configng/blob/main/tools/modules/desktops/postinst/cinnamon.sh): setup after install
+
 === "Autologin"
 
     Autologin configuration is stored in:
