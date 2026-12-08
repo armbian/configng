@@ -39,6 +39,8 @@ tiers:
       - qrca
       - merkuro
       - kdeconnect
+      # Maps: OpenStreetMap, touch interface.
+      - marble-maps
       # Location service for apps (maps, GPS).
       - geoclue-2.0
       # Discover installs Flathub apps: postinst adds the remote.

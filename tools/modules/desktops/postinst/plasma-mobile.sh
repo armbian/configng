@@ -38,6 +38,26 @@ cat > "$updates/armbian-branding.js" <<- EOF
 		if (d.configKeys.indexOf("showFavoritesBarBackground") < 0) {
 			d.writeConfig("showFavoritesBarBackground", false);
 		}
+		// Start with the phone apps in the dock and on the first page.
+		// The home screen skips apps that are not installed.
+		var app = function (id) { return { type: "application", storageId: id + ".desktop" }; };
+		var favorites = d.readConfig("favorites");
+		if (!favorites || favorites == "[]" || favorites == "{}") {
+			d.writeConfig("favorites", JSON.stringify(["org.kde.plasma.dialer", "org.kde.spacebar",
+				"org.kde.angelfish", "org.kde.plasma.camera"].map(app)));
+		}
+		var pages = d.readConfig("pages");
+		if (!pages || pages == "[[]]" || pages == "{}") {
+			var first = ["org.kde.merkuro.calendar", "org.kde.koko", "org.kde.elisa", "org.kde.kclock",
+				"org.kde.kweather", "org.kde.marble.maps", "org.kde.phonebook", "org.kde.krecorder",
+				"org.kde.mobile.plasmasettings", "org.kde.discover", "org.kde.qmlkonsole", "org.kde.qrca"];
+			d.writeConfig("pages", JSON.stringify([first.map(function (id, i) {
+				var a = app(id);
+				a.row = Math.floor(i / 4);
+				a.column = i % 4;
+				return a;
+			})]));
+		}
 	});
 EOF
 
@@ -126,19 +146,39 @@ EOF
 cat > /etc/profile.d/armbian-plasma-mobile.sh << 'EOF'
 # Armbian: settings for the Plasma Mobile session only.
 if [ "$DESKTOP_SESSION" = "plasma-mobile" ]; then
-	# Armbian Config is a keyboard text menu: hide it on the touch
-	# screen. The home screen hides the apps in this list. The envmanager
-	# rewrites its own copy at every login, so keep ours in ~/.config:
-	# that one wins. Other desktops still show Armbian Config.
+	# Hide Armbian Config, a keyboard text menu, and Merkuro Contacts:
+	# Phonebook is the contacts app. The home screen hides the apps in
+	# this list. The envmanager rewrites its own copy at every login, so
+	# keep ours in ~/.config: that one wins. Other desktops show them.
 	if command -v kreadconfig6 > /dev/null; then
 		hide_file="$HOME/.config/applications-blacklistrc"
 		hide_mobile="$HOME/.config/plasma-mobile/applications-blacklistrc"
 		if [ -z "$(kreadconfig6 --file "$hide_file" --group Applications --key blacklist)" ]; then
 			[ -f "$hide_mobile" ] || PLASMA_PLATFORM=phone:handset QT_QPA_PLATFORM=offscreen plasma-mobile-envmanager --apply-settings > /dev/null 2>&1
 			hide_list=$(kreadconfig6 --file "$hide_mobile" --group Applications --key blacklist)
-			kwriteconfig6 --file "$hide_file" --group Applications --key blacklist "${hide_list:+$hide_list,}configng"
+			kwriteconfig6 --file "$hide_file" --group Applications --key blacklist "${hide_list:+$hide_list,}configng,org.kde.merkuro.contact"
 		fi
 		unset hide_file hide_mobile hide_list
+	fi
+	# Plain app names, as on other phones. Copy the launchers at every
+	# login, so package updates reach the copies. Translations stay.
+	if [ -n "$XDG_RUNTIME_DIR" ]; then
+		names_dir="$XDG_RUNTIME_DIR/armbian-plasma-mobile"
+		mkdir -p "$names_dir/applications"
+		for names_app in org.kde.spacebar:Messages org.kde.angelfish:Browser org.kde.elisa:Music \
+			org.kde.qrca:"QR Scanner" org.kde.phonebook:Contacts org.kde.okular.kirigami:Documents \
+			org.kde.marble.maps:Maps org.kde.merkuro.calendar:Calendar org.kde.merkuro.mail:Mail; do
+			names_src="/usr/share/applications/${names_app%%:*}.desktop"
+			[ -f "$names_src" ] || continue
+			# Only the main entry: keep the action names.
+			sed -e "/^\[Desktop Action/,\$!{s|^Name=.*|Name=${names_app#*:}|; /^Name\[en/d}" "$names_src" \
+				> "$names_dir/applications/${names_app%%:*}.desktop"
+		done
+		case ":${XDG_DATA_DIRS}:" in
+		*:"$names_dir":*) ;;
+		*) export XDG_DATA_DIRS="$names_dir:${XDG_DATA_DIRS:-/usr/local/share:/usr/share}" ;;
+		esac
+		unset names_dir names_app names_src
 	fi
 	# en_US shows a 12-hour clock. Outside the 12-hour countries, use
 	# en_GB for the time: English, 24-hour. A Plasma setting still wins.
