@@ -175,20 +175,25 @@ if [ "$DESKTOP_SESSION" = "plasma-mobile" ]; then
 	if [ -n "$XDG_RUNTIME_DIR" ]; then
 		names_dir="$XDG_RUNTIME_DIR/armbian-plasma-mobile"
 		mkdir -p "$names_dir/applications"
+		rm -f "$names_dir"/applications/*.desktop
 		for names_app in org.kde.spacebar:Messages org.kde.angelfish:Browser org.kde.elisa:Music \
 			org.kde.qrca:"QR Scanner" org.kde.phonebook:Contacts org.kde.okular.kirigami:Documents \
 			org.kde.marble.maps:Maps org.kde.merkuro.calendar:Calendar org.kde.merkuro.mail:Mail; do
 			names_src="/usr/share/applications/${names_app%%:*}.desktop"
 			[ -f "$names_src" ] || continue
+			# Hide the copy when the app is removed during the session.
+			names_try=
+			grep -q '^TryExec=' "$names_src" || names_try=$(sed -n 's/^Exec=\([^ ]*\).*/\1/p' "$names_src" | head -n 1)
 			# Only the main entry: keep the action names.
-			sed -e "/^\[Desktop Action/,\$!{s|^Name=.*|Name=${names_app#*:}|; /^Name\[en/d}" "$names_src" \
+			sed -e "/^\[Desktop Action/,\$!{s|^Name=.*|Name=${names_app#*:}|; /^Name\[en/d}" \
+				-e "${names_try:+/^\[Desktop Entry\]/a TryExec=$names_try}" "$names_src" \
 				> "$names_dir/applications/${names_app%%:*}.desktop"
 		done
 		case ":${XDG_DATA_DIRS}:" in
 		*:"$names_dir":*) ;;
 		*) export XDG_DATA_DIRS="$names_dir:${XDG_DATA_DIRS:-/usr/local/share:/usr/share}" ;;
 		esac
-		unset names_dir names_app names_src
+		unset names_dir names_app names_src names_try
 	fi
 	# en_US shows a 12-hour clock. Outside the 12-hour countries, use
 	# en_GB for the time: English, 24-hour. A Plasma setting still wins.
