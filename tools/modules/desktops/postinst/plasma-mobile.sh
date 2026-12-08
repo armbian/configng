@@ -163,7 +163,8 @@ if [ "$DESKTOP_SESSION" = "plasma-mobile" ]; then
 	if command -v kreadconfig6 > /dev/null; then
 		hide_file="${XDG_CONFIG_HOME:-$HOME/.config}/applications-blacklistrc"
 		hide_mobile="${XDG_CONFIG_HOME:-$HOME/.config}/plasma-mobile/applications-blacklistrc"
-		if [ -z "$(kreadconfig6 --file "$hide_file" --group Applications --key blacklist)" ]; then
+		# Write the list once: keep an empty list that the user sets.
+		if ! grep -qs '^blacklist=' "$hide_file"; then
 			[ -f "$hide_mobile" ] || PLASMA_PLATFORM=phone:handset QT_QPA_PLATFORM=offscreen plasma-mobile-envmanager --apply-settings > /dev/null 2>&1
 			hide_list=$(kreadconfig6 --file "$hide_mobile" --group Applications --key blacklist)
 			kwriteconfig6 --file "$hide_file" --group Applications --key blacklist "${hide_list:+$hide_list,}configng,org.kde.merkuro.contact"
@@ -224,6 +225,7 @@ weather=/usr/share/armbian/plasma-mobile/weather-location
 cat > "$weather" << 'EOF'
 #!/bin/bash
 # Add the time zone city to KWeather, once per user.
+[[ "$DESKTOP_SESSION" == "plasma-mobile" ]] || exit 0
 done_file="${XDG_STATE_HOME:-$HOME/.local/state}/armbian/weather-location"
 [[ -e "$done_file" ]] && exit 0
 # Mark it done only on success: a failed attempt runs again next time.
