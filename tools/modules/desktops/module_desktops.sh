@@ -794,6 +794,10 @@ function module_desktops() {
 					echo "Warning: armbian-plymouth-theme not installed (package not found in armbian repo)" >&2
 			fi
 
+			# Translations of the system language. Not at image build: the
+			# user picks the language at first login, which installs them.
+			[[ "$mode" != "build" ]] && _module_desktops_install_translations
+
 			# Save the install manifest for uninstall to consume.
 			# Don't truncate an existing manifest if this run added nothing
 			# new (e.g. a re-install of an already-installed DE at the
@@ -1506,6 +1510,43 @@ function module_desktops() {
 			${module_options["module_desktops,feature"]} help
 		;;
 	esac
+}
+
+# Install the translations of the system language. Ubuntu moves most of them
+# out of the program packages into language packs; Mozilla and LibreOffice
+# ship them in separate packages on Debian too. A failure only warns: the
+# desktop works in English.
+_module_desktops_install_translations() {
+	local f lang
+	f=$(readlink -f /etc/default/locale)
+	lang=$(sed -n 's/^LANG=//p' "$f" 2> /dev/null | tr -d '"' | tail -n 1)
+	lang=${lang%%[.@]*}
+	[[ -n "$lang" && "$lang" != C && "$lang" != POSIX && "$lang" != en_* ]] || return 0
+	local ll=${lang%%_*} region=${lang#*_} pkgs=() want=() p v
+	region=${region,,}
+	# Ubuntu: check-language-support lists the language packs, fonts and help.
+	if grep -qs '^ID=ubuntu' /etc/os-release; then
+		command -v check-language-support > /dev/null || pkg_install language-selector-common || true
+		command -v check-language-support > /dev/null &&
+			read -r -a pkgs <<< "$(check-language-support -l "$ll" 2> /dev/null)"
+	fi
+	# Programs with separate translations. Debian names them *-l10n-*, Ubuntu *-locale-*.
+	for p in libreoffice-core:libreoffice-l10n thunderbird:thunderbird-l10n thunderbird:thunderbird-locale \
+		firefox:firefox-l10n firefox:firefox-locale firefox-esr:firefox-esr-l10n :hunspell; do
+		[[ -z ${p%%:*} ]] || pkg_installed "${p%%:*}" || continue
+		pkgs+=("${p#*:}-$ll-$region" "${p#*:}-$ll")
+	done
+	# Keep the names that the repositories have: some have a region. Skip the
+	# Ubuntu snap packages: they install snapd.
+	for p in "${pkgs[@]}"; do
+		v=$(LC_ALL=C apt-cache policy "$p" 2> /dev/null | awk '/Candidate:/ { print $2 }')
+		[[ -n $v && $v != "(none)" && $v != *snap* && " ${want[*]} " != *" $p "* ]] && want+=("$p")
+	done
+	((${#want[@]})) || return 0
+	echo "Installing translations for ${lang}: ${want[*]}"
+	pkg_install -o Dpkg::Options::="--force-confdef" -o Dpkg::Options::="--force-confold" "${want[@]}" ||
+		echo "Warning: translations for ${lang} not installed" >&2
+	return 0
 }
 
 #
