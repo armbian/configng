@@ -15,6 +15,13 @@
 
     COSMIC Store installs apps from Flathub and from the apt repositories.
 
+=== "Packages"
+
+    COSMIC comes from the Pop!_OS archive. Armbian mirrors it in [armbian/external](https://github.com/armbian/external):
+
+    - Ubuntu noble: [`cosmic-noble`](https://github.com/armbian/external/blob/main/mirror/cosmic-noble.yaml)
+    - Ubuntu resolute: [`cosmic-resolute`](https://github.com/armbian/external/blob/main/mirror/cosmic-resolute.yaml)
+
 === "Autologin"
 
     Autologin configuration is stored in:
