@@ -1065,8 +1065,10 @@ partitioner_cli_clone() {
 	# saved u-boot settings on some boards.
 	if [[ "$rc" == 0 && "$boots" == spi ]]; then
 		local image=""
-		image="$(INSTALL_TARGET_TRAN="$role" install_mtd_image / "${DIR:-/usr/lib/u-boot}" 2>/dev/null)" || image=""
-		if install_mtd_holds "${DIR:-/usr/lib/u-boot}" "$image"; then
+		# A declared image that is missing fails: the generic files are not the right image.
+		if ! image="$(INSTALL_TARGET_TRAN="$role" install_mtd_image / "${DIR:-/usr/lib/u-boot}" 2>/dev/null)"; then
+			rc="$INSTALL_EX_BOOTLOADER"
+		elif install_mtd_holds "${DIR:-/usr/lib/u-boot}" "$image"; then
 			echo "The SPI flash holds this ${BOOTLOADER_NAME:-u-boot} already: not written." >&2
 		else
 			INSTALL_TARGET_TRAN="$role" partitioner_cli_flash --target mtd --yes >&2 || rc=$?

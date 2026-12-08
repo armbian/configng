@@ -811,3 +811,14 @@ _clone_setup() {
 	run install_mtd_holds "$d" "$d/idbloader-spi.img"
 	[ "$status" -eq 1 ]
 }
+
+@test "cli: clone --spi fails when the declared SPI image is missing" {
+	local dev=""
+	_clone_setup
+	partitioner_modes_for() { echo "mtd sd"; }
+	install_mtd_image() { return 1; }
+	install_mtd_holds() { echo holds >>"$BATS_TEST_TMPDIR/log"; return 0; }
+	run partitioner_cli_clone --target "$dev" --spi --yes
+	[ "$status" -eq "$INSTALL_EX_BOOTLOADER" ]
+	[ "$(cat "$BATS_TEST_TMPDIR/log")" = copied ]
+}
