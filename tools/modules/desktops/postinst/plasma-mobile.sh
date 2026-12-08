@@ -262,12 +262,21 @@ rm -f "$tmp"
 if [[ -f "$config" ]]; then
 	cp "$config" "$tmp" || exit 1
 fi
+# kwriteconfig6 returns 0 also when the save fails (full disk): read
+# each value back. On a mismatch the next login tries again.
+set_key() { # group... key value
+	local args=() key value
+	while (($# > 2)); do args+=(--group "$1"); shift; done
+	key=$1 value=$2
+	kwriteconfig6 --file "$tmp" "${args[@]}" --key "$key" -- "$value" &&
+		[[ "$(kreadconfig6 --file "$tmp" "${args[@]}" --key "$key")" == "$value" ]] ||
+		{ rm -f "$tmp"; exit 1; }
+}
 for key in "locationName:$city" "latitude:$lat" "longitude:$lon" "timezone:$tz" "index:0"; do
-	kwriteconfig6 --file "$tmp" --group WeatherLocations --group armbian \
-		--key "${key%%:*}" -- "${key#*:}" || { rm -f "$tmp"; exit 1; }
+	set_key WeatherLocations armbian "${key%%:*}" "${key#*:}"
 done
-kwriteconfig6 --file "$tmp" --group General --key temperatureUnits "$unit" || { rm -f "$tmp"; exit 1; }
-kwriteconfig6 --file "$tmp" --group General --key firstStartup false || { rm -f "$tmp"; exit 1; }
+set_key General temperatureUnits "$unit"
+set_key General firstStartup false
 mv -f "$tmp" "$config" || { rm -f "$tmp"; exit 1; }
 mark_done
 EOF
