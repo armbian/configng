@@ -13,11 +13,11 @@ ln -sf "$light" "$package/contents/images/3840x2160.jpg"
 ln -sf "$dark" "$package/contents/images_dark/3840x2160.jpg"
 cat > "$package/metadata.json" <<- EOF
 {
-    "KPlugin": {
-        "Authors": [ { "Name": "Dre0x" } ],
-        "Id": "Armbian",
-        "Name": "Armbian"
-    }
+	"KPlugin": {
+		"Authors": [ { "Name": "Dre0x" } ],
+		"Id": "Armbian",
+		"Name": "Armbian"
+	}
 }
 EOF
 
