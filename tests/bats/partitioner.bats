@@ -822,3 +822,68 @@ _clone_setup() {
 	[ "$status" -eq "$INSTALL_EX_BOOTLOADER" ]
 	[ "$(cat "$BATS_TEST_TMPDIR/log")" = copied ]
 }
+
+# A block device for --target, and stubs that let partitioner_cli_install reach the engine.
+_progress_setup() {
+	local d
+	for d in /dev/loop0 /dev/sda /dev/vda /dev/nvme0n1 /dev/mmcblk0; do [[ -b "$d" ]] && { dev="$d"; break; }; done
+	[[ -n "${dev:-}" ]] || skip "no block device to point --target at"
+	install_disk_in_use() { return 1; }
+	partitioner_ensure_fs_tool() { return 0; }
+	install_dualboot_needs_shrink() { return 1; }
+	install_run_dualboot() { printf '0\n50\n100\n'; }
+	install_run_scenario() { printf '0\n50\n100\n'; }
+	INSTALL_EXCLUDE="$BATS_TEST_TMPDIR/exclude"
+	: >"$INSTALL_EXCLUDE"
+}
+
+@test "cli: --progress puts only the percentages on stdout (dual-boot)" {
+	local dev=""
+	_progress_setup
+	partitioner_cli_install --target "$dev" --boot uefi-dualboot --fs ext4 --size 16 --progress --yes \
+		>"$BATS_TEST_TMPDIR/out" 2>"$BATS_TEST_TMPDIR/err"
+	[ "$(cat "$BATS_TEST_TMPDIR/out")" = $'0\n50\n100' ]
+	grep -q "alongside Windows" "$BATS_TEST_TMPDIR/err"
+	grep -qx "Done." "$BATS_TEST_TMPDIR/err"
+}
+
+@test "cli: --progress puts only the percentages on stdout (install)" {
+	local dev=""
+	_progress_setup
+	partitioner_cli_install --target "$dev" --boot uefi --fs ext4 --progress --yes \
+		>"$BATS_TEST_TMPDIR/out" 2>"$BATS_TEST_TMPDIR/err"
+	[ "$(cat "$BATS_TEST_TMPDIR/out")" = $'0\n50\n100' ]
+	grep -q "Installing Armbian to" "$BATS_TEST_TMPDIR/err"
+}
+
+@test "cli: without --progress the messages stay on stdout" {
+	local dev=""
+	_progress_setup
+	partitioner_cli_install --target "$dev" --boot uefi-dualboot --fs ext4 --size 16 --yes \
+		>"$BATS_TEST_TMPDIR/out" 2>"$BATS_TEST_TMPDIR/err"
+	grep -q "alongside Windows" "$BATS_TEST_TMPDIR/out"
+	grep -qx "Done." "$BATS_TEST_TMPDIR/out"
+	grep -qx "100" "$BATS_TEST_TMPDIR/out"
+}
+
+@test "cli: --progress with a failure: the error goes to stderr" {
+	local dev=""
+	_progress_setup
+	install_run_dualboot() { echo 10; return 7; }
+	local rc=0
+	partitioner_cli_install --target "$dev" --boot uefi-dualboot --fs ext4 --size 16 --progress --yes \
+		>"$BATS_TEST_TMPDIR/out" 2>"$BATS_TEST_TMPDIR/err" || rc=$?
+	[ "$rc" -eq 7 ]
+	[ "$(cat "$BATS_TEST_TMPDIR/out")" = "10" ]
+	grep -q "Failed (code 7)" "$BATS_TEST_TMPDIR/err"
+}
+
+@test "cli: --progress keeps package messages off stdout" {
+	local dev=""
+	_progress_setup
+	partitioner_ensure_fs_tool() { echo "Installing f2fs-tools ..."; }
+	partitioner_cli_install --target "$dev" --boot uefi --fs f2fs --progress --yes \
+		>"$BATS_TEST_TMPDIR/out" 2>"$BATS_TEST_TMPDIR/err"
+	[ "$(cat "$BATS_TEST_TMPDIR/out")" = $'0\n50\n100' ]
+	grep -q "Installing f2fs-tools" "$BATS_TEST_TMPDIR/err"
+}

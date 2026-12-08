@@ -1062,6 +1062,10 @@ install_grub_install() {
 		grub_cmd="grub-install --target=$arch_target --efi-directory=/boot/efi --bootloader-id=Armbian"
 		if [[ "$mode" == dualboot ]]; then
 			install_enable_os_prober "$rootfs"
+			# Ubuntu's grub-install also writes /EFI/BOOT/BOOTX64.EFI by default.
+			# Here that file belongs to Windows: keep it.
+			chroot "$rootfs" grub-install --help 2>/dev/null | grep -q -- --no-extra-removable \
+				&& grub_cmd+=" --no-extra-removable"
 		else
 			grub_cmd+=" --removable"
 		fi
@@ -1389,14 +1393,19 @@ install_shrink_windows() {
 	# Leave 16MiB slack past the shrunk fs, then round the end UP to a 1 MiB
 	# boundary so the partition created in the freed space starts aligned
 	# (a misaligned start makes parted warn and prompt, and hurts performance).
+	# The parted end is inclusive: end on the byte before the boundary.
 	new_end_b=$(( start_b + new_bytes + 16 * 1024 * 1024 ))
-	new_end_b=$(( (new_end_b + 1048575) / 1048576 * 1048576 ))
+	new_end_b=$(( (new_end_b + 1048575) / 1048576 * 1048576 - 1 ))
 	# parted refuses to shrink a partition non-interactively even with --script;
 	# ---pretend-input-tty answers its Yes/No prompts (data-loss, closest-location).
 	printf 'Yes\nYes\n' | parted ---pretend-input-tty "$disk" unit B resizepart "$pnum" "${new_end_b}B" >>"$INSTALL_LOG" 2>&1 \
 		|| { install_log ERR "shrink: resizepart $pnum to ${new_end_b}B failed"; return "$INSTALL_EX_PARTITION"; }
 	partprobe "$disk" >>"$INSTALL_LOG" 2>&1 || true
 	udevadm settle >>"$INSTALL_LOG" 2>&1 || true
+	# Grow NTFS into the slack. NTFS keeps a backup boot sector at the end of
+	# the volume; Windows and ntfsfix look for it at the end of the partition.
+	ntfsresize -f "$win" <<<'y' >>"$INSTALL_LOG" 2>&1 \
+		|| { install_log ERR "shrink: ntfsresize could not grow $win to its partition"; return "$INSTALL_EX_PARTITION"; }
 }
 
 install_create_free_partition() {

@@ -101,6 +101,12 @@ teardown() {
 	# The partition actually got smaller...
 	local after; after="$(blockdev --getsize64 "$win")"
 	[ "$after" -lt "$before" ]
+	# ...it ends just before a MiB boundary, so the next partition starts aligned...
+	local end; end="$(LC_ALL=C parted -sm "$LOOP" unit s print | awk -F: '$1 == 2 { sub(/s$/, "", $3); print $3 }')"
+	[ $(( (end + 1) % 2048 )) -eq 0 ]
+	# ...and NTFS fills it (to a whole cluster), so the backup boot sector is at the partition end.
+	ntfsfix -n "$win" | grep -q "alternate boot sector... OK"
+	[ "$(ntfsresize -f --info --no-progress-bar "$win" | awk '/Current volume size/ { print $4 }')" -gt $(( after - 4096 )) ]
 	# ...and there is now free space to carve into.
 	partprobe "$LOOP"; udevadm settle
 
@@ -198,4 +204,17 @@ teardown() {
 	[ $(( ${after##* } - ${after%% *} )) -gt 5000 ]
 	install_dualboot_needs_shrink "$LOOP" $((8 * 1024 * 1024 * 1024))
 	! install_dualboot_needs_shrink "$LOOP" $((4 * 1024 * 1024 * 1024))
+}
+
+@test "dualboot: the partition after a shrunk Windows starts on a MiB boundary" {
+	local win="${LOOP}p2"
+	install_shrink_windows "$LOOP" "$win" $((4 * 1024 * 1024 * 1024))
+	local span region parts root start
+	span="$(install_part_span "$LOOP" "$win")"
+	region="$(install_free_region_at "$LOOP" "${span##* }")"
+	parts="$(install_create_dualboot_parts "$LOOP" "${region%% *}" $(( ${region%% *} + 2048 )) ext4 0)"
+	root="$(awk '$1 == "root" {print $2}' <<<"$parts")"
+	[ -b "$root" ]
+	start="$(LC_ALL=C parted -sm "$LOOP" unit s print | awk -F: -v n="${root##*p}" '$1 == n { sub(/s$/, "", $2); print $2 }')"
+	[ $(( start % 2048 )) -eq 0 ]
 }
