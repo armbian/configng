@@ -35,6 +35,16 @@ cat > "$updates/armbian-branding.js" <<- EOF
 	});
 EOF
 
+# Terminal apps (Terminal=true, such as Armbian Config) open in
+# qmlkonsole. The KDE default is Konsole, which is not installed.
+if ! grep -qs '^TerminalApplication=' /etc/xdg/kdeglobals; then
+	cat >> /etc/xdg/kdeglobals <<- EOF
+	[General]
+	TerminalApplication=qmlkonsole
+	TerminalService=org.kde.qmlkonsole.desktop
+	EOF
+fi
+
 # Welcome screen. It shows the Breeze "Next" images and NAME from
 # os-release ("Powered by"). Armbian keeps NAME from Debian or Ubuntu.
 # Give the welcome screen only its own images, pages and os-release.
