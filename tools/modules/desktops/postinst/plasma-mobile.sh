@@ -57,12 +57,15 @@ kwriteconfig6 --file /etc/xdg/kdeglobals --group General --key TerminalService -
 # os-release ("Powered by"). Armbian keeps NAME from Debian or Ubuntu.
 # Give the welcome screen only its own images, pages and os-release.
 welcome=/usr/share/armbian/plasma-mobile
-for variant in "images:$light" "images_dark:$dark"; do
-	dir="$welcome/wallpapers/Next/contents/${variant%%:*}"
+# The welcome screen zooms its background: a sharp logo gets cut.
+# Use the blurred login wallpaper for the light and dark theme.
+blurred=/usr/share/backgrounds/armbian-lightdm/armbian03-Dre0x-Minum-dark-blurred-3840x2160.jpg
+for variant in images images_dark; do
+	dir="$welcome/wallpapers/Next/contents/${variant}"
 	mkdir -p "$dir"
 	# The welcome screen loads these names. Qt reads the JPEG content.
 	for size in 5120x2880 1440x2960; do
-		ln -sf "${variant#*:}" "$dir/$size.png"
+		ln -sf "$blurred" "$dir/$size.png"
 	done
 done
 sed 's/^NAME=.*/NAME="Armbian"/' /etc/os-release > "$welcome/os-release"
@@ -110,4 +113,24 @@ cat > "$dropin/armbian-branding.conf" <<- EOF
 [Service]
 BindReadOnlyPaths=${welcome}/os-release:/etc/os-release
 Environment=XDG_DATA_DIRS=${welcome}:/usr/local/share:/usr/share
+EOF
+
+# Armbian Config is a keyboard text menu: hide it on the touch screen.
+# Only the Plasma Mobile session reads this folder. Other desktops on
+# the same system still show Armbian Config.
+session=/usr/share/armbian/plasma-mobile-session
+mkdir -p "$session/applications"
+cat > "$session/applications/configng.desktop" <<- EOF
+[Desktop Entry]
+Type=Application
+Name=Armbian Config
+Hidden=true
+EOF
+cat > /etc/profile.d/armbian-plasma-mobile.sh <<- EOF
+# Armbian: data for the Plasma Mobile session only.
+# The session reads /etc/profile twice: add the folder once.
+case "\$DESKTOP_SESSION:\${XDG_DATA_DIRS}:" in
+plasma-mobile:${session}:* | plasma-mobile:*:${session}:*) ;;
+plasma-mobile:*) export XDG_DATA_DIRS="${session}:\${XDG_DATA_DIRS:-/usr/local/share:/usr/share}" ;;
+esac
 EOF
