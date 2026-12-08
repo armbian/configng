@@ -33,7 +33,8 @@ cat > "$updates/armbian-branding.js" <<- EOF
 			d.writeConfig("Image", "file://${package}/");
 		}
 		// The favourites bar background covers the logo on the wallpaper.
-		d.currentConfigGroup = ["General"];
+		// Folio keeps its settings in the "Folio" group.
+		d.currentConfigGroup = ["Folio"];
 		if (d.configKeys.indexOf("showFavoritesBarBackground") < 0) {
 			d.writeConfig("showFavoritesBarBackground", false);
 		}
@@ -125,12 +126,11 @@ EOF
 # the same system still show Armbian Config.
 session=/usr/share/armbian/plasma-mobile-session
 mkdir -p "$session/applications"
-cat > "$session/applications/configng.desktop" <<- EOF
-[Desktop Entry]
-Type=Application
-Name=Armbian Config
-Hidden=true
-EOF
+# KDE ignores Hidden=true here. Copy the entry and add NoDisplay=true.
+if [ -f /usr/share/applications/configng.desktop ]; then
+	sed -e '/^NoDisplay=/d' -e '/^\[Desktop Entry\]/a NoDisplay=true' \
+		/usr/share/applications/configng.desktop > "$session/applications/configng.desktop"
+fi
 cat > /etc/profile.d/armbian-plasma-mobile.sh <<- EOF
 # Armbian: data for the Plasma Mobile session only.
 # The session reads /etc/profile twice: add the folder once.
@@ -138,4 +138,52 @@ case "\$DESKTOP_SESSION:\${XDG_DATA_DIRS}:" in
 plasma-mobile:${session}:* | plasma-mobile:*:${session}:*) ;;
 plasma-mobile:*) export XDG_DATA_DIRS="${session}:\${XDG_DATA_DIRS:-/usr/local/share:/usr/share}" ;;
 esac
+EOF
+
+# Weather starts with the system location: the time zone that Armbian
+# first login sets. It runs once per user, at the first session start.
+weather=/usr/share/armbian/plasma-mobile/weather-location
+cat > "$weather" << 'EOF'
+#!/bin/bash
+# Add the time zone city to KWeather, once per user.
+done_file="${XDG_STATE_HOME:-$HOME/.local/state}/armbian/weather-location"
+[[ -e "$done_file" ]] && exit 0
+mkdir -p "${done_file%/*}" && touch "$done_file"
+
+config="${XDG_CONFIG_HOME:-$HOME/.config}/kweather/kweatherrc"
+grep -qs '^\[WeatherLocations\]' "$config" && exit 0
+
+tz=$(timedatectl show -p Timezone --value 2> /dev/null)
+[[ "$tz" == */* && "$tz" != Etc/* ]] || exit 0
+# zone.tab: "SI	+4603+01431	Europe/Ljubljana". ISO 6709 coordinates.
+coord=$(awk -F'\t' -v tz="$tz" '$3 == tz { print $2; exit }' \
+	/usr/share/zoneinfo/zone.tab /usr/share/zoneinfo/zone1970.tab 2> /dev/null)
+[[ -n "$coord" ]] || exit 0
+read -r lat lon < <(echo "$coord" | awk '{
+	n = match(substr($0, 2), /[+-]/)
+	a = substr($0, 1, n); o = substr($0, n + 1)
+	print deg(a, 2), deg(o, 3)
+}
+function deg(s, d,   v) {
+	v = substr(s, 2, d) + substr(s, d + 2, 2) / 60 + substr(s, d + 4, 2) / 3600
+	return (substr(s, 1, 1) == "-" ? -v : v)
+}')
+city="${tz##*/}"
+city="${city//_/ }"
+
+mkdir -p "${config%/*}"
+kwriteconfig6 --file "$config" --group General --key firstStartup false
+for key in "locationName:$city" "latitude:$lat" "longitude:$lon" "timezone:$tz" "index:0"; do
+	kwriteconfig6 --file "$config" --group WeatherLocations --group armbian \
+		--key "${key%%:*}" -- "${key#*:}"
+done
+EOF
+chmod 755 "$weather"
+cat > /etc/xdg/autostart/armbian-weather-location.desktop <<- EOF
+[Desktop Entry]
+Type=Application
+Name=Armbian weather location
+Exec=${weather}
+NoDisplay=true
+X-KDE-autostart-phase=2
 EOF
