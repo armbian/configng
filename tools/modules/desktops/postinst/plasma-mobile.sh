@@ -35,15 +35,23 @@ cat > "$updates/armbian-branding.js" <<- EOF
 	});
 EOF
 
-# Terminal apps (Terminal=true, such as Armbian Config) open in
-# qmlkonsole. The KDE default is Konsole, which is not installed.
-if ! grep -qs '^TerminalApplication=' /etc/xdg/kdeglobals; then
-	cat >> /etc/xdg/kdeglobals <<- EOF
-	[General]
-	TerminalApplication=qmlkonsole
-	TerminalService=org.kde.qmlkonsole.desktop
-	EOF
+# Terminal apps (Terminal=true, such as htop) open in qmlkonsole.
+# The KDE default is Konsole, which is not installed. KDE starts
+# "<terminal> -e sh -c ...", but qmlkonsole 26.08 takes the command
+# after -e as one argument. The wrapper joins the arguments.
+terminal=/usr/share/armbian/plasma-mobile/terminal
+mkdir -p "${terminal%/*}"
+cat > "$terminal" << 'EOF'
+#!/bin/bash
+if [[ "$1" == "-e" ]]; then
+	shift
+	exec qmlkonsole -e "$(printf '%q ' "$@")"
 fi
+exec qmlkonsole "$@"
+EOF
+chmod 755 "$terminal"
+kwriteconfig6 --file /etc/xdg/kdeglobals --group General --key TerminalApplication "$terminal"
+kwriteconfig6 --file /etc/xdg/kdeglobals --group General --key TerminalService --delete
 
 # Welcome screen. It shows the Breeze "Next" images and NAME from
 # os-release ("Powered by"). Armbian keeps NAME from Debian or Ubuntu.
