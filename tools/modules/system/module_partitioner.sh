@@ -1214,6 +1214,8 @@ partitioner_api_dualboot() {
 			(( tail_mib + shrink_mib - 18 > max_mib )) && max_mib=$(( tail_mib + shrink_mib - 18 ))
 		fi
 	fi
+	# The free-space probes above can start a udev probe: wait, then read the Linux file systems.
+	udevadm settle >/dev/null 2>&1 || true
 	local parts bytes fstypes
 	while IFS=$'\t' read -r parts bytes fstypes; do
 		[[ -n "$parts" ]] || continue
