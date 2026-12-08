@@ -25,7 +25,7 @@ teardown() {
 	for d in efi src dst; do
 		mountpoint -q "$BATS_TEST_TMPDIR/$d" 2>/dev/null && { fsfreeze -u "$BATS_TEST_TMPDIR/$d" 2>/dev/null; umount "$BATS_TEST_TMPDIR/$d"; }
 	done
-	for d in "${SRC:-}" "${DST:-}" "${SMALL:-}"; do [[ -n "$d" ]] && losetup -d "$d" 2>/dev/null; done
+	for d in "${SRC:-}" "${DST:-}" "${SMALL:-}" "${SMALL48:-}"; do [[ -n "$d" ]] && losetup -d "$d" 2>/dev/null; done
 	true
 }
 
@@ -83,6 +83,24 @@ _install_clone_mounts_for_test() {
 	[[ "$output" != *"not on the end"* ]]
 	partx -u "$DST" 2>/dev/null || true
 	mount -o ro "${DST}p2" "$BATS_TEST_TMPDIR/dst"
+	cmp "$BATS_TEST_TMPDIR/src/data" "$BATS_TEST_TMPDIR/dst/data"
+}
+
+@test "clone: GPT source to a smaller target, the table names the target size" {
+	_source gpt
+	install_clone_mounts() { _install_clone_mounts_for_test; }
+	# 48 MiB: the last partition of the 64 MiB source ends at 45 MiB.
+	truncate -s 48M "$BATS_TEST_TMPDIR/small48.img"
+	SMALL48="$(losetup -f --show -P "$BATS_TEST_TMPDIR/small48.img")"
+	local small="$SMALL48"
+	run install_run_clone "$SRC" "$small" 1 1
+	fsfreeze -u "$BATS_TEST_TMPDIR/src" 2>/dev/null || true
+	[ "$status" -eq 0 ]
+	[ "$(install_gpt_alt_lba "$small")" = "$(($(blockdev --getsz "$small") - 1))" ]
+	run sfdisk --verify "$small"
+	[ "$status" -eq 0 ]
+	partx -u "$small" 2>/dev/null || true
+	mount -o ro "${small}p2" "$BATS_TEST_TMPDIR/dst"
 	cmp "$BATS_TEST_TMPDIR/src/data" "$BATS_TEST_TMPDIR/dst/data"
 }
 

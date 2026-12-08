@@ -1061,11 +1061,21 @@ partitioner_cli_clone() {
 	fi
 	# After the copy: the bootloader to SPI, the image for the target's transport (a SATA
 	# image for SATA). stdout carries only the percentages.
+	# A SPI flash that holds this u-boot already is not written: the write erases the
+	# saved u-boot settings on some boards.
 	if [[ "$rc" == 0 && "$boots" == spi ]]; then
-		INSTALL_TARGET_TRAN="$role" partitioner_cli_flash --target mtd --yes >&2 || rc=$?
+		local image=""
+		image="$(INSTALL_TARGET_TRAN="$role" install_mtd_image / "${DIR:-/usr/lib/u-boot}" 2>/dev/null)" || image=""
+		if install_mtd_holds "${DIR:-/usr/lib/u-boot}" "$image"; then
+			echo "The SPI flash holds this ${BOOTLOADER_NAME:-u-boot} already: not written." >&2
+		else
+			INSTALL_TARGET_TRAN="$role" partitioner_cli_flash --target mtd --yes >&2 || rc=$?
+		fi
 	fi
 	if [[ "$rc" == 0 ]]; then
 		echo "Done. Power off, remove /dev/$root_disk, then start from $target." >&2
+		# U-Boot does not scan every USB port (often not the OTG port).
+		[[ "$boots" == spi && "$role" == usb ]] && echo "If it does not start, use another USB port." >&2
 	else
 		echo "Failed (code $rc). See ${INSTALL_LOG}." >&2
 	fi

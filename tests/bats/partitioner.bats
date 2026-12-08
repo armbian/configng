@@ -692,6 +692,7 @@ _clone_setup() {
 	partitioner_target_role() { [[ "$1" == "$dev" ]] && echo "${ROLE:-nvme}"; }
 	install_run_clone() { echo copied >>"$BATS_TEST_TMPDIR/log"; }
 	partitioner_cli_flash() { echo "flash $* tran=${INSTALL_TARGET_TRAN:-}" >>"$BATS_TEST_TMPDIR/log"; }
+	install_mtd_holds() { return 1; }
 	: >"$BATS_TEST_TMPDIR/log"
 }
 
@@ -762,4 +763,51 @@ _clone_setup() {
 	run partitioner_cli_clone --target "$BATS_TEST_TMPDIR/by-id-link" --yes
 	[ "$status" -eq 0 ]
 	[ "$(cat "$BATS_TEST_TMPDIR/log")" = copied ]
+}
+
+@test "cli: clone --spi keeps a SPI flash that holds this u-boot already" {
+	local dev=""
+	_clone_setup
+	partitioner_modes_for() { echo "mtd sd"; }
+	install_mtd_holds() { return 0; }
+	run partitioner_cli_clone --target "$dev" --spi --yes
+	[ "$status" -eq 0 ]
+	[ "$(cat "$BATS_TEST_TMPDIR/log")" = copied ]
+	[[ "$output" == *"holds this u-boot already"* ]]
+}
+
+@test "cli: clone --spi to USB tells to try another USB port" {
+	local dev=""
+	_clone_setup
+	partitioner_modes_for() { echo "mtd sd"; }
+	ROLE=usb run partitioner_cli_clone --target "$dev" --spi --yes
+	[ "$status" -eq 0 ]
+	[[ "$output" == *"another USB port"* ]]
+	ROLE=nvme run partitioner_cli_clone --target "$dev" --spi --yes
+	[[ "$output" != *"another USB port"* ]]
+}
+
+@test "mtd holds: each u-boot file at the start of a partition, else no" {
+	local d="$BATS_TEST_TMPDIR/ub" spi="$BATS_TEST_TMPDIR/mtd"
+	mkdir -p "$d" "$spi"
+	head -c 4096 /dev/urandom >"$d/idbloader-spi.img"
+	head -c 8192 /dev/urandom >"$d/u-boot.itb"
+	{ cat "$d/idbloader-spi.img"; head -c 1000 /dev/zero; } >"$spi/mtd0"
+	head -c 4096 /dev/zero >"$spi/mtd1"
+	{ cat "$d/u-boot.itb"; head -c 1000 /dev/zero; } >"$spi/mtd2"
+	_install_mtd_devs() { printf '%s\n' "$spi/mtd0" "$spi/mtd1" "$spi/mtd2"; }
+	install_mtd_holds "$d"
+	# Another u-boot.itb: write.
+	head -c 8192 /dev/urandom >"$d/u-boot.itb"
+	run install_mtd_holds "$d"
+	[ "$status" -eq 1 ]
+	# The selected image only.
+	run install_mtd_holds "$d" "$d/idbloader-spi.img"
+	[ "$status" -eq 0 ]
+	# Nothing to compare: write.
+	run install_mtd_holds "$BATS_TEST_TMPDIR/none"
+	[ "$status" -eq 1 ]
+	_install_mtd_devs() { :; }
+	run install_mtd_holds "$d" "$d/idbloader-spi.img"
+	[ "$status" -eq 1 ]
 }
