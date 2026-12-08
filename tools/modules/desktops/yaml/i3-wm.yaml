@@ -7,6 +7,9 @@ status: community
 tiers:
   minimal:
     packages:
+      # No terminal of its own: Terminator.
+      - terminator
+      - gir1.2-notify-0.7
       - i3
       - i3status
       - i3lock

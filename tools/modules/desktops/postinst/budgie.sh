@@ -66,10 +66,10 @@ toolkit-accessibility=false
 picture-uri='file:///usr/share/backgrounds/armbian-lightdm/armbian03-Dre0x-Minum-dark-blurred-3840x2160.jpg'
 
 [org/cinnamon/desktop/applications/terminal]
-exec='/usr/bin/terminator'
+exec='/usr/bin/gnome-terminal'
 
 [org/cinnamon/desktop/default-applications/terminal]
-exec='/usr/bin/terminator'
+exec='/usr/bin/gnome-terminal'
 
 [org/gnome/desktop/wm/preferences]
 button-layout='appmenu:minimize,maximize,close'

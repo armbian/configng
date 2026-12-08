@@ -84,10 +84,10 @@ primary-color='#456789'
 secondary-color='#FFFFFF'
 
 [org/cinnamon/desktop/applications/terminal]
-exec='/usr/bin/terminator'
+exec='/usr/bin/gnome-terminal'
 
 [org/cinnamon/desktop/default-applications/terminal]
-exec='/usr/bin/terminator'
+exec='/usr/bin/gnome-terminal'
 
 [org/cinnamon/desktop/interface]
 clock-show-date=true
@@ -144,11 +144,11 @@ switch-enabled=false
 tile-enabled=false
 unplug-enabled=false" >> $keys
 
-# Panel and menu launchers. The Cinnamon defaults name firefox and
-# gnome-terminal, which are not installed: the panel shows only Nemo.
-# Pin the file manager, the installed browsers and Terminator.
+# Panel and menu launchers. The Cinnamon defaults name firefox, which is
+# not installed. Pin the file manager, the installed browsers and the
+# terminal (gnome-terminal comes with cinnamon-core).
 apps=(nemo.desktop)
-for app in chromium.desktop chromium-browser.desktop google-chrome.desktop terminator.desktop; do
+for app in chromium.desktop chromium-browser.desktop google-chrome.desktop org.gnome.Terminal.desktop; do
 	[ -f "/usr/share/applications/${app}" ] && apps+=("${app}")
 done
 gwl=/usr/share/cinnamon/applets/grouped-window-list@cinnamon.org

@@ -119,6 +119,10 @@ releases:
       - papers
       - gnome-snapshot
     packages:
+      # No terminal of its own in this release: Terminator.
+      - terminator
+      # Terminator notification plugins need it.
+      - gir1.2-notify-0.7
       - evince
       - accountsservice
       - libu2f-udev
@@ -141,6 +145,10 @@ releases:
   noble:
     architectures: [arm64, amd64]
     packages:
+      # No terminal of its own in this release: Terminator.
+      - terminator
+      # Terminator notification plugins need it.
+      - gir1.2-notify-0.7
       - polkitd
       - pkexec
       - libu2f-udev
@@ -211,6 +219,10 @@ releases:
     # tile still has libgnome-bluetooth-3.0 to dlopen.
     architectures: [arm64, amd64]
     packages:
+      # No terminal of its own in this release: Terminator.
+      - terminator
+      # Terminator notification plugins need it.
+      - gir1.2-notify-0.7
       - polkitd
       - pkexec
       - libu2f-udev
