@@ -73,6 +73,19 @@ for page in time wifi; do
 	EOF
 done
 
+# The last welcome page shows the Armbian penguin, not Konqi.
+# Every armbian-bsp-cli package ships the penguin (packages/bsp/common).
+id=org.kde.plasma.mobileinitialstart.finished
+penguin=/usr/share/armbian/fastfetch/penguin.png
+if [ -f "$penguin" ] && [ -d "/usr/share/plasma/mobileinitialstart/${id}" ]; then
+	dir="$welcome/plasma/mobileinitialstart/${id}"
+	rm -rf "$dir"
+	mkdir -p "$welcome/plasma/mobileinitialstart"
+	cp -r "/usr/share/plasma/mobileinitialstart/${id}" "$dir"
+	sed -i "s|\"konqi-calling.png\"|\"file://${penguin}\"|" "$dir/contents/ui/main.qml"
+	rm -f "$dir/contents/ui/konqi-calling.png" "$dir/contents/ui/konqi-calling.png.license"
+fi
+
 dropin='/etc/systemd/user/app-plasma\x2dmobile\x2dinitial\x2dstart@.service.d'
 mkdir -p "$dropin"
 cat > "$dropin/armbian-branding.conf" <<- EOF

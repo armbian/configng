@@ -31,6 +31,8 @@ tiers:
       - plasma-discover
       - modemmanager
       - usb-modeswitch
+      # Qt reads the SVG icons with this plugin. Without it, apps have no icons.
+      - qt6-svg-plugins
       # GPU runtime: common adds it only at mid.
       - libgl1-mesa-dri
       - mesa-vulkan-drivers
