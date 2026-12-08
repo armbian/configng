@@ -132,13 +132,35 @@ if [ -f /usr/share/applications/configng.desktop ]; then
 		/usr/share/applications/configng.desktop > "$session/applications/configng.desktop"
 fi
 cat > /etc/profile.d/armbian-plasma-mobile.sh <<- EOF
-# Armbian: data for the Plasma Mobile session only.
-# The session reads /etc/profile twice: add the folder once.
-case "\$DESKTOP_SESSION:\${XDG_DATA_DIRS}:" in
-plasma-mobile:${session}:* | plasma-mobile:*:${session}:*) ;;
-plasma-mobile:*) export XDG_DATA_DIRS="${session}:\${XDG_DATA_DIRS:-/usr/local/share:/usr/share}" ;;
-esac
+# Armbian: settings for the Plasma Mobile session only.
+if [ "\$DESKTOP_SESSION" = "plasma-mobile" ]; then
+	# The session reads /etc/profile twice: add the folder once.
+	case ":\${XDG_DATA_DIRS}:" in
+	*:${session}:*) ;;
+	*) export XDG_DATA_DIRS="${session}:\${XDG_DATA_DIRS:-/usr/local/share:/usr/share}" ;;
+	esac
+	# en_US shows a 12-hour clock. Outside the 12-hour countries, use
+	# en_GB for the time: English, 24-hour. A Plasma setting still wins.
+	case "\${LANG}:\${LC_TIME}" in
+	en_US*:)
+		tz=\$(readlink /etc/localtime | sed 's|.*/zoneinfo/||')
+		country=\$(awk -F'\t' -v tz="\$tz" '\$3 == tz { print \$1; exit }' /usr/share/zoneinfo/zone.tab 2> /dev/null)
+		case "\$country" in
+		"" | US | CA | AU | NZ | IN | PH | PK | BD | EG | SA | MY | CO | LR) ;;
+		*) export LC_TIME=en_GB.UTF-8 ;;
+		esac
+		unset tz country
+		;;
+	esac
+fi
 EOF
+
+# The 24-hour time above needs this locale.
+if ! locale -a 2> /dev/null | grep -qi '^en_GB\.utf-\?8$'; then
+	sed -i 's/^# *\(en_GB.UTF-8 UTF-8\)/\1/' /etc/locale.gen
+	grep -q '^en_GB.UTF-8 UTF-8' /etc/locale.gen || echo "en_GB.UTF-8 UTF-8" >> /etc/locale.gen
+	locale-gen > /dev/null
+fi
 
 # Weather starts with the system location: the time zone that Armbian
 # first login sets. It runs once per user, at the first session start.
@@ -193,3 +215,9 @@ Exec=${weather}
 NoDisplay=true
 X-KDE-autostart-phase=2
 EOF
+
+# qmlkonsole 26.08 defaults to the "Breeze" color scheme, but it ships
+# only "BreezeModified". The terminal was black on white.
+if ! grep -qs '^colorScheme=' /etc/xdg/qmlkonsolerc; then
+	kwriteconfig6 --file /etc/xdg/qmlkonsolerc --group General --key colorScheme BreezeModified
+fi
