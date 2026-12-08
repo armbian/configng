@@ -242,7 +242,8 @@ case "${country%%,*}" in
 	US | LR | BS | BZ | KY | PW | FM | MH) unit=Fahrenheit ;;
 	*) unit=Celsius ;;
 esac
-read -r lat lon < <(echo "$coord" | awk '{
+# KWeather reads the numbers in the C locale: "46.05", not "46,05".
+read -r lat lon < <(echo "$coord" | LC_ALL=C awk '{
 	n = match(substr($0, 2), /[+-]/)
 	a = substr($0, 1, n); o = substr($0, n + 1)
 	print deg(a, 2), deg(o, 3)
@@ -257,8 +258,9 @@ city="${city//_/ }"
 # Write a copy, then move it in one step: a failed write leaves no
 # partial location, which the check above would take as the user's.
 mkdir -p "${config%/*}" || exit 1
-tmp="$config.armbian-new"
-rm -f "$tmp"
+# Each run has its own copy: two runs do not change one file.
+tmp=$(mktemp "$config.XXXXXX") || exit 1
+trap 'rm -f "$tmp"' EXIT
 if [[ -f "$config" ]]; then
 	cp "$config" "$tmp" || exit 1
 fi
