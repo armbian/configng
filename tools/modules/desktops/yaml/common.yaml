@@ -154,6 +154,17 @@ tiers:
       # WWAN modems in laptops and LTE modules on boards.
       - modemmanager
       - usb-modeswitch
+      # Mail.
+      - thunderbird
+      # Tools that coding agents call. gh: not on forky armhf.
+      - git
+      - gh
+      - ripgrep
+      - fd-find
+      - fzf
+      - jq
+      - python3-venv
+      - pipx
 
   full:
     packages:
@@ -164,7 +175,6 @@ tiers:
       - libreoffice-gtk3
       - gimp
       - inkscape
-      - thunderbird
       - audacity
 
 # Browser substitution table for the literal `browser` token in any
@@ -427,28 +437,44 @@ tier_overrides:
       loong64:
         packages_remove: [armbian-imager, code]
     releases:
+      # thunderbird: no build on armhf (all releases) and on noble and
+      # resolute riscv64. Ubuntu's amd64/arm64 thunderbird .deb is a
+      # snap-shim wrapper; apt.armbian.com hosts a real .deb that wins.
       bookworm:
         # loupe is GNOME 46+; bookworm shipped with GNOME 43 era and
         # has no loupe package on any arch.
         architectures:
           amd64:  { packages_remove: [loupe] }
           arm64:  { packages_remove: [loupe] }
-          armhf:  { packages_remove: [loupe] }
+          armhf:  { packages_remove: [loupe, thunderbird] }
+      trixie:
+        architectures:
+          armhf:  { packages_remove: [thunderbird] }
+      noble:
+        architectures:
+          armhf:    { packages_remove: [thunderbird] }
+          riscv64:  { packages_remove: [thunderbird] }
       jammy:
         # loupe was introduced with GNOME 44/45; Ubuntu 22.04 (jammy)
         # shipped GNOME 42 and has no loupe package on any arch.
         # Jammy has one glmark2 package per API, with no X11 split.
         # mesa-vulkan-drivers is not built for jammy/riscv64 (transient
         # archive hole, Ubuntu 22.04 riscv64 port; noble+ ship it).
+        # No opencode: armbian/external does not build for jammy.
         architectures:
           amd64:    { packages: &jammy_glmark2 [glmark2, glmark2-es2], packages_remove: &jammy_mid_rm [loupe, glmark2-x11, glmark2-es2-x11, opencode] }
           arm64:    { packages: *jammy_glmark2, packages_remove: *jammy_mid_rm }
-          armhf:    { packages: *jammy_glmark2, packages_remove: *jammy_mid_rm }
-          riscv64:  { packages: *jammy_glmark2, packages_remove: [loupe, glmark2-x11, glmark2-es2-x11, mesa-vulkan-drivers] }
+          armhf:    { packages: *jammy_glmark2, packages_remove: [loupe, glmark2-x11, glmark2-es2-x11, thunderbird] }
+          riscv64:  { packages: *jammy_glmark2, packages_remove: [loupe, glmark2-x11, glmark2-es2-x11, mesa-vulkan-drivers, thunderbird] }
       resolute:
         # loupe/armhf still missing — no GNOME armhf build.
         architectures:
-          armhf:  { packages_remove: [loupe] }
+          armhf:    { packages_remove: [loupe, thunderbird] }
+          riscv64:  { packages_remove: [thunderbird] }
+      forky:
+        # gh: not in Debian forky, and apt.armbian.com has no armhf build.
+        architectures:
+          armhf:    { packages_remove: [thunderbird, gh] }
       sid:
         # `code` is not tracked for sid in apt.armbian.com (Debian unstable;
         # vendor debs may break) — strip on amd64/arm64 here. armhf and
@@ -457,59 +483,13 @@ tier_overrides:
         architectures:
           amd64:  { packages_remove: [code, discord] }
           arm64:  { packages_remove: [code] }
+          armhf:  { packages_remove: [thunderbird] }
   full:
-    # Coding agents: Claude Code, the Claude app, Codex and Pi. OpenCode
-    # is in mid. armbian/external builds them for amd64 and arm64, on
-    # every release except jammy. Keep both lists the same.
-    architectures:
-      amd64:
-        packages: [claude-code, claude-desktop, codex, pi-coding-agent]
-      arm64:
-        packages: &coding_agents [claude-code, claude-desktop, codex, pi-coding-agent]
+    # Coding agents and AI apps install from the app store, not from a tier.
     releases:
-      bookworm:
-        # thunderbird is missing on bookworm/armhf.
-        architectures:
-          armhf:  { packages_remove: [thunderbird] }
-      trixie:
-        # thunderbird is missing on trixie/armhf.
-        architectures:
-          armhf:  { packages_remove: [thunderbird] }
-      noble:
-        # Ubuntu's thunderbird .deb on amd64/arm64 is a snap-shim
-        # wrapper, but apt.armbian.com hosts a real thunderbird .deb
-        # for those arches that wins by version. armhf and riscv64
-        # have no upstream Ubuntu deb at all and we don't (yet) ship
-        # them via apt.armbian.com — strip on those arches only.
-        architectures:
-          armhf:    { packages_remove: [thunderbird] }
-          riscv64:  { packages_remove: [thunderbird] }
       jammy:
         # libreoffice + libreoffice-gtk3 were never built for
-        # jammy/riscv64 — Ubuntu 22.04's riscv64 port in
-        # ports.ubuntu.com/ubuntu-ports/dists/jammy/ has no
-        # libreoffice package in any component (main / universe /
-        # restricted / multiverse). Other jammy arches (amd64, arm64,
-        # armhf) ship it fine. noble/resolute riscv64 also ship it —
-        # this is a jammy-only hole. Strip on jammy/riscv64 so the
-        # full-tier install doesn't fail with 'E: Unable to locate
-        # package libreoffice'.
-        # No coding agents: armbian/external does not build for jammy.
+        # jammy/riscv64 — Ubuntu 22.04's riscv64 port has no libreoffice
+        # package in any component. noble/resolute riscv64 ship it.
         architectures:
-          amd64:    { packages_remove: *coding_agents }
-          arm64:    { packages_remove: *coding_agents }
-          armhf:    { packages_remove: [thunderbird] }
-          riscv64:  { packages_remove: [thunderbird, libreoffice, libreoffice-gtk3] }
-      resolute:
-        architectures:
-          armhf:    { packages_remove: [thunderbird] }
-          riscv64:  { packages_remove: [thunderbird] }
-      forky:
-        # thunderbird is missing on forky/armhf — carry the trixie gap
-        # forward; other arches are fine.
-        architectures:
-          armhf:    { packages_remove: [thunderbird] }
-      sid:
-        # thunderbird is missing on sid/armhf — same gap as trixie/forky.
-        architectures:
-          armhf:    { packages_remove: [thunderbird] }
+          riscv64:  { packages_remove: [libreoffice, libreoffice-gtk3] }
