@@ -65,10 +65,19 @@ EOF
 # The KDE default is Konsole, which is not installed. KDE starts
 # "<terminal> -e sh -c ...", but qmlkonsole 26.08 takes the command
 # after -e as one argument. The wrapper joins the arguments.
+# Uninstall leaves this setting: then the wrapper starts the KDE
+# default terminals, so other desktops still open terminal apps.
 terminal=/usr/share/armbian/plasma-mobile/terminal
 mkdir -p "${terminal%/*}"
 cat > "$terminal" << 'EOF'
 #!/bin/bash
+if ! command -v qmlkonsole > /dev/null; then
+	for fallback in konsole xterm; do
+		command -v "$fallback" > /dev/null && exec "$fallback" "$@"
+	done
+	echo "No terminal found: install qmlkonsole or konsole." >&2
+	exit 1
+fi
 if [[ "$1" == "-e" ]]; then
 	shift
 	exec qmlkonsole -e "$(printf '%q ' "$@")"
@@ -211,10 +220,15 @@ cat > "$weather" << 'EOF'
 # Add the time zone city to KWeather, once per user.
 done_file="${XDG_STATE_HOME:-$HOME/.local/state}/armbian/weather-location"
 [[ -e "$done_file" ]] && exit 0
-mkdir -p "${done_file%/*}" && touch "$done_file"
+# Mark it done only on success: a failed attempt runs again next time.
+mark_done() { mkdir -p "${done_file%/*}" && touch "$done_file"; }
 
 config="${XDG_CONFIG_HOME:-$HOME/.config}/kweather/kweatherrc"
-grep -qs '^\[WeatherLocations\]' "$config" && exit 0
+# Keep the locations that the user has.
+if grep -qs '^\[WeatherLocations\]' "$config"; then
+	mark_done
+	exit 0
+fi
 
 tz=$(timedatectl show -p Timezone --value 2> /dev/null)
 [[ "$tz" == */* && "$tz" != Etc/* ]] || exit 0
@@ -239,13 +253,14 @@ function deg(s, d,   v) {
 city="${tz##*/}"
 city="${city//_/ }"
 
-mkdir -p "${config%/*}"
-kwriteconfig6 --file "$config" --group General --key firstStartup false
-kwriteconfig6 --file "$config" --group General --key temperatureUnits "$unit"
+mkdir -p "${config%/*}" || exit 1
 for key in "locationName:$city" "latitude:$lat" "longitude:$lon" "timezone:$tz" "index:0"; do
 	kwriteconfig6 --file "$config" --group WeatherLocations --group armbian \
-		--key "${key%%:*}" -- "${key#*:}"
+		--key "${key%%:*}" -- "${key#*:}" || exit 1
 done
+kwriteconfig6 --file "$config" --group General --key temperatureUnits "$unit" || exit 1
+kwriteconfig6 --file "$config" --group General --key firstStartup false || exit 1
+mark_done
 EOF
 chmod 755 "$weather"
 cat > /etc/xdg/autostart/armbian-weather-location.desktop <<- EOF
