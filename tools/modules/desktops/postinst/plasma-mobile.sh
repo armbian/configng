@@ -158,10 +158,11 @@ if [ "$DESKTOP_SESSION" = "plasma-mobile" ]; then
 	# Hide Armbian Config, a keyboard text menu, and Merkuro Contacts:
 	# Phonebook is the contacts app. The home screen hides the apps in
 	# this list. The envmanager rewrites its own copy at every login, so
-	# keep ours in ~/.config: that one wins. Other desktops show them.
+	# keep ours in the user config directory: that one wins. Other
+	# desktops show them.
 	if command -v kreadconfig6 > /dev/null; then
-		hide_file="$HOME/.config/applications-blacklistrc"
-		hide_mobile="$HOME/.config/plasma-mobile/applications-blacklistrc"
+		hide_file="${XDG_CONFIG_HOME:-$HOME/.config}/applications-blacklistrc"
+		hide_mobile="${XDG_CONFIG_HOME:-$HOME/.config}/plasma-mobile/applications-blacklistrc"
 		if [ -z "$(kreadconfig6 --file "$hide_file" --group Applications --key blacklist)" ]; then
 			[ -f "$hide_mobile" ] || PLASMA_PLATFORM=phone:handset QT_QPA_PLATFORM=offscreen plasma-mobile-envmanager --apply-settings > /dev/null 2>&1
 			hide_list=$(kreadconfig6 --file "$hide_mobile" --group Applications --key blacklist)
