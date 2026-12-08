@@ -244,6 +244,11 @@ releases:
       - ubuntu-session
 
 tier_overrides:
+  minimal:
+    # No update-manager from common. GNOME Software (mid) shows and installs updates.
+    architectures:
+      amd64: { packages_remove: [update-manager] }
+      arm64: { packages_remove: [update-manager] }
   mid:
     # gnome-software 48 and later has the apt (PackageKit) and fwupd
     # plugins in separate packages. The flatpak plugin satisfies the
