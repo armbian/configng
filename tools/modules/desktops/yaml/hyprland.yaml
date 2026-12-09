@@ -25,6 +25,8 @@ tiers:
       - qtwayland5
       - fonts-font-awesome
       - fonts-noto-core
+      # Chinese, Japanese and Korean on every tier. Full adds Noto CJK.
+      - fonts-droid-fallback
       - fonts-jetbrains-mono
       - gnome-themes-extra
       - papirus-icon-theme
