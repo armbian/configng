@@ -2703,17 +2703,56 @@ install_gpt_alt_lba() {
 		| od -An -tu8 -j32 -N8 | tr -d ' '
 }
 
+install_partuuid_refs() {
+	# install_partuuid_refs
+	# Echo the IDs that the running system names, lower case, one per line: the
+	# kernel command line, fstab, crypttab, the text files in /boot and the UEFI
+	# boot entries. A clone keeps these PARTUUIDs, so it starts like the source.
+	# Return 1 on UEFI when the boot entries cannot be read.
+	local efi=""
+	if [[ -d /sys/firmware/efi ]]; then
+		efi="$(efibootmgr -v 2>/dev/null)" || return 1
+	fi
+	{
+		cat /proc/cmdline /etc/fstab /etc/crypttab 2>/dev/null
+		grep -rIhs . /boot 2>/dev/null
+		[[ -z "$efi" ]] || echo "$efi"
+	} | grep -oiE '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}' | tr 'A-F' 'a-f' | sort -u
+}
+
+install_clone_new_ids() {
+	# install_clone_new_ids <refs>
+	# Filter an "sfdisk -d" table: drop the disk GUID and each partition GUID that
+	# <refs> does not name. sfdisk then writes new random GUIDs. Two disks with the
+	# same GUIDs confuse tools that look a partition up by its ID.
+	awk -v refs="$1" '
+		BEGIN { n = split(refs, a, "\n"); for (i = 1; i <= n; i++) keep[a[i]] = 1 }
+		/^label-id:/ { next }
+		match($0, /uuid=[0-9A-Fa-f-]+/) {
+			if (!(tolower(substr($0, RSTART + 5, RLENGTH - 5)) in keep)) sub(/, *uuid=[0-9A-Fa-f-]+/, "")
+		}
+		{ print }'
+}
+
 install_clone_fix_table() {
-	# install_clone_fix_table <source_disk> <target_disk> <label>
+	# install_clone_fix_table <source_disk> <target_disk> <label> [refs_file]
 	# A GPT names the last sector of its disk, and has a backup header there. The
 	# copy has the values of the source. Write the table of the source to the target
 	# again: sfdisk then uses the size of the target. "sfdisk --relocate" is not
 	# enough: on a smaller target sfdisk sees no GPT, only the protective MBR, and
 	# writes nothing. Then read the primary header back: a disk can lose the write.
-	local src="$1" dst="$2" label="$3"
+	# The target gets new GPT GUIDs, except the PARTUUIDs that the system names.
+	# <refs_file> has these PARTUUIDs, or "all" to keep all partition GUIDs.
+	local src="$1" dst="$2" label="$3" refs_file="${4:-}"
 	if [[ "$label" == gpt ]]; then
-		local table last try
-		table="$(sfdisk -d "$src" 2>>"$INSTALL_LOG" | sed '/^last-lba:/d; /^device:/d')"
+		local dump table last try refs
+		dump="$(sfdisk -d "$src" 2>>"$INSTALL_LOG")" || dump=""
+		if [[ -s "$refs_file" ]]; then refs="$(<"$refs_file")"; else refs="$(install_partuuid_refs)" || refs=all; fi
+		if [[ "$refs" == all ]]; then
+			install_log WARN "clone: cannot read the UEFI boot entries: the partitions keep their GUIDs"
+			refs="$(grep -oiE 'uuid=[0-9a-f-]+' <<<"$dump" | cut -d= -f2 | tr 'A-F' 'a-f')"
+		fi
+		table="$(sed '/^last-lba:/d; /^device:/d' <<<"$dump" | install_clone_new_ids "$refs")"
 		[[ "$table" == *"label: gpt"* ]] || { install_log ERR "clone: cannot read the GPT of $src"; return "$INSTALL_EX_PARTITION"; }
 		last=$(($(blockdev --getsz "$dst") * 512 / $(blockdev --getss "$dst") - 1))
 		for try in 1 2; do
@@ -2734,8 +2773,8 @@ install_clone_fix_table() {
 install_run_clone() {
 	# install_run_clone <source_disk> <target_disk> [verify] [progress_fd]
 	# Copy the source disk to the target: checks, freeze, copy, optional compare,
-	# thaw, backup GPT. Both disks then have the same filesystem and partition IDs:
-	# the caller tells the user to remove the source before the next boot.
+	# thaw, backup GPT. Both disks then have the same filesystem IDs (a GPT target
+	# gets new GPT GUIDs): the caller tells the user to remove the source before the next boot.
 	local src="$1" dst="$2" verify="${3:-0}" pfd="${4:-1}"
 	[[ -b "$src" ]] || { install_log ERR "clone: source '$src' is not a block device"; return "$INSTALL_EX_NODEV"; }
 	[[ -b "$dst" ]] || { install_log ERR "clone: target '$dst' is not a block device"; return "$INSTALL_EX_NODEV"; }
@@ -2764,6 +2803,9 @@ install_run_clone() {
 	# cannot restore here, for the message: the exit status does not need the file.
 	local thaw_failed=79
 	stuck="$(mktemp -p /run armbian-install-clone-stuck.XXXXXX)" || stuck=/dev/null
+	# The PARTUUIDs that the copied files name: read while the source is frozen.
+	local refs
+	refs="$(mktemp -p /run armbian-install-clone-refs.XXXXXX)" || refs=""
 	# A subshell with its own trap: an error or a signal never leaves a filesystem
 	# frozen, and the caller's traps stay as they are.
 	(
@@ -2805,6 +2847,7 @@ install_run_clone() {
 			unset 'frozen[-1]'
 			install_log ERR "clone: cannot freeze or remount $m read-only"; exit "$INSTALL_EX_TRANSFER"
 		done
+		[[ -z "$refs" ]] || install_partuuid_refs >"$refs" || echo all >"$refs"
 		if [[ "$verify" == 1 ]]; then
 			install_clone_copy "$src" "$dst" "$span" "$pfd" 0 60 || exit
 			echo 61 >&"$pfd"
@@ -2816,6 +2859,7 @@ install_run_clone() {
 	) || rc=$?
 	# A filesystem still frozen: a write to the real log can block. Keep the log in /run.
 	if [[ "$rc" == "$thaw_failed" || -s "$stuck" ]]; then
+		[[ -z "$refs" ]] || rm -f "$refs"
 		local names=""
 		[[ -s "$stuck" ]] && names="$(tr '\n' ' ' <"$stuck")"
 		echo "clone: still frozen or read-only: ${names:-a source filesystem}. Log: $INSTALL_LOG" >&2
@@ -2827,8 +2871,10 @@ install_run_clone() {
 		cat "$INSTALL_LOG" >>"$real_log" 2>/dev/null; rm -f "$INSTALL_LOG"
 	fi
 	INSTALL_LOG="$real_log"
+	[[ "$rc" == 0 ]] || { [[ -z "$refs" ]] || rm -f "$refs"; return "$rc"; }
+	install_clone_fix_table "$src" "$dst" "$label" "$refs" || rc=$?
+	[[ -z "$refs" ]] || rm -f "$refs"
 	[[ "$rc" == 0 ]] || return "$rc"
-	install_clone_fix_table "$src" "$dst" "$label" || return
 	echo 100 >&"$pfd"
 	install_log INFO "clone: copied $span bytes from $src to $dst"
 }
