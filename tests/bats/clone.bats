@@ -181,8 +181,33 @@ _gpt_copy() {
 	[ "$(install_gpt_alt_lba "$img")" = 16383 ]
 	install_clone_fix_table "$src" "$img" gpt
 	[ "$(install_gpt_alt_lba "$img")" = 8191 ]
-	# The same partitions and IDs.
-	[ "$(sfdisk -d "$src" | grep -E 'label-id|start=' | sed 's|^[^ ]*img||')" = "$(sfdisk -d "$img" | grep -E 'label-id|start=' | sed 's|^[^ ]*img||')" ]
+	# The same partitions, new GUIDs.
+	[ "$(sfdisk -d "$src" | grep -oE 'start=[^,]*, size=[^,]*, type=[^,]*')" = "$(sfdisk -d "$img" | grep -oE 'start=[^,]*, size=[^,]*, type=[^,]*')" ]
+	[ "$(sfdisk -d "$src" | grep label-id)" != "$(sfdisk -d "$img" | grep label-id)" ]
+	[ "$(sfdisk --part-uuid "$src" 2)" != "$(sfdisk --part-uuid "$img" 2)" ]
+}
+
+@test "clone table: a PARTUUID that the system names stays" {
+	local src img
+	_gpt_copy 12M
+	local keep; keep="$(sfdisk --part-uuid "$src" 2 | tr 'A-F' 'a-f')"
+	install_partuuid_refs() { echo "$keep"; }
+	install_clone_fix_table "$src" "$img" gpt
+	[ "$(sfdisk --part-uuid "$img" 2)" = "$(sfdisk --part-uuid "$src" 2)" ]
+	[ "$(sfdisk --part-uuid "$img" 1)" != "$(sfdisk --part-uuid "$src" 1)" ]
+}
+
+@test "clone ids: drop the disk GUID and the GUIDs not named" {
+	local table='label: gpt
+label-id: 11111111-1111-1111-1111-111111111111
+/dev/x1 : start=2048, size=2048, type=C12A7328-F81F-11D2-BA4B-00A0C93EC93B, uuid=AAAAAAAA-0000-0000-0000-000000000001, name="efi"
+/dev/x2 : start=4096, size=2048, type=0FC63DAF-8483-4772-8E79-3D69D8477DE4, uuid=BBBBBBBB-0000-0000-0000-000000000002, name="rootfs"'
+	run install_clone_new_ids "bbbbbbbb-0000-0000-0000-000000000002" <<<"$table"
+	[ "$status" -eq 0 ]
+	[[ "$output" != *label-id* ]]
+	[[ "$output" != *AAAAAAAA* ]]
+	[[ "$output" == *"type=C12A7328-F81F-11D2-BA4B-00A0C93EC93B, name=\"efi\""* ]]
+	[[ "$output" == *"uuid=BBBBBBBB-0000-0000-0000-000000000002"* ]]
 }
 
 @test "clone table: the GPT ends at the last sector of a bigger target" {

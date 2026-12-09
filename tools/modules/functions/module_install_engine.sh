@@ -2703,6 +2703,32 @@ install_gpt_alt_lba() {
 		| od -An -tu8 -j32 -N8 | tr -d ' '
 }
 
+install_partuuid_refs() {
+	# install_partuuid_refs
+	# Echo the IDs that the running system names, lower case, one per line: the
+	# kernel command line, fstab, crypttab, the text files in /boot and the UEFI
+	# boot entries. A clone keeps these PARTUUIDs, so it starts like the source.
+	{
+		cat /proc/cmdline /etc/fstab /etc/crypttab 2>/dev/null
+		grep -rIhs . /boot 2>/dev/null
+		command -v efibootmgr >/dev/null && efibootmgr -v 2>/dev/null
+	} | grep -oiE '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}' | tr 'A-F' 'a-f' | sort -u
+}
+
+install_clone_new_ids() {
+	# install_clone_new_ids <refs>
+	# Filter an "sfdisk -d" table: drop the disk GUID and each partition GUID that
+	# <refs> does not name. sfdisk then writes new random GUIDs. Two disks with the
+	# same GUIDs confuse tools that look a partition up by its ID.
+	awk -v refs="$1" '
+		BEGIN { n = split(refs, a, "\n"); for (i = 1; i <= n; i++) keep[a[i]] = 1 }
+		/^label-id:/ { next }
+		match($0, /uuid=[0-9A-Fa-f-]+/) {
+			if (!(tolower(substr($0, RSTART + 5, RLENGTH - 5)) in keep)) sub(/, *uuid=[0-9A-Fa-f-]+/, "")
+		}
+		{ print }'
+}
+
 install_clone_fix_table() {
 	# install_clone_fix_table <source_disk> <target_disk> <label>
 	# A GPT names the last sector of its disk, and has a backup header there. The
@@ -2710,10 +2736,11 @@ install_clone_fix_table() {
 	# again: sfdisk then uses the size of the target. "sfdisk --relocate" is not
 	# enough: on a smaller target sfdisk sees no GPT, only the protective MBR, and
 	# writes nothing. Then read the primary header back: a disk can lose the write.
+	# The target gets new GPT GUIDs, except the PARTUUIDs that the system names.
 	local src="$1" dst="$2" label="$3"
 	if [[ "$label" == gpt ]]; then
 		local table last try
-		table="$(sfdisk -d "$src" 2>>"$INSTALL_LOG" | sed '/^last-lba:/d; /^device:/d')"
+		table="$(sfdisk -d "$src" 2>>"$INSTALL_LOG" | sed '/^last-lba:/d; /^device:/d' | install_clone_new_ids "$(install_partuuid_refs)")"
 		[[ "$table" == *"label: gpt"* ]] || { install_log ERR "clone: cannot read the GPT of $src"; return "$INSTALL_EX_PARTITION"; }
 		last=$(($(blockdev --getsz "$dst") * 512 / $(blockdev --getss "$dst") - 1))
 		for try in 1 2; do
@@ -2734,8 +2761,8 @@ install_clone_fix_table() {
 install_run_clone() {
 	# install_run_clone <source_disk> <target_disk> [verify] [progress_fd]
 	# Copy the source disk to the target: checks, freeze, copy, optional compare,
-	# thaw, backup GPT. Both disks then have the same filesystem and partition IDs:
-	# the caller tells the user to remove the source before the next boot.
+	# thaw, backup GPT. Both disks then have the same filesystem IDs (a GPT target
+	# gets new GPT GUIDs): the caller tells the user to remove the source before the next boot.
 	local src="$1" dst="$2" verify="${3:-0}" pfd="${4:-1}"
 	[[ -b "$src" ]] || { install_log ERR "clone: source '$src' is not a block device"; return "$INSTALL_EX_NODEV"; }
 	[[ -b "$dst" ]] || { install_log ERR "clone: target '$dst' is not a block device"; return "$INSTALL_EX_NODEV"; }
