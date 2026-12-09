@@ -104,6 +104,9 @@ tiers:
       - fd-find
       - ripgrep
       - plocate
+      # Thumbnails in the background and theme pickers: images, videos.
+      - libvips-tools
+      - ffmpegthumbnailer
     # Not in Omarchy: it has imv, mpv and its own tools.
     packages_remove:
       - browser
@@ -175,7 +178,6 @@ tiers:
       - fcitx5-table-extra
       - fd-find
       - ffmpeg
-      - ffmpegthumbnailer
       - fido2-tools
       - fontconfig
       - fonts-ia-writer
@@ -221,7 +223,6 @@ tiers:
       - libreoffice
       - librsvg2-common
       - libsecret-1-0
-      - libvips-tools
       - libyaml-0-2
       - localsend
       - lua5.1
