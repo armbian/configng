@@ -178,6 +178,7 @@ _gpt_copy() {
 @test "clone table: the GPT ends at the last sector of a smaller target" {
 	local src img
 	_gpt_copy 4M
+	install_partuuid_refs() { return 0; }
 	[ "$(install_gpt_alt_lba "$img")" = 16383 ]
 	install_clone_fix_table "$src" "$img" gpt
 	[ "$(install_gpt_alt_lba "$img")" = 8191 ]

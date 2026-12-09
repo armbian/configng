@@ -2745,13 +2745,14 @@ install_clone_fix_table() {
 	# <refs_file> has these PARTUUIDs, or "all" to keep all partition GUIDs.
 	local src="$1" dst="$2" label="$3" refs_file="${4:-}"
 	if [[ "$label" == gpt ]]; then
-		local table last try refs
+		local dump table last try refs
+		dump="$(sfdisk -d "$src" 2>>"$INSTALL_LOG")" || dump=""
 		if [[ -s "$refs_file" ]]; then refs="$(<"$refs_file")"; else refs="$(install_partuuid_refs)" || refs=all; fi
 		if [[ "$refs" == all ]]; then
 			install_log WARN "clone: cannot read the UEFI boot entries: the partitions keep their GUIDs"
-			refs="$(sfdisk -d "$src" 2>/dev/null | grep -oiE 'uuid=[0-9a-f-]+' | cut -d= -f2 | tr 'A-F' 'a-f')"
+			refs="$(grep -oiE 'uuid=[0-9a-f-]+' <<<"$dump" | cut -d= -f2 | tr 'A-F' 'a-f')"
 		fi
-		table="$(sfdisk -d "$src" 2>>"$INSTALL_LOG" | sed '/^last-lba:/d; /^device:/d' | install_clone_new_ids "$refs")"
+		table="$(sed '/^last-lba:/d; /^device:/d' <<<"$dump" | install_clone_new_ids "$refs")"
 		[[ "$table" == *"label: gpt"* ]] || { install_log ERR "clone: cannot read the GPT of $src"; return "$INSTALL_EX_PARTITION"; }
 		last=$(($(blockdev --getsz "$dst") * 512 / $(blockdev --getss "$dst") - 1))
 		for try in 1 2; do
