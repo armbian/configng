@@ -197,6 +197,27 @@ _gpt_copy() {
 	[ "$(sfdisk --part-uuid "$img" 1)" != "$(sfdisk --part-uuid "$src" 1)" ]
 }
 
+@test "clone table: no UEFI boot entries: the partition GUIDs stay" {
+	local src img
+	_gpt_copy 12M
+	install_partuuid_refs() { return 1; }
+	install_clone_fix_table "$src" "$img" gpt
+	[ "$(sfdisk --part-uuid "$img" 1)" = "$(sfdisk --part-uuid "$src" 1)" ]
+	[ "$(sfdisk --part-uuid "$img" 2)" = "$(sfdisk --part-uuid "$src" 2)" ]
+	[ "$(sfdisk -d "$src" | grep label-id)" != "$(sfdisk -d "$img" | grep label-id)" ]
+}
+
+@test "clone table: the refs file wins" {
+	local src img
+	_gpt_copy 12M
+	local refs="$BATS_TEST_TMPDIR/refs"
+	sfdisk --part-uuid "$src" 1 | tr 'A-F' 'a-f' >"$refs"
+	install_partuuid_refs() { echo none; }
+	install_clone_fix_table "$src" "$img" gpt "$refs"
+	[ "$(sfdisk --part-uuid "$img" 1)" = "$(sfdisk --part-uuid "$src" 1)" ]
+	[ "$(sfdisk --part-uuid "$img" 2)" != "$(sfdisk --part-uuid "$src" 2)" ]
+}
+
 @test "clone ids: drop the disk GUID and the GUIDs not named" {
 	local table='label: gpt
 label-id: 11111111-1111-1111-1111-111111111111
