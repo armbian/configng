@@ -1,0 +1,126 @@
+name: plasma-mobile
+description: "Plasma Mobile - KDE touch interface for phones and tablets"
+display_manager: sddm
+session: plasma-mobile
+status: supported
+
+# One package set: mid and full install the same as minimal.
+# The forky block removes the common mid and full packages.
+tiers:
+  minimal:
+    packages:
+      # The first package marks Plasma Mobile as installed: keep plasma-mobile first.
+      - plasma-mobile
+      - sddm
+      - sddm-theme-breeze
+      # plasma-mobile recommends these.
+      - plasma-mobile-tweaks
+      - plasma-workspace-wallpapers
+      - bluedevil
+      - hfd-service
+      # Touch applications: browser, terminal, phone, SMS, clock,
+      # weather, calculator, photos, software center.
+      - angelfish
+      - qmlkonsole
+      - plasma-dialer
+      - spacebar
+      - kclock
+      - kweather
+      - kalk
+      - koko
+      - plasma-discover
+      # Phone basics: contacts, camera, music, documents, voice
+      # recorder, QR scanner, calendar, link to a PC.
+      - plasma-phonebook
+      - plasma-camera
+      - elisa
+      - okular-mobile
+      - krecorder
+      - qrca
+      - merkuro
+      - kdeconnect
+      # Maps: OpenStreetMap, touch interface.
+      - marble-maps
+      # Location service for apps (maps, GPS).
+      - geoclue-2.0
+      # Discover installs Flathub apps: postinst adds the remote.
+      - flatpak
+      - plasma-discover-backend-flatpak
+      - modemmanager
+      - usb-modeswitch
+      # Qt reads the SVG icons with this plugin. Without it, apps have no icons.
+      - qt6-svg-plugins
+      # Discover icons from Debian AppStream are JPEG XL: kimageformat6-plugins reads them.
+      - kimageformat6-plugins
+      # Noto Sans is the KDE font. Droid Sans Fallback has the dialer keys (＊ ＃ ＋).
+      - fonts-noto-core
+      - fonts-droid-fallback
+      # Pictures, Music and the other home folders: Photos fails without them.
+      - xdg-user-dirs
+      # GPU runtime: common adds it only at mid.
+      - libgl1-mesa-dri
+      - mesa-vulkan-drivers
+      - mesa-va-drivers
+
+releases:
+  forky:
+    architectures: [arm64, amd64]
+    packages:
+      - accountsservice
+      - pipewire-audio
+      - pipewire-pulse
+      - wireplumber
+    packages_remove:
+      - pulseaudio
+      - pulseaudio-module-bluetooth
+      # Discover shows updates. GTK tools from common.
+      - update-manager
+      - software-properties-gtk
+      # The common mid and full packages: all tiers install the same.
+      - chromium
+      - google-chrome-stable
+      - armbian-imager
+      - gnome-text-editor
+      - gnome-calculator
+      - loupe
+      - vlc
+      - file-roller
+      - transmission-gtk
+      - cups-pk-helper
+      - libglx-mesa0
+      - mesa-utils
+      - vulkan-tools
+      - glmark2-wayland
+      - glmark2-es2-wayland
+      - glmark2-x11
+      - glmark2-es2-x11
+      - fprintd
+      - libfprint-2-2
+      - libpam-fprintd
+      - vainfo
+      - i965-va-driver
+      - intel-media-va-driver
+      - libmfx-gen1.2
+      - powertop
+      - nvme-cli
+      - libreoffice
+      - libreoffice-gtk3
+      - gimp
+      - inkscape
+      - thunderbird
+      - git
+      - gh
+      - ripgrep
+      - fd-find
+      - fzf
+      - jq
+      - python3-venv
+      - pipx
+      - audacity
+      - code
+      - discord
+      - claude-code
+      - claude-desktop
+      - codex
+      - opencode
+      - pi-coding-agent

@@ -666,6 +666,59 @@
                             "help": "KDE Plasma - feature-rich customizable desktop"
                         },
                         {
+                            "id": "PLMO00",
+                            "description": "Plasma Mobile",
+                            "short": "Plasma Mobile",
+                            "condition": "{ ! module_desktops installed && module_desktop_supported plasma-mobile; } || module_desktops status de=plasma-mobile",
+                            "sub": [
+                                {
+                                    "id": "PLMO01",
+                                    "description": "Install Plasma Mobile",
+                                    "short": "Plasma Mobile",
+                                    "command": [
+                                        "module_desktops install de=plasma-mobile tier=minimal"
+                                    ],
+                                    "status": "Stable",
+                                    "author": "@igorpecovnik",
+                                    "condition": "! module_desktops installed && module_desktop_supported plasma-mobile",
+                                    "help": "Install Plasma Mobile, the KDE touch interface for phones and tablets."
+                                },
+                                {
+                                    "id": "PLMO02",
+                                    "description": "Uninstall Plasma Mobile",
+                                    "command": [
+                                        "module_desktops remove de=plasma-mobile"
+                                    ],
+                                    "status": "Stable",
+                                    "author": "@igorpecovnik",
+                                    "condition": "module_desktops status de=plasma-mobile",
+                                    "help": "Uninstall the Plasma Mobile desktop environment"
+                                },
+                                {
+                                    "id": "PLMO03",
+                                    "description": "Enable autologin (Plasma Mobile)",
+                                    "command": [
+                                        "module_desktops auto de=plasma-mobile"
+                                    ],
+                                    "status": "Stable",
+                                    "author": "@igorpecovnik",
+                                    "condition": "module_desktops status de=plasma-mobile && ! module_desktops login de=plasma-mobile",
+                                    "help": "Enable automatic desktop login for Plasma Mobile"
+                                },
+                                {
+                                    "id": "PLMO04",
+                                    "description": "Disable autologin (Plasma Mobile)",
+                                    "command": [
+                                        "module_desktops manual de=plasma-mobile"
+                                    ],
+                                    "status": "Stable",
+                                    "author": "@igorpecovnik",
+                                    "condition": "module_desktops status de=plasma-mobile && module_desktops login de=plasma-mobile",
+                                    "help": "Disable automatic desktop login for Plasma Mobile"
+                                }
+                            ]
+                        },
+                        {
                             "id": "BDGE00",
                             "description": "Budgie",
                             "short": "Budgie",
