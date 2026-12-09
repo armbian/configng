@@ -2,7 +2,7 @@ module_options+=(
 	["module_desktops,author"]="@igorpecovnik"
 	["module_desktops,feature"]="module_desktops"
 	["module_desktops,desc"]="Install and manage desktop environments (YAML-driven)"
-	["module_desktops,example"]="install remove disable enable status auto manual login supported installed help upgrade downgrade tier at-tier set-tier"
+	["module_desktops,example"]="install remove disable enable status auto manual login supported installed help upgrade downgrade tier at-tier set-tier translations"
 	["module_desktops,status"]="Active"
 	["module_desktops,arch"]=""
 	["module_desktops,help_install"]="Install desktop (de=name tier=minimal|mid|full [mode=build])"
@@ -20,6 +20,7 @@ module_options+=(
 	["module_desktops,help_tier"]="Print the installed tier of a desktop, or 'not installed' (de=name)"
 	["module_desktops,help_at-tier"]="Silent gate: exit 0 if a desktop is installed AND at the given tier (de=name tier=X)"
 	["module_desktops,help_set-tier"]="Move installed desktop to a target tier; auto-detects upgrade vs downgrade (de=name tier=X)"
+	["module_desktops,help_translations"]="Install the translations of the system language (LANG in /etc/default/locale)"
 )
 
 #
@@ -794,6 +795,10 @@ function module_desktops() {
 					echo "Warning: armbian-plymouth-theme not installed (package not found in armbian repo)" >&2
 			fi
 
+			# Translations of the system language. Not at image build: the
+			# user picks the language at first login, which installs them.
+			[[ "$mode" != "build" ]] && _module_desktops_install_translations
+
 			# Save the install manifest for uninstall to consume.
 			# Don't truncate an existing manifest if this run added nothing
 			# new (e.g. a re-install of an already-installed DE at the
@@ -1502,10 +1507,54 @@ function module_desktops() {
 			return $?
 		;;
 
+		"${commands[16]}")
+			# translations — for a language chosen after the desktop install:
+			# armbian-firstlogin on desktop images, or a new system locale.
+			pkg_update || true
+			_module_desktops_install_translations
+		;;
+
 		*)
 			${module_options["module_desktops,feature"]} help
 		;;
 	esac
+}
+
+# Install the translations of the system language. Ubuntu moves most of them
+# out of the program packages into language packs; Mozilla and LibreOffice
+# ship them in separate packages on Debian too. A failure only warns: the
+# desktop works in English.
+_module_desktops_install_translations() {
+	local f lang
+	f=$(readlink -f /etc/default/locale)
+	lang=$(sed -n 's/^LANG=//p' "$f" 2> /dev/null | tr -d '"' | tail -n 1)
+	lang=${lang%%[.@]*}
+	[[ -n "$lang" && "$lang" != C && "$lang" != POSIX && "$lang" != en_* ]] || return 0
+	local ll=${lang%%_*} region=${lang#*_} pkgs=() want=() p v
+	region=${region,,}
+	# Ubuntu: check-language-support lists the language packs, fonts and help.
+	if grep -qs '^ID=ubuntu' /etc/os-release; then
+		command -v check-language-support > /dev/null || pkg_install language-selector-common || true
+		command -v check-language-support > /dev/null &&
+			read -r -a pkgs <<< "$(check-language-support -l "$ll" 2> /dev/null)"
+	fi
+	# Programs with separate translations. Debian names them *-l10n-*, Ubuntu *-locale-*.
+	for p in libreoffice-core:libreoffice-l10n thunderbird:thunderbird-l10n thunderbird:thunderbird-locale \
+		firefox:firefox-l10n firefox:firefox-locale firefox-esr:firefox-esr-l10n :hunspell; do
+		[[ -z ${p%%:*} ]] || pkg_installed "${p%%:*}" || continue
+		pkgs+=("${p#*:}-$ll-$region" "${p#*:}-$ll")
+	done
+	# Keep the names that the repositories have: some have a region. Skip the
+	# Ubuntu snap packages: they install snapd.
+	for p in "${pkgs[@]}"; do
+		v=$(LC_ALL=C apt-cache policy "$p" 2> /dev/null | awk '/Candidate:/ { print $2 }')
+		[[ -n $v && $v != "(none)" && $v != *snap* && " ${want[*]} " != *" $p "* ]] && want+=("$p")
+	done
+	((${#want[@]})) || return 0
+	echo "Installing translations for ${lang}: ${want[*]}"
+	pkg_install -o Dpkg::Options::="--force-confdef" -o Dpkg::Options::="--force-confold" "${want[@]}" ||
+		echo "Warning: translations for ${lang} not installed" >&2
+	return 0
 }
 
 #
