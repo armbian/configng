@@ -99,6 +99,7 @@ tiers:
       - loupe                # GTK4 image viewer; on bookworm fall back via release block
       - vlc                  # media player
       - file-roller          # archive manager
+      - xournalpp            # PDF annotation and handwritten notes
       - armbian-imager       # SD-card image flasher (from apt.armbian.com)
       - code                 # VS Code (from apt.armbian.com)
       - cups-pk-helper       # polkit bridge — lets GNOME/KDE printer panels

@@ -112,6 +112,7 @@ tiers:
       - loupe
       - vlc
       - file-roller
+      - xournalpp
       - transmission-gtk
       - mesa-utils
       - vulkan-tools
