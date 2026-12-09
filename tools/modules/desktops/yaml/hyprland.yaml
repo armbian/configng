@@ -314,6 +314,10 @@ tier_overrides:
     architectures:
       amd64: { packages_remove: [update-manager, software-properties-gtk] }
       arm64: { packages_remove: [update-manager, software-properties-gtk] }
+  mid:
+    # The shell has the Discord web app: no second Discord entry.
+    architectures:
+      amd64: { packages_remove: [discord] }
   full:
     architectures:
       amd64:
