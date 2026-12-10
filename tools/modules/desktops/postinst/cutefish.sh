@@ -10,3 +10,21 @@ if [ -f "$armbian" ] && [ -d "${default%/*}" ]; then
 	dpkg-divert --quiet --local --rename --divert "$default.cutefish" --add "$default"
 	ln -sf "$armbian" "$default"
 fi
+
+# Dock: Files, Terminal, the browser and Settings. The other Cutefish apps
+# stay in the Apps grid. The dock reads Dock/Pinned from
+# ~/.config/cutefish/shell.conf; without it, it pins 11 apps.
+# module_update_skel copies the file to existing users.
+pins="cutefish-filemanager, cutefish-terminal"
+for app in google-chrome chromium chromium-browser firefox-esr firefox; do
+	if [ -f "/usr/share/applications/${app}.desktop" ]; then
+		pins="${pins}, ${app}"
+		break
+	fi
+done
+pins="${pins}, cutefish-settings"
+mkdir -p /etc/skel/.config/cutefish
+conf=/etc/skel/.config/cutefish/shell.conf
+if [ ! -f "$conf" ] || ! grep -q '^\[Dock\]' "$conf"; then
+	printf '[Dock]\nPinned=%s\n' "$pins" >> "$conf"
+fi
