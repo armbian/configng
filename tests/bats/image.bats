@@ -205,3 +205,29 @@ SD_PLAN=$'start=1\ntable=msdos\npart=root:100%:btrfs:boot'
 	run install_image_check "$img" plain $((32 * 1024 * 1024 * 1024)) "$UEFI_PLAN"
 	[ "$status" -eq 0 ]
 }
+
+@test "rsync exclude: wildcards and the backslash escaped, a trailing newline kept" {
+	local f="$BATS_TEST_TMPDIR/ex"
+	_install_rsync_exclude 'home/a b.txt' >"$f"
+	[ "$(tr '\0' '|' <"$f")" = '/home/a b.txt|' ]
+	_install_rsync_exclude 'note[1].txt' >"$f"
+	[ "$(tr '\0' '|' <"$f")" = '/note\[1\].txt|' ]
+	_install_rsync_exclude 'a\b*' >"$f"
+	[ "$(tr '\0' '|' <"$f")" = '/a\\b\*|' ]
+	_install_rsync_exclude $'x*\n' >"$f"
+	[ "$(tr '\0' '|' <"$f")" = $'/x\\*\n|' ]
+}
+
+@test "image check: the short -o offset counts too" {
+	local img="$BATS_TEST_TMPDIR/filesystem.btrfs"
+	truncate -s 1G "$img"
+	install_image_is_live_root() { return 0; }
+	findmnt() { echo /@; }
+	CRYPTROOT_PARAMETERS="--pbkdf pbkdf2 -o 131072"
+	run install_image_check "$img" new $((2600 * 1024 * 1024)) "$UEFI_PLAN"
+	[ "$status" -eq "$INSTALL_EX_NOSPACE" ]
+	CRYPTROOT_PARAMETERS="-o131072"
+	run install_image_check "$img" new $((2600 * 1024 * 1024)) "$UEFI_PLAN"
+	[ "$status" -eq "$INSTALL_EX_NOSPACE" ]
+	unset CRYPTROOT_PARAMETERS
+}

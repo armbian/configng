@@ -2141,8 +2141,11 @@ install_image_check() {
 	if [[ "$mode" == new ]]; then
 		local off=16 prev="" w
 		for w in ${CRYPTROOT_PARAMETERS:-}; do
-			[[ "$prev" == --offset ]] && [[ "$w" =~ ^[0-9]+$ ]] && off=$(((w * 512 + 1048575) / 1048576))
-			[[ "$w" =~ ^--offset=([0-9]+)$ ]] && off=$(((BASH_REMATCH[1] * 512 + 1048575) / 1048576))
+			if [[ "$prev" == --offset || "$prev" == -o ]] && [[ "$w" =~ ^[0-9]+$ ]]; then
+				off=$(((w * 512 + 1048575) / 1048576))
+			elif [[ "$w" =~ ^(--offset=|-o)([0-9]+)$ ]]; then
+				off=$(((BASH_REMATCH[2] * 512 + 1048575) / 1048576))
+			fi
 			prev="$w"
 		done
 		((off < 16)) && off=16
@@ -2295,6 +2298,21 @@ install_image_live_changes() {
 	install_image_target_cleanup "$root"
 }
 
+_install_rsync_exclude() {
+	# _install_rsync_exclude <path> - print a NUL-terminated rsync exclude entry
+	# (--from0) that matches only /<path>. rsync reads * ? [ as wildcards, and
+	# then a backslash as an escape. Parameter expansion keeps every byte, also
+	# a trailing newline: no command substitution.
+	local n="$1"
+	[[ "$n" == *[\*\?\[]* ]] || { printf '/%s\0' "$n"; return; }
+	n="${n//\\/\\\\}"
+	n="${n//\*/\\*}"
+	n="${n//\?/\\?}"
+	n="${n//\[/\\[}"
+	n="${n//\]/\\]}"
+	printf '/%s\0' "$n"
+}
+
 install_image_overlay_copy() {
 	# install_image_overlay_copy <target_root> <upper> - the overlay upper layer
 	# onto the target. A whiteout deletes its path.
@@ -2306,8 +2324,7 @@ install_image_overlay_copy() {
 	while IFS= read -r -d '' rel; do
 		[[ "$(stat -c '%t:%T' "$upper/$rel")" == 0:0 ]] || continue
 		rm -rf "${root:?}/$rel"
-		[[ "$rel" == *[\*\?\[]* ]] && rel="$(sed 's/[][*?\\]/\\&/g' <<<"$rel")"
-		printf '/%s\0' "$rel" >>"$wh"
+		_install_rsync_exclude "$rel" >>"$wh"
 	done < <(cd "$upper" && find . -xdev -type c -printf '%P\0')
 	# The exclude list of the installer, in the same format.
 	[[ -f "${INSTALL_EXCLUDE:-}" ]] && grep -v -e '^[[:space:]]*$' -e '^[#;]' "$INSTALL_EXCLUDE" | tr '\n' '\0' >>"$wh"
