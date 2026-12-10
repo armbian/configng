@@ -493,7 +493,7 @@ partitioner_tui() {
 	local -a fsmenu=(ext4 "Default, most compatible")
 	install_fs_kernel_supported btrfs && fsmenu+=(btrfs "Copy-on-write, compression, snapshots")
 	# A live ISO clones its btrfs root image: btrfs first, the menu default.
-	if install_fs_kernel_supported btrfs && install_image_source >/dev/null; then
+	if partitioner_clone_applies "$boot"; then
 		fsmenu=(btrfs "Fastest install: clones the ISO image" ext4 "Most compatible, copies the files")
 	fi
 	install_fs_kernel_supported f2fs  && fsmenu+=(f2fs "Flash-friendly log-structured fs")
@@ -761,6 +761,18 @@ partitioner_menu() {
 	esac
 }
 
+# True when an install in boot mode <mode> clones the btrfs root image of a
+# live ISO: the engine takes the image only in install_run_scenario, and a
+# LUKS image only in a mode with /boot apart. The kernel must mount btrfs.
+partitioner_clone_applies() {
+	local mode="$1" img
+	case "$mode" in uefi-dualboot|split-emmc) return 1 ;; esac
+	install_fs_kernel_supported btrfs || return 1
+	img="$(install_image_source)" || return 1
+	if install_image_is_luks "$img" && ! install_crypt_mode_ok "$mode"; then return 1; fi
+	return 0
+}
+
 # ---- non-interactive CLI ----------------------------------------------------
 
 partitioner_cli_install() {
@@ -798,9 +810,9 @@ partitioner_cli_install() {
 	done
 
 	[[ -b "$target" ]] || { echo "armbian-install: --target must be a block device" >&2; return "$INSTALL_EX_NODEV"; }
-	# Default: btrfs when a live ISO has a btrfs root image to clone, else ext4.
+	# Default: btrfs when the install clones the btrfs root image of a live ISO, else ext4.
 	if [[ -z "$fs" ]]; then
-		if install_image_source >/dev/null; then fs=btrfs; else fs=ext4; fi
+		if partitioner_clone_applies "$boot"; then fs=btrfs; else fs=ext4; fi
 	fi
 	[[ -z "$replace" || "$boot" == uefi-dualboot ]] || { echo "armbian-install: --replace works only with --boot uefi-dualboot" >&2; return "$INSTALL_EX_USAGE"; }
 	if [[ "${CRYPTROOT_ENABLE:-no}" == yes ]]; then
@@ -1259,8 +1271,9 @@ partitioner_help() {
 	             standalone: full self-contained install on --target, for boards
 	                         whose bootloader loads /boot from that disk
 	                         (BOOTLOADER_BOOTS_FROM) - current media untouched
-	    --fs     ext4 | btrfs | f2fs. Default: btrfs on a live ISO with a
-	             btrfs root image (cloned, fastest), else ext4
+	    --fs     ext4 | btrfs | f2fs. Default: btrfs when the install clones
+	             the btrfs root image of a live ISO (fastest), else ext4.
+	             uefi-dualboot and split-emmc copy the files
 	    --size   GiB for Armbian (uefi-dualboot only): free space first,
 	             then space from shrinking Windows
 	    --replace <partition>[,<partition>...]

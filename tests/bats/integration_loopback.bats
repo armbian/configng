@@ -28,7 +28,7 @@ teardown() {
 	# A failed crypt test can leave its mapping open, which keeps the loop busy.
 	mountpoint -q "$BATS_TEST_TMPDIR/top" 2>/dev/null && umount "$BATS_TEST_TMPDIR/top"
 	[[ -n "${INSTALL_CRYPT_OPEN:-}" && -e "/dev/mapper/$INSTALL_CRYPT_OPEN" ]] && cryptsetup close "$INSTALL_CRYPT_OPEN"
-	[[ -e /dev/mapper/bats-image ]] && cryptsetup close bats-image
+	[[ -n "${BATS_IMAGE_MAP:-}" && -e "/dev/mapper/$BATS_IMAGE_MAP" ]] && cryptsetup close "$BATS_IMAGE_MAP"
 	mountpoint -q "$BATS_TEST_TMPDIR/imgtop" 2>/dev/null && umount "$BATS_TEST_TMPDIR/imgtop"
 	# Unmount first, or losetup -d leaves a busy loop.
 	for d in nr/boot nr/media/boot-media cur/boot old cur top; do
@@ -481,9 +481,13 @@ _mkimage() {
 	fi
 	truncate -s $((512 + 16))M "$img"
 	cryptsetup luksFormat -q --type luks2 --pbkdf pbkdf2 --pbkdf-force-iterations 1000 --key-file "$key" "$img"
-	cryptsetup open --key-file "$key" "$img" bats-image
-	dd if="$plain" of=/dev/mapper/bats-image bs=16M status=none
-	cryptsetup close bats-image
+	# A name of this test only: teardown closes it when the test stops early.
+	local map="bats-image-$$-$BATS_TEST_NUMBER"
+	cryptsetup open --key-file "$key" "$img" "$map"
+	BATS_IMAGE_MAP="$map"
+	dd if="$plain" of="/dev/mapper/$map" bs=16M status=none
+	cryptsetup close "$map"
+	BATS_IMAGE_MAP=""
 	rm -f "$plain"
 }
 
@@ -557,8 +561,10 @@ _root_part() {
 	install_crypt_defaults
 	part="$(_root_part 1)"
 	INSTALL_IMAGE_KEY="$key" install_image_clone_root "$img" rekey "$part" "$out"
-	! cmp -s "$key" "$out"
-	! cryptsetup open --test-passphrase --key-file "$key" "$part"
+	run cmp -s "$key" "$out"
+	[ "$status" -ne 0 ]
+	run cryptsetup open --test-passphrase --key-file "$key" "$part"
+	[ "$status" -ne 0 ]
 	mkdir -p "$BATS_TEST_TMPDIR/top"
 	mount "$INSTALL_IMAGE_ROOT_DEV" "$BATS_TEST_TMPDIR/top"
 	[ "$(cat "$BATS_TEST_TMPDIR/top/marker")" = image ]

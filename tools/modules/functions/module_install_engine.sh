@@ -2073,15 +2073,25 @@ install_image_copy() {
 	pieces=$(( (size + 67108863) / 67108864 ))
 	n="$(nproc 2>/dev/null || echo 2)"; (( n > 8 )) && n=8
 	rc_file="$(mktemp)"
+	# A piece counts only when dd copied all its bytes: a zero exit status alone
+	# also covers a short read. Direct I/O needs whole 4 KiB blocks.
+	# editorconfig-checker-disable
 	{
 		seq 0 $((pieces - 1)) \
-			| xargs -P "$n" -I{} sh -c 'dd if="$1" of="$2" bs=16M skip=$(($3 * 4)) seek=$(($3 * 4)) count=4 iflag=fullblock oflag=direct conv=notrunc status=none && echo ok' _ "$src" "$dst" {}
+			| xargs -P "$n" -I{} sh -c '
+				off=$(($3 * 67108864)); len=$(($4 - off)); [ "$len" -gt 67108864 ] && len=67108864
+				oflag=seek_bytes; [ $((len % 4096)) -eq 0 ] && oflag=direct,seek_bytes
+				out=$(LC_ALL=C dd if="$1" of="$2" bs=16M iflag=fullblock,skip_bytes,count_bytes oflag=$oflag skip=$off seek=$off count=$len conv=notrunc 2>&1) || { echo "$out" >&2; exit 1; }
+				got=$(printf "%s\n" "$out" | awk "/bytes/ { n = \$1 } END { print n }")
+				[ "$got" = "$len" ] || { echo "image: piece $3: $got of $len bytes" >&2; exit 1; }
+				echo ok' _ "$src" "$dst" {} "$size"
 		echo "${PIPESTATUS[1]}" >"$rc_file"
 	} 2>>"$INSTALL_LOG" | while read -r _; do
 		done=$((done + 1))
 		p=$((lo + (hi - lo) * done / pieces))
 		if ((p != last)); then echo "$p" >&"$pfd"; last=$p; fi
 	done
+	# editorconfig-checker-enable
 	local rc; rc="$(cat "$rc_file")"; rm -f "$rc_file"
 	sync
 	[[ "$rc" == 0 ]] || { install_log ERR "image: copy of $src to $dst failed ($rc)"; return "$INSTALL_EX_TRANSFER"; }
@@ -2099,9 +2109,43 @@ install_image_fix_btrfs() {
 }
 
 install_image_keeps_initramfs() {
-	# install_image_keeps_initramfs <mode> - true when the initramfs of the image
-	# boots the target: no encryption on either, or the LUKS image as it is.
-	[[ "$1" == plain || "$1" == keep ]]
+	# install_image_keeps_initramfs <mode> <image> - true when the initramfs
+	# that the install copies boots the target: the running /boot comes from
+	# this image (the live root), and the mode keeps its boot setup: no
+	# encryption, or the LUKS image as it is.
+	[[ "$1" == plain || "$1" == keep ]] && install_image_is_live_root "$2"
+}
+
+install_image_is_live_root() {
+	# install_image_is_live_root <image> - the live system runs from <image>.
+	_install_live_boot && [[ "$(readlink -f "$1")" == "$(readlink -f /run/live/medium/live/filesystem.btrfs)" ]]
+}
+
+install_image_check() {
+	# install_image_check <image> <mode> <disk_bytes> - before the disk is
+	# wiped: the image fits the root partition of the plan, and its default
+	# subvolume is @, which fstab and GRUB name.
+	local img="$1" mode="$2" cap="$3" size need root sub="" map="armbian-image-check" key="${INSTALL_IMAGE_KEY:-/etc/rootfs.key}"
+	size="$(stat -c %s "$img")" || return "$INSTALL_EX_TRANSFER"
+	# ESP 512 MiB, /boot 1 GiB, a new LUKS header 16 MiB, alignment.
+	need=$((size + (512 + 1024 + 16 + 64) * 1048576))
+	((cap >= need)) || { install_log ERR "image: $img ($size B) does not fit the disk ($cap B)"; return "$INSTALL_EX_NOSPACE"; }
+	if install_image_is_live_root "$img"; then
+		sub="$(findmnt -no FSROOT /run/live/rootfs/filesystem.btrfs 2>/dev/null)"
+	else
+		root="$(mktemp -d)" || return "$INSTALL_EX_TRANSFER"
+		local dev="$img" opened=0
+		if install_image_is_luks "$img"; then
+			cryptsetup open --readonly --key-file "$key" "$img" "$map" >>"$INSTALL_LOG" 2>&1 && opened=1 && dev="/dev/mapper/$map"
+		fi
+		if mount -o ro "$dev" "$root" 2>>"$INSTALL_LOG"; then
+			sub="/$(btrfs subvolume get-default "$root" 2>/dev/null | awk '{ print $NF }')"
+			umount "$root"
+		fi
+		[[ "$opened" == 1 ]] && cryptsetup close "$map" >>"$INSTALL_LOG" 2>&1
+		rmdir "$root"
+	fi
+	[[ "$sub" == /@ ]] || { install_log ERR "image: the default subvolume of $img is '${sub:-unknown}', not @"; return "$INSTALL_EX_FORMAT"; }
 }
 
 install_image_clone_root() {
@@ -2181,22 +2225,30 @@ install_image_grub_start() {
 
 install_image_grub_wait() {
 	# Wait for install_image_grub_start. On success, install_grub_install only
-	# writes grub.cfg. On failure, it runs grub-install as usual.
+	# writes grub.cfg. On failure, it runs grub-install as usual. Returns an
+	# error when a temporary mount stays.
 	[[ -n "${INSTALL_GRUB_BG:-}" ]] || return 0
 	if wait "$INSTALL_GRUB_PID"; then
 		INSTALL_GRUB_INSTALLED=1
 	else
 		install_log WARN "image: grub-install during the clone failed, running it again"
 	fi
-	umount "$INSTALL_GRUB_BG/efi" "$INSTALL_GRUB_BG" 2>/dev/null
+	# A busy mount keeps the target in use: detach it at least, else stop.
+	local m rc=0
+	for m in "$INSTALL_GRUB_BG/efi" "$INSTALL_GRUB_BG"; do
+		umount "$m" 2>/dev/null || umount -l "$m" 2>/dev/null \
+			|| { install_log ERR "image: cannot unmount $m"; rc=$INSTALL_EX_BOOTLOADER; }
+	done
+	[[ "$rc" == 0 ]] || return "$rc"
 	rmdir "$INSTALL_GRUB_BG" 2>/dev/null
 	INSTALL_GRUB_BG=""
 }
 
 install_image_rekey() {
 	# install_image_rekey <luks_partition> <image_key> <keyfile_out>
-	# A new key file and a new volume key, before the grow: only the image
-	# size is re-encrypted.
+	# A new key file and a new volume key. The pass covers the whole partition,
+	# also the space after the image: no data there stays under the shared image
+	# key. Its time grows with the partition size. Off by default.
 	local part="$1" key="$2" keyfile="$3"
 	( umask 077; head -c 64 /dev/urandom >"$keyfile" ) || return "$INSTALL_EX_FORMAT"
 	cryptsetup luksAddKey --pbkdf pbkdf2 --pbkdf-force-iterations 1000 --key-file "$key" "$part" "$keyfile" >>"$INSTALL_LOG" 2>&1 \
@@ -2211,8 +2263,17 @@ install_image_live_changes() {
 	# Put the changes of the live session (the overlay upper layer: users, Wi-Fi,
 	# settings) onto the target, then remove the live-only files that the ISO
 	# lists in /etc/armbian-live-files. Overlay whiteouts delete their path.
-	local root="$1" upper="${2:-/run/live/overlay/rw}" rel wh
-	[[ -d "$upper" ]] || return 0
+	local root="$1" upper="${2:-/run/live/overlay/rw}"
+	if [[ -d "$upper" ]]; then
+		install_image_overlay_copy "$root" "$upper" || return
+	fi
+	install_image_target_cleanup "$root"
+}
+
+install_image_overlay_copy() {
+	# install_image_overlay_copy <target_root> <upper> - the overlay upper layer
+	# onto the target. A whiteout deletes its path.
+	local root="$1" upper="$2" rel wh
 	wh="$(mktemp)" || return "$INSTALL_EX_TRANSFER"
 	# A whiteout: a character device 0:0.
 	while IFS= read -r -d '' rel; do
@@ -2228,6 +2289,12 @@ install_image_live_changes() {
 	rsync -aHAX --exclude-from="$wh" --exclude-from="${INSTALL_EXCLUDE:-/dev/null}" "$upper"/ "$root"/ >>"$INSTALL_LOG" 2>&1 \
 		|| { rm -f "$wh"; install_log ERR "image: copy of the live changes failed"; return "$INSTALL_EX_TRANSFER"; }
 	rm -f "$wh"
+}
+
+install_image_target_cleanup() {
+	# install_image_target_cleanup <target_root> - undo the live-only state of
+	# the image on the target.
+	local root="$1" rel
 	# The live session disables armbian-resize-filesystem: its root is an overlay.
 	# The target needs it: the first boot grows the cloned root.
 	if [[ -f "$root/lib/systemd/system/armbian-resize-filesystem.service" ]]; then
@@ -2289,6 +2356,12 @@ install_run_scenario() {
 	local img="" img_mode=""
 	if [[ "$fs" == btrfs ]] && img="$(install_image_source)"; then
 		img_mode="$(install_image_mode "$img")"
+		# A LUKS image stays encrypted: a boot mode without /boot apart cannot
+		# take it. Copy the files there.
+		if [[ "$img_mode" == keep || "$img_mode" == rekey ]] && ! install_crypt_mode_ok "$boot_mode"; then
+			install_log INFO "image: $boot_mode cannot boot the LUKS image, copying the files"
+			img="" img_mode=""
+		fi
 		if [[ "$img_mode" == keep || "$img_mode" == rekey ]]; then
 			CRYPTROOT_ENABLE=yes
 			CRYPTROOT_AUTOUNLOCK=yes
@@ -2323,7 +2396,10 @@ install_run_scenario() {
 	# An image clone gets a /boot partition also without encryption: grub-install
 	# then runs during the clone.
 	local boot_part="$crypt"
-	[[ -n "$img" ]] && boot_part=1
+	if [[ -n "$img" ]]; then
+		boot_part=1
+		install_image_check "$img" "$img_mode" "$cap" || return
+	fi
 	local plan; plan="$(install_plan_layout "$boot_mode" "$fs" "$is_uefi" "$cap" "$sec" "$has_swap" "$table_pref" "$boot_part")" \
 		|| { install_log ERR "scenario: planning failed"; return "$INSTALL_EX_PARTITION"; }
 	install_log INFO "scenario: $boot_mode on $disk (${cap}B, ${sec}B sectors) fs=$fs crypt=$crypt"$'\n'"$plan"
@@ -2356,7 +2432,7 @@ install_run_scenario() {
 		[[ "$boot_mode" == uefi && -n "$boot_dev" && -n "$esp_dev" ]] && install_image_grub_start "$boot_dev" "$esp_dev"
 		install_image_clone_root "$img" "$img_mode" "$root_dev" "$keyfile" \
 			|| { local crc=$?; install_image_grub_wait; install_crypt_close; rm -f "$keyfile"; return "$crc"; }
-		install_image_grub_wait
+		install_image_grub_wait || { local grc=$?; install_crypt_close; rm -f "$keyfile"; return "$grc"; }
 		if [[ "$INSTALL_IMAGE_ROOT_DEV" == /dev/mapper/* ]]; then
 			luks_dev="$root_dev"
 			root_dev="$INSTALL_IMAGE_ROOT_DEV"
@@ -2509,7 +2585,7 @@ install_run_scenario() {
 		local initrd_force=0
 		install_initrd_rebuild_needed "$crypt" && initrd_force=1
 		# A clone that keeps the boot setup of the image keeps its initramfs.
-		if [[ "$copy_boot" == 1 ]] && ! { [[ -n "$img" ]] && install_image_keeps_initramfs "$img_mode"; }; then
+		if [[ "$copy_boot" == 1 ]] && ! { [[ -n "$img" ]] && install_image_keeps_initramfs "$img_mode" "$img"; }; then
 			install_update_initramfs "$mp" "$fs" "$initrd_force" || { rc=$INSTALL_EX_BOOTCFG; break; }
 		fi
 

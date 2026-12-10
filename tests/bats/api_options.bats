@@ -38,6 +38,27 @@ setup() {
 	[ "$(jq -c .fs <<<"$output")" = '["btrfs","ext4","f2fs"]' ]
 }
 
+@test "clone default: only where the install clones the image" {
+	install_image_source() { echo img; }
+	install_image_is_luks() { return 1; }
+	run partitioner_clone_applies uefi
+	[ "$status" -eq 0 ]
+	run partitioner_clone_applies uefi-dualboot
+	[ "$status" -ne 0 ]
+	run partitioner_clone_applies split-emmc
+	[ "$status" -ne 0 ]
+	# A LUKS image needs a mode with /boot apart.
+	install_image_is_luks() { return 0; }
+	run partitioner_clone_applies sd
+	[ "$status" -ne 0 ]
+	run partitioner_clone_applies uefi
+	[ "$status" -eq 0 ]
+	# No btrfs in the running kernel.
+	install_fs_kernel_supported() { return 1; }
+	run partitioner_clone_applies uefi
+	[ "$status" -ne 0 ]
+}
+
 @test "options: sd mode cannot encrypt" {
 	partitioner_modes_for() { echo "sd split-emmc"; }
 	run partitioner_api_options /dev/nvme0n1

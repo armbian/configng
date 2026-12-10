@@ -39,12 +39,42 @@ setup() {
 	[ "$output" = decrypt ]
 }
 
-@test "image initramfs: kept for plain and for the LUKS image as it is" {
-	install_image_keeps_initramfs plain
-	install_image_keeps_initramfs keep
-	! install_image_keeps_initramfs new
-	! install_image_keeps_initramfs rekey
-	! install_image_keeps_initramfs decrypt
+@test "image initramfs: kept for plain and for the LUKS image as it is, from the live root" {
+	install_image_is_live_root() { return 0; }
+	run install_image_keeps_initramfs plain img
+	[ "$status" -eq 0 ]
+	run install_image_keeps_initramfs keep img
+	[ "$status" -eq 0 ]
+	local m
+	for m in new rekey decrypt; do
+		run install_image_keeps_initramfs "$m" img
+		[ "$status" -ne 0 ]
+	done
+}
+
+@test "image initramfs: rebuilt for an image that the live system does not run from" {
+	install_image_is_live_root() { return 1; }
+	run install_image_keeps_initramfs keep img
+	[ "$status" -ne 0 ]
+}
+
+@test "image check: an image larger than the disk stops before the disk is wiped" {
+	local img="$BATS_TEST_TMPDIR/filesystem.btrfs"
+	truncate -s 6G "$img"
+	run install_image_check "$img" plain $((4 * 1024 * 1024 * 1024))
+	[ "$status" -eq "$INSTALL_EX_NOSPACE" ]
+}
+
+@test "image check: the live root image needs @ as its root" {
+	local img="$BATS_TEST_TMPDIR/filesystem.btrfs"
+	truncate -s 1G "$img"
+	install_image_is_live_root() { return 0; }
+	findmnt() { echo /@; }
+	run install_image_check "$img" keep $((32 * 1024 * 1024 * 1024))
+	[ "$status" -eq 0 ]
+	findmnt() { echo /; }
+	run install_image_check "$img" keep $((32 * 1024 * 1024 * 1024))
+	[ "$status" -eq "$INSTALL_EX_FORMAT" ]
 }
 
 @test "image source: none without a live boot" {
@@ -91,7 +121,13 @@ setup() {
 	[ -L "$root/etc/systemd/system/multi-user.target.wants/armbian-resize-filesystem.service" ]
 }
 
-@test "live changes: no upper layer, nothing to do" {
-	run install_image_live_changes "$BATS_TEST_TMPDIR" "$BATS_TEST_TMPDIR/none"
+@test "live changes: no upper layer, the target still loses its live-only files" {
+	local root="$BATS_TEST_TMPDIR/root"
+	mkdir -p "$root/etc" "$root/usr/lib/armbian"
+	echo x >"$root/usr/lib/armbian/armbian-live-preload"
+	printf '%s\n' /usr/lib/armbian/armbian-live-preload /etc/armbian-live-files >"$root/etc/armbian-live-files"
+	run install_image_live_changes "$root" "$BATS_TEST_TMPDIR/none"
 	[ "$status" -eq 0 ]
+	[ ! -e "$root/usr/lib/armbian/armbian-live-preload" ]
+	[ ! -e "$root/etc/armbian-live-files" ]
 }
