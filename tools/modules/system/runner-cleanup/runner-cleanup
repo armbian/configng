@@ -284,6 +284,53 @@ while IFS= read -r pid; do
 	fi
 done < <(pgrep -f 'Runner.Worker' 2>/dev/null)
 
+# The runner units are KillMode=process: `systemctl stop` leaves the Listener
+# and RunnerService.js running. A new Listener then gets "Session conflict"
+# from GitHub, and the unit stops. Start a unit only when no Listener of its
+# user runs. End an idle Listener first. Keep a Listener that runs a job.
+find_runner_unit() {
+	local user="$1" unit_path
+	unit_path=$(grep -l "^User=${user}\$" /etc/systemd/system/actions.runner.*.service 2>/dev/null | head -1)
+	if [[ -n "$unit_path" ]]; then
+		unit_path="${unit_path##*/}"
+		echo "${unit_path%.service}"
+	fi
+}
+
+start_runner_unit() {
+	local user="$1" unit="$2" _
+	if pgrep -u "$user" -f 'Runner.Listener' > /dev/null 2>&1; then
+		if pgrep -u "$user" -f 'Runner.Worker' > /dev/null 2>&1; then
+			note "WARNING: the old listener of ${user} runs a job; ${unit}.service starts on a later pass"
+			return 0
+		fi
+		note "end the old listener of ${user}"
+		run pkill -TERM -u "$user" -f 'Runner.Listener|RunnerService.js'
+		if [[ $DRY_RUN -eq 0 ]]; then
+			for _ in 1 2 3 4 5 6 7 8 9 10; do
+				pgrep -u "$user" -f 'Runner.Listener|RunnerService.js' > /dev/null 2>&1 || break
+				sleep 1
+			done
+			pkill -KILL -u "$user" -f 'Runner.Listener|RunnerService.js' 2>/dev/null || true
+		fi
+	fi
+	run systemctl start "${unit}.service"
+}
+
+# Repair a stopped unit from an earlier pass, for example after a failed start.
+# Each pass tries again. A disabled unit stays off. start_runner_unit ends an
+# idle leftover Listener first.
+for user in "${runner_users[@]}"; do
+	unit=$(find_runner_unit "$user")
+	[[ -n "$unit" ]] || continue
+	systemctl is-active --quiet "${unit}.service" && continue
+	systemctl is-enabled --quiet "${unit}.service" || continue
+	pgrep -u "$user" -f 'Runner.Worker' > /dev/null 2>&1 && continue
+	note "WARNING: ${unit}.service is stopped; starting"
+	start_runner_unit "$user" "$unit" \
+		|| note "WARNING: failed to start ${unit}.service; the next pass tries again"
+done
+
 # Track runners we've stopped but haven't restarted yet. If we get
 # killed (SIGTERM from systemd's RuntimeMaxSec at 30min, or operator
 # Ctrl-C) between the per-runner stop and start below, the EXIT trap
@@ -296,7 +343,7 @@ restart_on_exit() {
 	for u in "${!stopped_unit_for[@]}"; do
 		# Best effort — we may be in shutdown / signal handling
 		# context. Don't propagate further failures.
-		systemctl start "${u}.service" 2>/dev/null || true
+		start_runner_unit "${stopped_unit_for[$u]}" "$u" 2>/dev/null || true
 	done
 	exit $_rc
 }
@@ -328,15 +375,6 @@ note "runner-cleanup: ${#idle[@]} idle, ${#busy[@]} busy runner(s); will clean i
 # matching User= line. Grep by User= to find the right one without
 # needing to know the runner's name.
 # -------------------------------------------------------------------
-find_runner_unit() {
-	local user="$1" unit_path
-	unit_path=$(grep -l "^User=${user}\$" /etc/systemd/system/actions.runner.*.service 2>/dev/null | head -1)
-	if [[ -n "$unit_path" ]]; then
-		unit_path="${unit_path##*/}"
-		echo "${unit_path%.service}"
-	fi
-}
-
 for user in "${idle[@]}"; do
 	# Per-runner whitelist: skip wipe entirely (don't even stop/start
 	# the unit — pointless churn if we're not touching the disk).
@@ -378,7 +416,7 @@ for user in "${idle[@]}"; do
 	if run systemctl stop "${unit}.service"; then
 		# Record in the trap-tracked set BEFORE the wipe — if we
 		# get killed during wipe, the EXIT trap will restart it.
-		[[ $DRY_RUN -eq 0 ]] && stopped_unit_for["$unit"]=1
+		[[ $DRY_RUN -eq 0 ]] && stopped_unit_for["$unit"]="$user"
 		# These runner units are KillMode=process: `systemctl stop` kills only
 		# the unit's main pid and LEAVES a running Runner.Worker (and its build)
 		# alive — "stop" does NOT quiesce a job that slipped in. Wiping now would
@@ -386,7 +424,7 @@ for user in "${idle[@]}"; do
 		# deleting; if one did, restart the unit and skip the wipe this pass.
 		if pgrep -u "$user" -f 'Runner.Worker' > /dev/null 2>&1; then
 			note "WARNING: ${user} still has a running job after stop (KillMode=process) — restarting, NOT wiping"
-			if run systemctl start "${unit}.service"; then
+			if start_runner_unit "$user" "$unit"; then
 				[[ $DRY_RUN -eq 0 ]] && unset 'stopped_unit_for[$unit]'
 			else
 				note "WARNING: failed to restart ${unit}.service for ${user} — runner is offline until manual start"
@@ -394,7 +432,7 @@ for user in "${idle[@]}"; do
 			continue
 		fi
 		wipe_work "$work"
-		if run systemctl start "${unit}.service"; then
+		if start_runner_unit "$user" "$unit"; then
 			[[ $DRY_RUN -eq 0 ]] && unset 'stopped_unit_for[$unit]'
 		else
 			note "WARNING: failed to restart ${unit}.service after wipe — runner ${user} is offline until manual start"
@@ -484,7 +522,7 @@ for user in "${idle[@]}"; do
 		note "WARNING: could not stop ${unit}.service; kernel worktrees of ${user} kept"
 		continue
 	}
-	[[ $DRY_RUN -eq 0 ]] && stopped_unit_for["$unit"]=1
+	[[ $DRY_RUN -eq 0 ]] && stopped_unit_for["$unit"]="$user"
 	if pgrep -u "$user" -f 'Runner.Worker' > /dev/null 2>&1; then
 		note "WARNING: ${user} still has a running job after stop — kernel worktrees kept"
 	elif ! worktree_select "$home"; then
@@ -500,7 +538,7 @@ for user in "${idle[@]}"; do
 		# the records of the kept worktrees too, and their next build fails.
 		note "kernel worktrees of ${user}: $((wt_total / 1048576)) GB kept"
 	fi
-	if run systemctl start "${unit}.service"; then
+	if start_runner_unit "$user" "$unit"; then
 		[[ $DRY_RUN -eq 0 ]] && unset 'stopped_unit_for[$unit]'
 	else
 		note "WARNING: failed to restart ${unit}.service — runner ${user} is offline until manual start"
