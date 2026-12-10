@@ -2127,6 +2127,28 @@ install_image_is_live_root() {
 	_install_live_boot && [[ "$(readlink -f "$1")" == "$(readlink -f /run/live/medium/live/filesystem.btrfs)" ]]
 }
 
+install_crypt_payload_offset_mib() {
+	# install_crypt_payload_offset_mib <data_bytes> - the LUKS data offset in MiB
+	# that luksFormat with CRYPTROOT_PARAMETERS gives: a format of a sparse
+	# temporary file, read back with luksDump. The minimum PBKDF2 cost keeps it
+	# fast; it does not change the layout.
+	local data="$1" tmp key params=() off rc=0
+	read -r -a params <<<"${CRYPTROOT_PARAMETERS:-}"
+	tmp="$(mktemp)" && key="$(mktemp)" || return 1
+	head -c 32 /dev/urandom >"$key"
+	truncate -s $((data + 1024 * 1048576)) "$tmp"
+	if cryptsetup luksFormat -q "${params[@]}" --pbkdf pbkdf2 --pbkdf-force-iterations 1000 --key-file "$key" "$tmp" >>"$INSTALL_LOG" 2>&1; then
+		# LUKS2: "offset: <bytes> [bytes]" of the data segment. LUKS1: "Payload offset: <sectors>".
+		off="$(LC_ALL=C cryptsetup luksDump "$tmp" 2>/dev/null | awk '
+			/^Payload offset:/ { print $3 * 512; exit }
+			/^Data segments:/ { d = 1 }
+			d && /^[[:space:]]*offset:/ { print $2; exit }')"
+	fi
+	rm -f "$tmp" "$key"
+	[[ "$off" =~ ^[0-9]+$ ]] || { install_log ERR "crypt: cannot read the LUKS data offset of CRYPTROOT_PARAMETERS '${CRYPTROOT_PARAMETERS:-}'"; return 1; }
+	echo $(((off + 1048575) / 1048576))
+}
+
 install_image_check() {
 	# install_image_check <image> <mode> <disk_bytes> <plan> - before the disk
 	# is wiped: the image fits the root partition of the plan, and its default
@@ -2137,18 +2159,11 @@ install_image_check() {
 	# The start offset and the other partitions of the plan, in MiB. Mode new
 	# adds a LUKS header. 16 MiB for the alignment.
 	reserved="$(awk -F'[=:]' '/^start=/ { r += $2 } /^part=/ && $2 != "root" && $3 ~ /^[0-9]+MiB$/ { r += $3 + 0 } END { print r + 0 }' <<<"$plan")"
-	# Mode new: the LUKS header, 16 MiB, or --offset (512-byte sectors) in CRYPTROOT_PARAMETERS.
+	# Mode new: the LUKS header. Its size follows CRYPTROOT_PARAMETERS (--offset,
+	# --align-payload, ...): measure it.
 	if [[ "$mode" == new ]]; then
-		local off=16 prev="" w
-		for w in ${CRYPTROOT_PARAMETERS:-}; do
-			if [[ "$prev" == --offset || "$prev" == -o ]] && [[ "$w" =~ ^[0-9]+$ ]]; then
-				off=$(((w * 512 + 1048575) / 1048576))
-			elif [[ "$w" =~ ^(--offset=|-o)([0-9]+)$ ]]; then
-				off=$(((BASH_REMATCH[2] * 512 + 1048575) / 1048576))
-			fi
-			prev="$w"
-		done
-		((off < 16)) && off=16
+		local off
+		off="$(install_crypt_payload_offset_mib "$size")" || return "$INSTALL_EX_FORMAT"
 		reserved=$((reserved + off))
 	fi
 	need=$((size + (reserved + 16) * 1048576))

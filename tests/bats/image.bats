@@ -231,3 +231,18 @@ SD_PLAN=$'start=1\ntable=msdos\npart=root:100%:btrfs:boot'
 	[ "$status" -eq "$INSTALL_EX_NOSPACE" ]
 	unset CRYPTROOT_PARAMETERS
 }
+
+@test "image check: the offset comes from a real format, also for --align-payload" {
+	local img="$BATS_TEST_TMPDIR/filesystem.btrfs"
+	truncate -s 1G "$img"
+	install_image_is_live_root() { return 0; }
+	findmnt() { echo /@; }
+	CRYPTROOT_PARAMETERS="--align-payload 131072"
+	run install_crypt_payload_offset_mib $((1024 * 1024 * 1024))
+	[ "$output" = 64 ]
+	run install_image_check "$img" new $((2600 * 1024 * 1024)) "$UEFI_PLAN"
+	[ "$status" -eq "$INSTALL_EX_NOSPACE" ]
+	unset CRYPTROOT_PARAMETERS
+	run install_crypt_payload_offset_mib $((1024 * 1024 * 1024))
+	[ "$output" = 16 ]
+}
