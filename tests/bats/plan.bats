@@ -457,3 +457,33 @@ _crypt_check_env() {
 	[ "$CRYPTROOT_MAPPER" = mine ]
 	[ "$INSTALL_CRYPT_OPEN" = open ]
 }
+
+# --- initramfs rebuild -------------------------------------------------------
+
+@test "initrd rebuild: an ext4 copy of a plain installed system keeps the initramfs" {
+	_install_live_boot() { return 1; }
+	install_source_crypt_names() { :; }
+	run install_initrd_rebuild_needed 0
+	[ "$status" -ne 0 ]
+}
+
+@test "initrd rebuild: an encrypted target needs a new initramfs" {
+	_install_live_boot() { return 1; }
+	install_source_crypt_names() { :; }
+	run install_initrd_rebuild_needed 1
+	[ "$status" -eq 0 ]
+}
+
+@test "initrd rebuild: a live boot needs a new initramfs (crypt image ISO)" {
+	_install_live_boot() { return 0; }
+	install_source_crypt_names() { :; }
+	run install_initrd_rebuild_needed 0
+	[ "$status" -eq 0 ]
+}
+
+@test "initrd rebuild: an encrypted source needs a new initramfs" {
+	_install_live_boot() { return 1; }
+	install_source_crypt_names() { echo armbian-root; }
+	run install_initrd_rebuild_needed 0
+	[ "$status" -eq 0 ]
+}
