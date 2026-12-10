@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" x="10" y="10" width="44" height="44" viewBox="0 0 64 64">
+ <defs><linearGradient id="armbian-chip" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#4b5563"/><stop offset="1" stop-color="#2b3038"/></linearGradient></defs>
+ <g fill="#9aa3ad">
+  <rect x="21" y="12" width="3" height="7" rx="1"/><rect x="27" y="12" width="3" height="7" rx="1"/><rect x="33" y="12" width="3" height="7" rx="1"/><rect x="39" y="12" width="3" height="7" rx="1"/>
+  <rect x="21" y="45" width="3" height="7" rx="1"/><rect x="27" y="45" width="3" height="7" rx="1"/><rect x="33" y="45" width="3" height="7" rx="1"/><rect x="39" y="45" width="3" height="7" rx="1"/>
+  <rect x="12" y="21" width="7" height="3" rx="1"/><rect x="12" y="27" width="7" height="3" rx="1"/><rect x="12" y="33" width="7" height="3" rx="1"/><rect x="12" y="39" width="7" height="3" rx="1"/>
+  <rect x="45" y="21" width="7" height="3" rx="1"/><rect x="45" y="27" width="7" height="3" rx="1"/><rect x="45" y="33" width="7" height="3" rx="1"/><rect x="45" y="39" width="7" height="3" rx="1"/>
+ </g>
+ <rect x="17" y="17" width="30" height="30" rx="5" fill="url(#armbian-chip)"/>
+ <rect x="24" y="24" width="16" height="16" rx="3" fill="none" stroke="#3b82f6" stroke-width="2.5"/>
+</svg>
