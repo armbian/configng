@@ -1728,6 +1728,8 @@ _module_desktops_change_tier() {
 			if [[ -f "${desktops_dir}/postinst/${de}.sh" ]]; then
 				bash "${desktops_dir}/postinst/${de}.sh" || true
 			fi
+			# Hide the listed entries that the new packages brought.
+			_desktop_hide_apps
 		fi
 	else
 		if [[ ${#to_remove[@]} -eq 0 ]]; then
