@@ -144,6 +144,24 @@ cat >> "$keys" <<- EOF
 echo "user-db:user
 system-db:local" >> $profile
 
+# App grid folders: GNOME's defaults, plus the Ubuntu repository, driver and
+# language tools in System, and Characters and Xournal++ in Utilities.
+# GNOME writes its own defaults only when this list is empty.
+cat > /etc/dconf/db/local.d/00-app-folders <<- EOF
+	[org/gnome/desktop/app-folders]
+	folder-children=['System', 'Utilities']
+
+	[org/gnome/desktop/app-folders/folders/System]
+	name='X-GNOME-Shell-System.directory'
+	translate=true
+	apps=['nm-connection-editor.desktop', 'org.gnome.DejaDup.desktop', 'org.gnome.baobab.desktop', 'org.gnome.DiskUtility.desktop', 'im-config.desktop', 'org.gnome.Logs.desktop', 'org.freedesktop.MalcontentControl.desktop', 'org.gnome.Sysprof.desktop', 'org.gnome.SystemMonitor.desktop', 'org.gnome.tweaks.desktop', 'software-properties-gtk.desktop', 'software-properties-drivers.desktop', 'gnome-language-selector.desktop']
+
+	[org/gnome/desktop/app-folders/folders/Utilities]
+	name='X-GNOME-Shell-Utilities.directory'
+	translate=true
+	apps=['org.gnome.Decibels.desktop', 'org.gnome.Connections.desktop', 'org.gnome.Papers.desktop', 'org.gnome.FileRoller.desktop', 'org.gnome.font-viewer.desktop', 'org.gnome.Loupe.desktop', 'org.gnome.seahorse.Application.desktop', 'org.gnome.Seahorse.desktop', 'org.gnome.Characters.desktop', 'com.github.xournalpp.xournalpp.desktop']
+EOF
+
 dconf update
 
 # Clean up any leftover gnome-ubuntu-panel.desktop hider stub. An
