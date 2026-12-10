@@ -1579,12 +1579,26 @@ _module_desktops_translation_packages() {
 	echo "${want[*]}"
 }
 
-# Install the translations of the system language.
+# The programs that have separate translations. The preload list records the
+# installed ones: a program added later needs its translations.
+DESKTOP_TRANSLATED_PROGRAMS="libreoffice-core thunderbird firefox firefox-esr"
+_module_desktops_translated_programs() {
+	local p out=()
+	for p in $DESKTOP_TRANSLATED_PROGRAMS; do
+		pkg_installed "$p" && out+=("$p")
+	done
+	echo "${out[*]}"
+}
+
+# Install the translations of the system language. DESKTOP_TRANSLATIONS_WANTED:
+# the packages of the system language, for the purge that follows.
 _module_desktops_install_translations() {
 	local lang want=()
+	DESKTOP_TRANSLATIONS_WANTED=""
 	lang=$(_module_desktops_system_lang)
 	[[ -n "$lang" ]] || return 0
 	read -r -a want <<< "$(_module_desktops_translation_packages "$lang")"
+	DESKTOP_TRANSLATIONS_WANTED="${want[*]}"
 	((${#want[@]})) || return 0
 	echo "Installing translations for ${lang}: ${want[*]}"
 	pkg_install -o Dpkg::Options::="--force-confdef" -o Dpkg::Options::="--force-confold" "${want[@]}" ||
@@ -1593,7 +1607,8 @@ _module_desktops_install_translations() {
 }
 
 # At image build: install the translations of DESKTOP_TRANSLATIONS_PRELOAD and
-# write the list file ("<lang> <package>" per line).
+# write the list file: "<lang> <package>" per line, and "@programs <names>",
+# the programs with translations at this time.
 _module_desktops_preload_translations() {
 	local lang p all=() line
 	local -a want
@@ -1616,43 +1631,54 @@ _module_desktops_preload_translations() {
 		fi
 	fi
 	# Only the packages that are installed now.
-	while read -r line; do
-		pkg_installed "${line#* }" && echo "$line"
-	done < "$DESKTOP_TRANSLATIONS_LIST.tmp" > "$DESKTOP_TRANSLATIONS_LIST"
+	{
+		echo "@programs $(_module_desktops_translated_programs)"
+		while read -r line; do
+			pkg_installed "${line#* }" && echo "$line"
+		done < "$DESKTOP_TRANSLATIONS_LIST.tmp"
+	} > "$DESKTOP_TRANSLATIONS_LIST"
 	rm -f "$DESKTOP_TRANSLATIONS_LIST.tmp"
 }
 
-# True when the image preloaded the translations of <lang> and they are installed.
+# True when the image preloaded the translations of <lang>, they are installed,
+# and no program with translations came after the preload.
 _module_desktops_translations_preloaded() {
-	local lang="$1" l p found=0
+	local lang="$1" l p found=0 programs=""
 	[[ -f "$DESKTOP_TRANSLATIONS_LIST" ]] || return 1
 	while read -r l p; do
+		if [[ "$l" == "@programs" ]]; then
+			programs="$p"
+			continue
+		fi
 		[[ "$l" == "$lang" ]] || continue
 		pkg_installed "$p" || return 1
 		found=1
 	done < "$DESKTOP_TRANSLATIONS_LIST"
-	[[ "$found" == 1 ]]
+	[[ "$found" == 1 && "$programs" == "$(_module_desktops_translated_programs)" ]]
 }
 
-# Purge the preloaded translations of the other languages. A package that the
-# system language also uses stays. Packages that are not in the list file stay.
+# Purge the preloaded translations of the other languages. The packages of the
+# system language stay: its list entries and DESKTOP_TRANSLATIONS_WANTED (de_AT
+# uses thunderbird-l10n-de, listed for de_DE). Unlisted packages stay.
 _module_desktops_purge_translations() {
 	[[ -f "$DESKTOP_TRANSLATIONS_LIST" ]] || return 0
 	local lang l p purge=()
 	local -A keep
 	lang=$(_module_desktops_system_lang)
+	for p in ${DESKTOP_TRANSLATIONS_WANTED:-}; do keep[$p]=1; done
 	while read -r l p; do
 		[[ "$l" == "$lang" ]] && keep[$p]=1
 	done < "$DESKTOP_TRANSLATIONS_LIST"
 	while read -r l p; do
+		[[ "$l" == @* ]] && continue
 		[[ -z "${keep[$p]:-}" ]] && pkg_installed "$p" && [[ " ${purge[*]} " != *" $p "* ]] && purge+=("$p")
 	done < "$DESKTOP_TRANSLATIONS_LIST"
 	if ((${#purge[@]})); then
 		echo "Removing the translations of other languages: ${purge[*]}"
 		pkg_remove "${purge[@]}" || { echo "Warning: translations of other languages not removed" >&2; return 0; }
 	fi
-	# The list keeps the system language only.
-	awk -v lang="$lang" '$1 == lang' "$DESKTOP_TRANSLATIONS_LIST" > "$DESKTOP_TRANSLATIONS_LIST.tmp" \
+	# The list keeps the program line and the system language only.
+	awk -v lang="$lang" '$1 == "@programs" || $1 == lang' "$DESKTOP_TRANSLATIONS_LIST" > "$DESKTOP_TRANSLATIONS_LIST.tmp" \
 		&& mv "$DESKTOP_TRANSLATIONS_LIST.tmp" "$DESKTOP_TRANSLATIONS_LIST"
 	return 0
 }

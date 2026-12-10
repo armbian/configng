@@ -14,6 +14,7 @@ setup() {
 	pkg_installed() { grep -qx "$1" "$INSTALLED"; }
 	pkg_install() { local a; for a in "$@"; do [[ "$a" == -* || "$a" == Dpkg::* ]] || echo "$a" >>"$INSTALLED"; done; }
 	pkg_remove() { printf '%s\n' "$@" >>"$REMOVED"; local p; for p in "$@"; do sed -i "/^$p\$/d" "$INSTALLED"; done; }
+	unset DESKTOP_TRANSLATIONS_WANTED
 }
 
 @test "preloaded: true when all packages of the language are installed" {
@@ -26,6 +27,28 @@ setup() {
 	[ "$status" -ne 0 ]
 	run _module_desktops_translations_preloaded sl_SI
 	[ "$status" -ne 0 ]
+}
+
+@test "preloaded: false when a program with translations came after the preload" {
+	printf '%s\n' "@programs firefox-esr" "de_DE hunspell-de-de" >"$DESKTOP_TRANSLATIONS_LIST"
+	printf '%s\n' firefox-esr hunspell-de-de >"$INSTALLED"
+	run _module_desktops_translations_preloaded de_DE
+	[ "$status" -eq 0 ]
+	# A tier upgrade adds Thunderbird: its translations need the normal install.
+	echo thunderbird >>"$INSTALLED"
+	run _module_desktops_translations_preloaded de_DE
+	[ "$status" -ne 0 ]
+}
+
+@test "purge: a regional variant keeps the packages that its language uses" {
+	printf '%s\n' "@programs thunderbird" "de_DE thunderbird-l10n-de" "fr_FR thunderbird-l10n-fr" >"$DESKTOP_TRANSLATIONS_LIST"
+	printf '%s\n' thunderbird thunderbird-l10n-de thunderbird-l10n-fr >"$INSTALLED"
+	_module_desktops_system_lang() { echo de_AT; }
+	DESKTOP_TRANSLATIONS_WANTED="thunderbird-l10n-de"
+	run _module_desktops_purge_translations
+	[ "$(cat "$REMOVED")" = "thunderbird-l10n-fr" ]
+	grep -qx thunderbird-l10n-de "$INSTALLED"
+	grep -qx "@programs thunderbird" "$DESKTOP_TRANSLATIONS_LIST"
 }
 
 @test "purge: the other languages go, the system language and unlisted packages stay" {
@@ -68,6 +91,7 @@ setup() {
 	run _module_desktops_preload_translations
 	[ "$status" -eq 0 ]
 	[ "$(sort "$INSTALLED" | xargs)" = "hunspell-pt thunderbird-l10n-pt-br thunderbird-l10n-pt-pt" ]
-	[ "$(grep -c . "$DESKTOP_TRANSLATIONS_LIST")" -eq 4 ]
+	[ "$(grep -c . "$DESKTOP_TRANSLATIONS_LIST")" -eq 5 ]
 	grep -qx "pt_BR hunspell-pt" "$DESKTOP_TRANSLATIONS_LIST"
+	grep -q "^@programs" "$DESKTOP_TRANSLATIONS_LIST"
 }
