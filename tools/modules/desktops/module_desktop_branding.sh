@@ -22,6 +22,7 @@ function module_desktop_branding() {
 			echo "Install Armbian branding assets for a desktop environment:"
 			echo "  - Greeter configuration (LightDM, SDDM)"
 			echo "  - Default user skeleton configs"
+			echo "  - Hidden app menu entries"
 			echo "  - Wallpapers and login wallpapers"
 			echo "  - Desktop icons and login logo"
 			echo "  - GNOME wallpaper properties XML"
@@ -166,6 +167,22 @@ function module_desktop_branding() {
 				mkdir -p /usr/share/gnome-shell/extensions
 				cp -R "$desktop_dir/branding/gdm/extensions/." /usr/share/gnome-shell/extensions/
 				install -m 644 "$desktop_dir/branding/gdm/95-armbian-login" /usr/share/gdm/dconf/95-armbian-login
+			fi
+
+			# Hidden apps. A copy with NoDisplay=true in /usr/local/share/applications
+			# wins over /usr/share/applications for all users. The app still starts.
+			if [[ -f "$desktop_dir/branding/hidden-apps" ]]; then
+				local app src
+				mkdir -p /usr/local/share/applications
+				while read -r app; do
+					app=${app%%#*}
+					app=${app//[[:space:]]/}
+					src=/usr/share/applications/$app
+					[[ -n $app && -f $src ]] || continue
+					awk '/^\[/ { g = $0; print; if (g == "[Desktop Entry]") print "NoDisplay=true"; next }
+						g == "[Desktop Entry]" && /^NoDisplay[[:space:]]*=/ { next }
+						{ print }' "$src" > "/usr/local/share/applications/$app"
+				done < "$desktop_dir/branding/hidden-apps"
 			fi
 
 			# DE-specific postinst script. Runs unconditionally — including

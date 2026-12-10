@@ -1,0 +1,12 @@
+# Desktop entries that the app menus do not show, for all users.
+# module_desktop_branding hides each one that is installed.
+exo-mail-reader.desktop
+exo-web-browser.desktop
+htop.desktop
+mate-color-select.desktop
+mate-terminal.desktop
+mc.desktop
+mcedit.desktop
+thunar-bulk-rename.desktop
+xfce4-about.desktop
+yelp.desktop
