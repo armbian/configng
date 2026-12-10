@@ -11,6 +11,22 @@ if [ -f "$armbian" ] && [ -d "${default%/*}" ]; then
 	ln -sf "$armbian" "$default"
 fi
 
+# Icons in the Cutefish style for two apps: Additional Drivers names the
+# icon "jockey", which no theme has, and Armbian Imager has a dark tile.
+# The drawing goes on the theme's own tile. /usr/local keeps it out of the
+# theme package; the theme searches there first.
+icons_src="$(dirname "$(readlink -f "$0")")/../branding/cutefish/icons"
+plate=/usr/share/icons/Cutefish/apps/scalable/cutefish-application-plate.svg
+icons_dst=/usr/local/share/icons/Cutefish/apps/scalable
+if [ -f "$plate" ] && [ -d "$icons_src" ]; then
+	mkdir -p "$icons_dst"
+	plate_svg=$(cat "$plate")
+	for icon in "$icons_src"/*.svg; do
+		[ -f "$icon" ] || continue
+		printf '%s%s\n</svg>\n' "${plate_svg%</svg>*}" "$(cat "$icon")" > "$icons_dst/${icon##*/}"
+	done
+fi
+
 # Dock: Files, Terminal, the browser and Settings. The other Cutefish apps
 # stay in the Apps grid. The dock reads Dock/Pinned from
 # ~/.config/cutefish/shell.conf; without it, it pins 11 apps.
