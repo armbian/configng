@@ -12,7 +12,8 @@ description: "Packages installed for every desktop, in tiers"
 #             editor, calculator, image/PDF viewer, media player,
 #             archive tool, torrent client). Around 1 GB.
 #   full    — mid + office suite + creative tools (LibreOffice,
-#             GIMP, Inkscape, Thunderbird, Audacity). Around 2.5 GB.
+#             GIMP, Inkscape, Thunderbird, Audacity) + VS Code.
+#             Around 2.5 GB.
 #
 # Tiers are additive: installing 'full' implies 'mid' implies
 # 'minimal'. The parser walks them in order and accumulates packages.
@@ -101,7 +102,6 @@ tiers:
       - file-roller          # archive manager
       - xournalpp            # PDF annotation and handwritten notes
       - armbian-imager       # SD-card image flasher (from apt.armbian.com)
-      - code                 # VS Code (from apt.armbian.com)
       - cups-pk-helper       # polkit bridge — lets GNOME/KDE printer panels
                              # unlock cups config without sudo. Other DEs
                              # get this transitively via system-config-printer.
@@ -166,6 +166,7 @@ tiers:
       - gimp
       - inkscape
       - audacity
+      - code                 # VS Code (from apt.armbian.com)
 
 # Browser substitution table for the literal `browser` token in any
 # tier. The parser replaces `browser` with the right package per
@@ -421,11 +422,11 @@ tier_overrides:
       arm64:
         packages: [opencode]
       armhf:
-        packages_remove: [armbian-imager, code]
+        packages_remove: [armbian-imager]
       riscv64:
-        packages_remove: [armbian-imager, code]
+        packages_remove: [armbian-imager]
       loong64:
-        packages_remove: [armbian-imager, code]
+        packages_remove: [armbian-imager]
     releases:
       # thunderbird: no build on armhf (all releases) and on noble and
       # resolute riscv64. Ubuntu's amd64/arm64 thunderbird .deb is a
@@ -465,16 +466,19 @@ tier_overrides:
         architectures:
           armhf:    { packages_remove: [thunderbird, gh] }
       sid:
-        # `code` is not tracked for sid in apt.armbian.com (Debian unstable;
-        # vendor debs may break) — strip on amd64/arm64 here. armhf and
-        # riscv64 already get `code` stripped arch-wide above. No discord
-        # sid build.
+        # No discord sid build.
         architectures:
-          amd64:  { packages_remove: [code, discord] }
-          arm64:  { packages_remove: [code] }
+          amd64:  { packages_remove: [discord] }
           armhf:  { packages_remove: [thunderbird] }
   full:
     # Coding agents and AI apps install from the app store, not from a tier.
+    architectures:
+      armhf:
+        packages_remove: [code]
+      riscv64:
+        packages_remove: [code]
+      loong64:
+        packages_remove: [code]
     releases:
       jammy:
         # libreoffice + libreoffice-gtk3 were never built for
