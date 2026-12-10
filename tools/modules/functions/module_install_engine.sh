@@ -2067,7 +2067,7 @@ install_image_copy() {
 	# Emit percentages lo..hi to progress_fd.
 	local src="$1" dst="$2" pfd="${3:-1}" lo="${4:-0}" hi="${5:-100}"
 	local size pieces n done=0 p last="$lo" rc_file
-	size="$(blockdev --getsize64 "$src" 2>/dev/null || stat -c %s "$src")" || return "$INSTALL_EX_TRANSFER"
+	size="$(blockdev --getsize64 "$src" 2>/dev/null || stat -L -c %s "$src")" || return "$INSTALL_EX_TRANSFER"
 	(( size <= $(blockdev --getsize64 "$dst") )) \
 		|| { install_log ERR "image: $src ($size B) does not fit $dst"; return "$INSTALL_EX_NOSPACE"; }
 	pieces=$(( (size + 67108863) / 67108864 ))
@@ -2122,13 +2122,17 @@ install_image_is_live_root() {
 }
 
 install_image_check() {
-	# install_image_check <image> <mode> <disk_bytes> - before the disk is
-	# wiped: the image fits the root partition of the plan, and its default
+	# install_image_check <image> <mode> <disk_bytes> <plan> - before the disk
+	# is wiped: the image fits the root partition of the plan, and its default
 	# subvolume is @, which fstab and GRUB name.
-	local img="$1" mode="$2" cap="$3" size need root sub="" map="armbian-image-check" key="${INSTALL_IMAGE_KEY:-/etc/rootfs.key}"
-	size="$(stat -c %s "$img")" || return "$INSTALL_EX_TRANSFER"
-	# ESP 512 MiB, /boot 1 GiB, a new LUKS header 16 MiB, alignment.
-	need=$((size + (512 + 1024 + 16 + 64) * 1048576))
+	local img="$1" mode="$2" cap="$3" plan="$4" size need reserved root sub="" map="armbian-image-check" key="${INSTALL_IMAGE_KEY:-/etc/rootfs.key}"
+	# -L: INSTALL_IMAGE can be a link.
+	size="$(stat -L -c %s "$img")" || return "$INSTALL_EX_TRANSFER"
+	# The start offset and the other partitions of the plan, in MiB. Mode new
+	# adds a LUKS header. 16 MiB for the alignment.
+	reserved="$(awk -F'[=:]' '/^start=/ { r += $2 } /^part=/ && $2 != "root" && $3 ~ /^[0-9]+MiB$/ { r += $3 + 0 } END { print r + 0 }' <<<"$plan")"
+	[[ "$mode" == new ]] && reserved=$((reserved + 16))
+	need=$((size + (reserved + 16) * 1048576))
 	((cap >= need)) || { install_log ERR "image: $img ($size B) does not fit the disk ($cap B)"; return "$INSTALL_EX_NOSPACE"; }
 	if install_image_is_live_root "$img"; then
 		sub="$(findmnt -no FSROOT /run/live/rootfs/filesystem.btrfs 2>/dev/null)"
@@ -2396,12 +2400,12 @@ install_run_scenario() {
 	# An image clone gets a /boot partition also without encryption: grub-install
 	# then runs during the clone.
 	local boot_part="$crypt"
-	if [[ -n "$img" ]]; then
-		boot_part=1
-		install_image_check "$img" "$img_mode" "$cap" || return
-	fi
+	[[ -n "$img" ]] && boot_part=1
 	local plan; plan="$(install_plan_layout "$boot_mode" "$fs" "$is_uefi" "$cap" "$sec" "$has_swap" "$table_pref" "$boot_part")" \
 		|| { install_log ERR "scenario: planning failed"; return "$INSTALL_EX_PARTITION"; }
+	if [[ -n "$img" ]]; then
+		install_image_check "$img" "$img_mode" "$cap" "$plan" || return
+	fi
 	install_log INFO "scenario: $boot_mode on $disk (${cap}B, ${sec}B sectors) fs=$fs crypt=$crypt"$'\n'"$plan"
 
 	# Partition, then build the mkfs map + remember the role->device mapping.

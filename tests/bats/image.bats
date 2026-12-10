@@ -58,10 +58,32 @@ setup() {
 	[ "$status" -ne 0 ]
 }
 
+UEFI_PLAN=$'start=1\ntable=gpt\npart=esp:512MiB:vfat:esp,boot\npart=boot:1024MiB:ext4:\npart=root:100%:btrfs:'
+SD_PLAN=$'start=1\ntable=msdos\npart=root:100%:btrfs:boot'
+
 @test "image check: an image larger than the disk stops before the disk is wiped" {
 	local img="$BATS_TEST_TMPDIR/filesystem.btrfs"
 	truncate -s 6G "$img"
-	run install_image_check "$img" plain $((4 * 1024 * 1024 * 1024))
+	run install_image_check "$img" plain $((4 * 1024 * 1024 * 1024)) "$UEFI_PLAN"
+	[ "$status" -eq "$INSTALL_EX_NOSPACE" ]
+}
+
+@test "image check: the size of a linked image counts, not of the link" {
+	local img="$BATS_TEST_TMPDIR/filesystem.btrfs"
+	truncate -s 6G "$img"
+	ln -s "$img" "$BATS_TEST_TMPDIR/link.btrfs"
+	run install_image_check "$BATS_TEST_TMPDIR/link.btrfs" plain $((4 * 1024 * 1024 * 1024)) "$UEFI_PLAN"
+	[ "$status" -eq "$INSTALL_EX_NOSPACE" ]
+}
+
+@test "image check: the space comes from the plan; sd mode has no ESP and no /boot" {
+	local img="$BATS_TEST_TMPDIR/filesystem.btrfs"
+	truncate -s 1G "$img"
+	install_image_is_live_root() { return 0; }
+	findmnt() { echo /@; }
+	run install_image_check "$img" plain $((2 * 1024 * 1024 * 1024)) "$SD_PLAN"
+	[ "$status" -eq 0 ]
+	run install_image_check "$img" plain $((2 * 1024 * 1024 * 1024)) "$UEFI_PLAN"
 	[ "$status" -eq "$INSTALL_EX_NOSPACE" ]
 }
 
@@ -70,10 +92,10 @@ setup() {
 	truncate -s 1G "$img"
 	install_image_is_live_root() { return 0; }
 	findmnt() { echo /@; }
-	run install_image_check "$img" keep $((32 * 1024 * 1024 * 1024))
+	run install_image_check "$img" keep $((32 * 1024 * 1024 * 1024)) "$UEFI_PLAN"
 	[ "$status" -eq 0 ]
 	findmnt() { echo /; }
-	run install_image_check "$img" keep $((32 * 1024 * 1024 * 1024))
+	run install_image_check "$img" keep $((32 * 1024 * 1024 * 1024)) "$UEFI_PLAN"
 	[ "$status" -eq "$INSTALL_EX_FORMAT" ]
 }
 

@@ -762,14 +762,17 @@ partitioner_menu() {
 }
 
 # True when an install in boot mode <mode> clones the btrfs root image of a
-# live ISO: the engine takes the image only in install_run_scenario, and a
-# LUKS image only in a mode with /boot apart. The kernel must mount btrfs.
+# live ISO: the engine takes the image only in install_run_scenario. A clone
+# that stays encrypted needs a mode with /boot apart, as in the engine. The
+# kernel must mount btrfs.
 partitioner_clone_applies() {
 	local mode="$1" img
 	case "$mode" in uefi-dualboot|split-emmc) return 1 ;; esac
 	install_fs_kernel_supported btrfs || return 1
 	img="$(install_image_source)" || return 1
-	if install_image_is_luks "$img" && ! install_crypt_mode_ok "$mode"; then return 1; fi
+	case "$(install_image_mode "$img")" in
+		keep|rekey) install_crypt_mode_ok "$mode" || return 1 ;;
+	esac
 	return 0
 }
 

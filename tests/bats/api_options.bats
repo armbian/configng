@@ -47,12 +47,17 @@ setup() {
 	[ "$status" -ne 0 ]
 	run partitioner_clone_applies split-emmc
 	[ "$status" -ne 0 ]
-	# A LUKS image needs a mode with /boot apart.
+	# A LUKS image that stays encrypted needs a mode with /boot apart.
 	install_image_is_luks() { return 0; }
 	run partitioner_clone_applies sd
 	[ "$status" -ne 0 ]
 	run partitioner_clone_applies uefi
 	[ "$status" -eq 0 ]
+	# Decrypted, it clones in sd mode too.
+	INSTALL_IMAGE_DECRYPT=yes
+	run partitioner_clone_applies sd
+	[ "$status" -eq 0 ]
+	unset INSTALL_IMAGE_DECRYPT
 	# No btrfs in the running kernel.
 	install_fs_kernel_supported() { return 1; }
 	run partitioner_clone_applies uefi
