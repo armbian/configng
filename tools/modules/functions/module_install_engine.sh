@@ -1951,6 +1951,16 @@ install_source_crypt_names() {
 	return 0
 }
 
+install_initrd_rebuild_needed() {
+	# install_initrd_rebuild_needed <crypt> - true when the target needs a new
+	# initramfs also for ext4. A live boot's initramfs comes from the image:
+	# a crypt image's initramfs waits for the image's LUKS root.
+	[[ "$1" == 1 ]] || _install_live_boot || [[ -n "$(install_source_crypt_names)" ]]
+}
+
+# Overridable in tests. Impure: reads the live-boot run directory.
+_install_live_boot() { [[ -d /run/live ]]; }
+
 install_crypt_configure_target() {
 	# install_crypt_configure_target <rootfs> <luks_partition> <keyfile>
 	# Write the target's crypttab, keyfile, initramfs and dropbear settings.
@@ -2224,7 +2234,7 @@ install_run_scenario() {
 		# of an encrypted running system, which the target cannot unlock.
 		install_crypt_configure_target "$mp" "$luks_dev" "$keyfile" || { rc=$INSTALL_EX_BOOTCFG; break; }
 		local initrd_force=0
-		{ [[ "$crypt" == 1 ]] || [[ -n "$(install_source_crypt_names)" ]]; } && initrd_force=1
+		install_initrd_rebuild_needed "$crypt" && initrd_force=1
 		if [[ "$copy_boot" == 1 ]]; then
 			install_update_initramfs "$mp" "$fs" "$initrd_force" || { rc=$INSTALL_EX_BOOTCFG; break; }
 		fi
@@ -2388,7 +2398,7 @@ install_run_split() {
 
 		install_crypt_configure_target "$mp" "$luks_dev" "$keyfile" || { rc=$INSTALL_EX_BOOTCFG; break; }
 		local initrd_force=0
-		{ [[ "$crypt" == 1 ]] || [[ -n "$(install_source_crypt_names)" ]]; } && initrd_force=1
+		install_initrd_rebuild_needed "$crypt" && initrd_force=1
 		# Module root fs (btrfs/f2fs) needs its driver in the eMMC /boot initramfs.
 		# Fatal on failure - see install_run_scenario's identical guard.
 		install_update_initramfs "$mp" "$fs" "$initrd_force" || { rc=$INSTALL_EX_BOOTCFG; break; }
@@ -2548,7 +2558,7 @@ install_run_dualboot() {
 		install_gen_fstab "$root_uuid" "$fs" "$boot_uuid" ext4 "$esp_uuid" >"$mp/etc/fstab" || { rc=$INSTALL_EX_BOOTCFG; break; }
 		install_crypt_configure_target "$mp" "$luks_dev" "$keyfile" || { rc=$INSTALL_EX_BOOTCFG; break; }
 		local initrd_force=0
-		{ [[ "$crypt" == 1 ]] || [[ -n "$(install_source_crypt_names)" ]]; } && initrd_force=1
+		install_initrd_rebuild_needed "$crypt" && initrd_force=1
 		# Fatal on failure - see install_run_scenario's identical guard.
 		install_update_initramfs "$mp" "$fs" "$initrd_force" || { rc=$INSTALL_EX_BOOTCFG; break; }
 		echo 95
