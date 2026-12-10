@@ -14,7 +14,8 @@ fi
 # Dock: Files, Terminal, the browser and Settings. The other Cutefish apps
 # stay in the Apps grid. The dock reads Dock/Pinned from
 # ~/.config/cutefish/shell.conf; without it, it pins 11 apps.
-# module_update_skel copies the file to existing users.
+# New users get it from /etc/skel. An existing user has the file from the
+# first login, without the pins: add them as the user, not as root.
 pins="cutefish-filemanager, cutefish-terminal"
 for app in google-chrome chromium chromium-browser firefox-esr firefox; do
 	if [ -f "/usr/share/applications/${app}.desktop" ]; then
@@ -28,3 +29,15 @@ conf=/etc/skel/.config/cutefish/shell.conf
 if [ ! -f "$conf" ] || ! grep -q '^\[Dock\]' "$conf"; then
 	printf '[Dock]\nPinned=%s\n' "$pins" >> "$conf"
 fi
+while IFS=: read -r username _ uid _ _ home _; do
+	[ "$uid" -ge 1000 ] && [ "$uid" -lt 65534 ] && [ -d "$home" ] || continue
+	runuser -u "$username" -- sh -c '
+		f="$1/.config/cutefish/shell.conf"
+		[ -f "$f" ] && [ ! -L "$f" ] || exit 0
+		grep -q "^Pinned=" "$f" && exit 0
+		if grep -q "^\[Dock\]$" "$f"; then
+			sed -i "/^\[Dock\]\$/a Pinned=$2" "$f"
+		else
+			printf "\n[Dock]\nPinned=%s\n" "$2" >> "$f"
+		fi' sh "$home" "$pins"
+done < /etc/passwd
