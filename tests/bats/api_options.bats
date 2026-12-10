@@ -16,6 +16,7 @@ setup() {
 	install_disk_has_bitlocker() { return 1; }
 	blockdev() { echo 512110190592; }
 	partitioner_modes_for() { echo "uefi"; }
+	install_image_source() { return 1; }
 	# [[ -b ]] cannot be stubbed: run the function body on a fake target check.
 	eval "$(declare -f partitioner_api_options | sed 's/\[\[ -b "\$target" \]\]/true/')"
 }
@@ -28,6 +29,13 @@ setup() {
 	[ "$(jq -c '[.modes[] | [.id, .crypt]]' <<<"$output")" = '[["uefi",true]]' ]
 	[ "$(jq -c .fs <<<"$output")" = '["ext4","btrfs"]' ]
 	[ "$(jq -r .dualboot <<<"$output")" = "null" ]
+}
+
+@test "options: a live ISO with a root image offers btrfs first, the default" {
+	install_image_source() { echo /run/live/medium/live/filesystem.btrfs; }
+	install_fs_kernel_supported() { return 0; }
+	run partitioner_api_options /dev/nvme0n1
+	[ "$(jq -c .fs <<<"$output")" = '["btrfs","ext4","f2fs"]' ]
 }
 
 @test "options: sd mode cannot encrypt" {
