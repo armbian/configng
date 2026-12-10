@@ -144,8 +144,9 @@ cat >> "$keys" <<- EOF
 echo "user-db:user
 system-db:local" >> $profile
 
-# App grid folders: GNOME's defaults, plus the Ubuntu repository, driver and
-# language tools in System, and Characters and Xournal++ in Utilities.
+# App grid folders: GNOME's defaults, plus Armbian Config and the Ubuntu
+# repository, driver and language tools in System, and Characters and
+# Xournal++ in Utilities.
 # GNOME writes its own defaults only when this list is empty.
 cat > /etc/dconf/db/local.d/00-app-folders <<- EOF
 	[org/gnome/desktop/app-folders]
@@ -154,7 +155,7 @@ cat > /etc/dconf/db/local.d/00-app-folders <<- EOF
 	[org/gnome/desktop/app-folders/folders/System]
 	name='X-GNOME-Shell-System.directory'
 	translate=true
-	apps=['nm-connection-editor.desktop', 'org.gnome.DejaDup.desktop', 'org.gnome.baobab.desktop', 'org.gnome.DiskUtility.desktop', 'im-config.desktop', 'org.gnome.Logs.desktop', 'org.freedesktop.MalcontentControl.desktop', 'org.gnome.Sysprof.desktop', 'org.gnome.SystemMonitor.desktop', 'org.gnome.tweaks.desktop', 'software-properties-gtk.desktop', 'software-properties-drivers.desktop', 'gnome-language-selector.desktop']
+	apps=['nm-connection-editor.desktop', 'org.gnome.DejaDup.desktop', 'org.gnome.baobab.desktop', 'org.gnome.DiskUtility.desktop', 'im-config.desktop', 'org.gnome.Logs.desktop', 'org.freedesktop.MalcontentControl.desktop', 'org.gnome.Sysprof.desktop', 'org.gnome.SystemMonitor.desktop', 'org.gnome.tweaks.desktop', 'software-properties-gtk.desktop', 'software-properties-drivers.desktop', 'gnome-language-selector.desktop', 'configng.desktop']
 
 	[org/gnome/desktop/app-folders/folders/Utilities]
 	name='X-GNOME-Shell-Utilities.directory'
