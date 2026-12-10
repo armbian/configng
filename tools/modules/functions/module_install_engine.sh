@@ -2112,8 +2112,14 @@ install_image_keeps_initramfs() {
 	# install_image_keeps_initramfs <mode> <image> - true when the initramfs
 	# that the install copies boots the target: the running /boot comes from
 	# this image (the live root), and the mode keeps its boot setup: no
-	# encryption, or the LUKS image as it is.
-	[[ "$1" == plain || "$1" == keep ]] && install_image_is_live_root "$2"
+	# encryption, or the LUKS image as it is with the mapper name of the image
+	# (armbian-root) and without SSH unlock.
+	install_image_is_live_root "$2" || return 1
+	case "$1" in
+		plain) return 0 ;;
+		keep) [[ "${CRYPTROOT_MAPPER:-armbian-root}" == armbian-root && "${CRYPTROOT_SSH_UNLOCK:-no}" != yes ]] ;;
+		*) return 1 ;;
+	esac
 }
 
 install_image_is_live_root() {
@@ -2131,7 +2137,17 @@ install_image_check() {
 	# The start offset and the other partitions of the plan, in MiB. Mode new
 	# adds a LUKS header. 16 MiB for the alignment.
 	reserved="$(awk -F'[=:]' '/^start=/ { r += $2 } /^part=/ && $2 != "root" && $3 ~ /^[0-9]+MiB$/ { r += $3 + 0 } END { print r + 0 }' <<<"$plan")"
-	[[ "$mode" == new ]] && reserved=$((reserved + 16))
+	# Mode new: the LUKS header, 16 MiB, or --offset (512-byte sectors) in CRYPTROOT_PARAMETERS.
+	if [[ "$mode" == new ]]; then
+		local off=16 prev="" w
+		for w in ${CRYPTROOT_PARAMETERS:-}; do
+			[[ "$prev" == --offset ]] && [[ "$w" =~ ^[0-9]+$ ]] && off=$(((w * 512 + 1048575) / 1048576))
+			[[ "$w" =~ ^--offset=([0-9]+)$ ]] && off=$(((BASH_REMATCH[1] * 512 + 1048575) / 1048576))
+			prev="$w"
+		done
+		((off < 16)) && off=16
+		reserved=$((reserved + off))
+	fi
 	need=$((size + (reserved + 16) * 1048576))
 	((cap >= need)) || { install_log ERR "image: $img ($size B) does not fit the disk ($cap B)"; return "$INSTALL_EX_NOSPACE"; }
 	if install_image_is_live_root "$img"; then

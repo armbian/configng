@@ -52,6 +52,43 @@ setup() {
 	done
 }
 
+@test "image initramfs: rebuilt for another mapper name or SSH unlock" {
+	install_image_is_live_root() { return 0; }
+	CRYPTROOT_MAPPER=mine
+	run install_image_keeps_initramfs keep img
+	[ "$status" -ne 0 ]
+	CRYPTROOT_MAPPER=armbian-root CRYPTROOT_SSH_UNLOCK=yes
+	run install_image_keeps_initramfs keep img
+	[ "$status" -ne 0 ]
+	CRYPTROOT_SSH_UNLOCK=no
+	run install_image_keeps_initramfs keep img
+	[ "$status" -eq 0 ]
+	unset CRYPTROOT_MAPPER CRYPTROOT_SSH_UNLOCK
+}
+
+@test "image check: the reserved bootloader area and swap of an eMMC plan count" {
+	local img="$BATS_TEST_TMPDIR/filesystem.btrfs"
+	truncate -s 1G "$img"
+	local plan=$'start=1024\ntable=msdos\npart=boot:512MiB:ext4:boot\npart=swap:256MiB:swap:\npart=root:100%:btrfs:'
+	run install_image_check "$img" plain $((2640 * 1024 * 1024)) "$plan"
+	[ "$status" -eq "$INSTALL_EX_NOSPACE" ]
+}
+
+@test "image check: mode new counts a larger LUKS offset" {
+	local img="$BATS_TEST_TMPDIR/filesystem.btrfs"
+	truncate -s 1G "$img"
+	install_image_is_live_root() { return 0; }
+	findmnt() { echo /@; }
+	# 1024 + 512 + 1024 + 16 alignment + 16 header = 2592 MiB fit 2600 MiB.
+	run install_image_check "$img" new $((2600 * 1024 * 1024)) "$UEFI_PLAN"
+	[ "$status" -eq 0 ]
+	# --offset 65536 sectors: a 32 MiB header.
+	CRYPTROOT_PARAMETERS="--pbkdf pbkdf2 --offset 65536"
+	run install_image_check "$img" new $((2600 * 1024 * 1024)) "$UEFI_PLAN"
+	[ "$status" -eq "$INSTALL_EX_NOSPACE" ]
+	unset CRYPTROOT_PARAMETERS
+}
+
 @test "image initramfs: rebuilt for an image that the live system does not run from" {
 	install_image_is_live_root() { return 1; }
 	run install_image_keeps_initramfs keep img
