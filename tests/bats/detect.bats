@@ -52,9 +52,9 @@ setup() {
 @test "detect: classifies roles from name and bus" {
 	run install_detect_targets "" "$(cat "$FIX/lsblk_multidisk.json")"
 	# fields: name role size sector bus rota model
-	echo "$output" | grep -qP '^mmcblk0\tmmc\t'
-	echo "$output" | grep -qP '^nvme0n1\tnvme\t'
-	echo "$output" | grep -qP '^sda\tusb\t'
+	grep -qP '^mmcblk0\tmmc\t' <<<"$output"
+	grep -qP '^nvme0n1\tnvme\t' <<<"$output"
+	grep -qP '^sda\tusb\t' <<<"$output"
 }
 
 @test "detect: excludes eMMC boot0/boot1/rpmb hardware partitions" {
@@ -64,7 +64,7 @@ setup() {
 	run install_detect_targets "" "$(cat "$FIX/lsblk_emmc.json")"
 	[ "$status" -eq 0 ]
 	[ "${#lines[@]}" -eq 1 ]
-	echo "$output" | grep -qP '^mmcblk0\tmmc\t'
+	grep -qP '^mmcblk0\tmmc\t' <<<"$output"
 	[[ "$output" != *"boot0"* ]]
 	[[ "$output" != *"boot1"* ]]
 	[[ "$output" != *"rpmb"* ]]
@@ -122,12 +122,12 @@ setup() {
 	[ "$status" -eq 0 ]
 	[ "${#lines[@]}" -eq 1 ]
 	[[ "$output" != *"mtdblock"* ]]
-	echo "$output" | grep -qP '^nvme0n1\tnvme\t'
+	grep -qP '^nvme0n1\tnvme\t' <<<"$output"
 }
 
 @test "detect: surfaces sector size and model" {
 	run install_detect_targets "" "$(cat "$FIX/lsblk_4kn_large.json")"
 	# 4Kn NVMe reports phy-sec 4096 in field 4.
-	echo "$output" | grep -qP '^nvme0n1\tnvme\t4000787030016\t4096\t'
+	grep -qP '^nvme0n1\tnvme\t4000787030016\t4096\t' <<<"$output"
 	[[ "$output" == *"WD Black SN850 4TB"* ]]
 }

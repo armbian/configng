@@ -45,8 +45,8 @@ _ptable() { sfdisk -d "$LOOP" 2>/dev/null; }
 	run install_apply_partitions "$LOOP" "$plan"
 	[ "$status" -eq 0 ]
 	# Label type and the ESP partition type GUID, straight from the on-disk table.
-	_ptable | grep -q '^label: gpt'
-	_ptable | grep -q "^${LOOP}p1 : .*type=C12A7328-F81F-11D2-BA4B-00A0C93EC93B"
+	grep -q '^label: gpt' <<<"$(_ptable)"
+	grep -q "^${LOOP}p1 : .*type=C12A7328-F81F-11D2-BA4B-00A0C93EC93B" <<<"$(_ptable)"
 	# Two partition nodes exist.
 	[ -b "${LOOP}p1" ]
 	[ -b "${LOOP}p2" ]
@@ -122,13 +122,13 @@ _ptable() { sfdisk -d "$LOOP" 2>/dev/null; }
 	local plan; plan="$(install_plan_layout emmc ext4 0 $((8*1024*1024*1024)) 512 0)"
 	run install_apply_partitions "$LOOP" "$plan"
 	[ "$status" -eq 0 ]
-	_ptable | grep -q '^label: dos'
-	_ptable | grep -q "^${LOOP}p1 : .*bootable"
+	grep -q '^label: dos' <<<"$(_ptable)"
+	grep -q "^${LOOP}p1 : .*bootable" <<<"$(_ptable)"
 	[ -b "${LOOP}p1" ]
 	[ ! -b "${LOOP}p2" ]
 	# p1 must start at 16MiB (sector 32768) so it clears the on-device u-boot region
 	# (idbloader@32KiB + u-boot.itb@8MiB); starting at 1MiB corrupts boot.
-	_ptable | grep -qE "^${LOOP}p1 : start= *32768,"
+	grep -qE "^${LOOP}p1 : start= *32768," <<<"$(_ptable)"
 }
 
 @test "loopback: emmc-boot plan yields /boot + /emmc_storage, p1 at 16MiB" {
@@ -141,7 +141,7 @@ _ptable() { sfdisk -d "$LOOP" 2>/dev/null; }
 	[ -b "${LOOP}p2" ]
 	# boot partition clears the u-boot region (starts at sector 32768 = 16MiB) and is
 	# 512MiB (1048576 sectors); storage fills the rest
-	_ptable | grep -qE "^${LOOP}p1 : start= *32768, size= *1048576,"
+	grep -qE "^${LOOP}p1 : start= *32768, size= *1048576," <<<"$(_ptable)"
 }
 
 @test "loopback: ufs plan on 4KiB sectors keeps u-boot.itb at 8MiB out of the rootfs" {
@@ -154,7 +154,7 @@ _ptable() { sfdisk -d "$LOOP" 2>/dev/null; }
 	[ "$status" -eq 0 ]
 	[ -b "${LOOP}p1" ]
 	# 16MiB in 4KiB sectors
-	_ptable | grep -qE "^${LOOP}p1 : start= *4096,"
+	grep -qE "^${LOOP}p1 : start= *4096," <<<"$(_ptable)"
 	# mkfs with eager inode table init zeroes every metadata block of p1; the
 	# bootloader marker must survive it
 	printf 'UBOOT' | dd of="$LOOP" bs=4096 seek=2048 conv=notrunc status=none
@@ -208,8 +208,8 @@ root ${LOOP}p2 ext4"
 	local plan; plan="$(install_plan_layout bios ext4 0 $((8*1024*1024*1024)) 512 0)"
 	run install_apply_partitions "$LOOP" "$plan"
 	[ "$status" -eq 0 ]
-	_ptable | grep -q '^label: dos'
-	_ptable | grep -q "^${LOOP}p1 : .*bootable"
+	grep -q '^label: dos' <<<"$(_ptable)"
+	grep -q "^${LOOP}p1 : .*bootable" <<<"$(_ptable)"
 	[ -b "${LOOP}p1" ]
 	[ ! -b "${LOOP}p2" ]
 }
@@ -220,7 +220,7 @@ root ${LOOP}p2 ext4"
 	[[ "$plan" == *"table=gpt"* ]]
 	run install_apply_partitions "$LOOP" "$plan"
 	[ "$status" -eq 0 ]
-	_ptable | grep -q "^${LOOP}p1 : .*type=21686148-6449-6E6F-744E-656564454649"
+	grep -q "^${LOOP}p1 : .*type=21686148-6449-6E6F-744E-656564454649" <<<"$(_ptable)"
 	[[ "$output" == *"biosboot ${LOOP}p1"* ]]
 	[[ "$output" == *"root ${LOOP}p2"* ]]
 }
@@ -232,7 +232,7 @@ root ${LOOP}p2 ext4"
 	[[ "$plan" == *"table=gpt"* ]]
 	run install_apply_partitions "$LOOP" "$plan"
 	[ "$status" -eq 0 ]
-	_ptable | grep -q '^label: gpt'
+	grep -q '^label: gpt' <<<"$(_ptable)"
 }
 
 # sd scenario with a failing /boot mapping. Only the [ -b ] checks need the loop

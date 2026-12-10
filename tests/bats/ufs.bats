@@ -108,8 +108,8 @@ sdd aux" ]
 
 @test "ufs detect: explicit empty LU map keeps the plain disk roles" {
 	run install_detect_targets mmcblk0 "$(cat "$FIX/lsblk_ufs.json")" ""
-	echo "$output" | grep -qP '^sda\tdisk\t'
-	echo "$output" | grep -qP '^sdb\tdisk\t'
+	grep -qP '^sda\tdisk\t' <<<"$output"
+	grep -qP '^sdb\tdisk\t' <<<"$output"
 }
 
 @test "ufs: a blank module (no general LU) is reported unprovisioned" {
