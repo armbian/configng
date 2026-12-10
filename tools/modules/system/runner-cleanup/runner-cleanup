@@ -317,17 +317,18 @@ start_runner_unit() {
 	run systemctl start "${unit}.service"
 }
 
-# Repair the state above from an earlier pass: unit stopped, idle Listener
-# still running.
+# Repair a stopped unit from an earlier pass, for example after a failed start.
+# Each pass tries again. A disabled unit stays off. start_runner_unit ends an
+# idle leftover Listener first.
 for user in "${runner_users[@]}"; do
 	unit=$(find_runner_unit "$user")
 	[[ -n "$unit" ]] || continue
 	systemctl is-active --quiet "${unit}.service" && continue
-	pgrep -u "$user" -f 'Runner.Listener' > /dev/null 2>&1 || continue
+	systemctl is-enabled --quiet "${unit}.service" || continue
 	pgrep -u "$user" -f 'Runner.Worker' > /dev/null 2>&1 && continue
-	note "WARNING: ${unit}.service is stopped but its listener runs; restarting"
+	note "WARNING: ${unit}.service is stopped; starting"
 	start_runner_unit "$user" "$unit" \
-		|| note "WARNING: failed to start ${unit}.service — runner ${user} is offline until manual start"
+		|| note "WARNING: failed to start ${unit}.service; the next pass tries again"
 done
 
 # Track runners we've stopped but haven't restarted yet. If we get
