@@ -105,7 +105,7 @@ teardown() {
 	local end; end="$(LC_ALL=C parted -sm "$LOOP" unit s print | awk -F: '$1 == 2 { sub(/s$/, "", $3); print $3 }')"
 	[ $(( (end + 1) % 2048 )) -eq 0 ]
 	# ...and NTFS fills it (to a whole cluster), so the backup boot sector is at the partition end.
-	ntfsfix -n "$win" | grep -q "alternate boot sector... OK"
+	grep -q "alternate boot sector... OK" <<<"$(ntfsfix -n "$win")"
 	[ "$(ntfsresize -f --info --no-progress-bar "$win" | awk '/Current volume size/ { print $4 }')" -gt $(( after - 4096 )) ]
 	# ...and there is now free space to carve into.
 	partprobe "$LOOP"; udevadm settle
