@@ -128,3 +128,13 @@ setup() {
 	run partitioner_api options
 	[ "$status" -eq "$INSTALL_EX_USAGE" ]
 }
+
+@test "TUI: No to encryption also decrypts the LUKS root image" {
+	dialog_yesno() { return 1; }
+	partitioner_crypt_tui title vda
+	[ "$CRYPTROOT_ENABLE" = no ]
+	[ "$INSTALL_IMAGE_DECRYPT" = yes ]
+	install_image_is_luks() { return 0; }
+	run install_image_mode img
+	[ "$output" = decrypt ]
+}

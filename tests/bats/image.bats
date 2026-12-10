@@ -153,3 +153,18 @@ SD_PLAN=$'start=1\ntable=msdos\npart=root:100%:btrfs:boot'
 	[ ! -e "$root/usr/lib/armbian/armbian-live-preload" ]
 	[ ! -e "$root/etc/armbian-live-files" ]
 }
+
+@test "image check: a mount that stays stops the install before the disk is wiped" {
+	local img="$BATS_TEST_TMPDIR/filesystem.btrfs"
+	truncate -s 1G "$img"
+	install_image_is_live_root() { return 1; }
+	install_image_is_luks() { return 1; }
+	mount() { return 0; }
+	btrfs() { echo "ID 256 gen 7 top level 5 path @"; }
+	umount() { return 1; }
+	run install_image_check "$img" plain $((32 * 1024 * 1024 * 1024)) "$UEFI_PLAN"
+	[ "$status" -eq "$INSTALL_EX_TRANSFER" ]
+	umount() { return 0; }
+	run install_image_check "$img" plain $((32 * 1024 * 1024 * 1024)) "$UEFI_PLAN"
+	[ "$status" -eq 0 ]
+}

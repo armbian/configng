@@ -2142,11 +2142,16 @@ install_image_check() {
 		if install_image_is_luks "$img"; then
 			cryptsetup open --readonly --key-file "$key" "$img" "$map" >>"$INSTALL_LOG" 2>&1 && opened=1 && dev="/dev/mapper/$map"
 		fi
+		local busy=0
 		if mount -o ro "$dev" "$root" 2>>"$INSTALL_LOG"; then
 			sub="/$(btrfs subvolume get-default "$root" 2>/dev/null | awk '{ print $NF }')"
-			umount "$root"
+			umount "$root" 2>>"$INSTALL_LOG" || busy=1
 		fi
-		[[ "$opened" == 1 ]] && cryptsetup close "$map" >>"$INSTALL_LOG" 2>&1
+		if [[ "$opened" == 1 && "$busy" == 0 ]]; then
+			cryptsetup close "$map" >>"$INSTALL_LOG" 2>&1 || busy=1
+		fi
+		# A mount or a mapping that stays would keep the image in use: stop here.
+		[[ "$busy" == 0 ]] || { install_log ERR "image: cannot release the check of $img (mount $root, mapping $map)"; return "$INSTALL_EX_TRANSFER"; }
 		rmdir "$root"
 	fi
 	[[ "$sub" == /@ ]] || { install_log ERR "image: the default subvolume of $img is '${sub:-unknown}', not @"; return "$INSTALL_EX_FORMAT"; }
@@ -2279,18 +2284,23 @@ install_image_overlay_copy() {
 	# onto the target. A whiteout deletes its path.
 	local root="$1" upper="$2" rel wh
 	wh="$(mktemp)" || return "$INSTALL_EX_TRANSFER"
-	# A whiteout: a character device 0:0.
+	# A whiteout: a character device 0:0. The exclude file is NUL-terminated
+	# (--from0): a name can hold a newline. rsync reads a name with * ? [ as a
+	# wildcard pattern: escape them, and the backslash, in such a name.
 	while IFS= read -r -d '' rel; do
 		[[ "$(stat -c '%t:%T' "$upper/$rel")" == 0:0 ]] || continue
 		rm -rf "${root:?}/$rel"
-		printf '/%s\n' "$rel" >>"$wh"
+		[[ "$rel" == *[\*\?\[]* ]] && rel="$(sed 's/[][*?\\]/\\&/g' <<<"$rel")"
+		printf '/%s\0' "$rel" >>"$wh"
 	done < <(cd "$upper" && find . -xdev -type c -printf '%P\0')
+	# The exclude list of the installer, in the same format.
+	[[ -f "${INSTALL_EXCLUDE:-}" ]] && grep -v -e '^[[:space:]]*$' -e '^[#;]' "$INSTALL_EXCLUDE" | tr '\n' '\0' >>"$wh"
 	# An opaque directory hides the lower directory: empty it first.
 	while IFS= read -r -d '' rel; do
 		[[ "$(getfattr --only-values -n trusted.overlay.opaque "$upper/$rel" 2>/dev/null)" == y ]] || continue
 		find "${root:?}/$rel" -mindepth 1 -maxdepth 1 -exec rm -rf {} + 2>/dev/null
 	done < <(cd "$upper" && find . -xdev -mindepth 1 -type d -printf '%P\0')
-	rsync -aHAX --exclude-from="$wh" --exclude-from="${INSTALL_EXCLUDE:-/dev/null}" "$upper"/ "$root"/ >>"$INSTALL_LOG" 2>&1 \
+	rsync -aHAX --from0 --exclude-from="$wh" "$upper"/ "$root"/ >>"$INSTALL_LOG" 2>&1 \
 		|| { rm -f "$wh"; install_log ERR "image: copy of the live changes failed"; return "$INSTALL_EX_TRANSFER"; }
 	rm -f "$wh"
 }

@@ -571,3 +571,18 @@ _root_part() {
 	umount "$BATS_TEST_TMPDIR/top"
 	cryptsetup close "$INSTALL_CRYPT_OPEN"
 }
+
+@test "loopback image: a whiteout name with a wildcard deletes only its own path" {
+	local upper="$BATS_TEST_TMPDIR/upper" root="$BATS_TEST_TMPDIR/troot"
+	mkdir -p "$upper" "$root"
+	echo old >"$root/x*"
+	echo keep >"$root/xa"
+	mknod "$upper/x*" c 0 0 || skip "mknod is not allowed here"
+	echo new >"$upper/xy"
+	INSTALL_EXCLUDE=/dev/null
+	run install_image_overlay_copy "$root" "$upper"
+	[ "$status" -eq 0 ]
+	[ ! -e "$root/x*" ]
+	[ "$(cat "$root/xa")" = keep ]
+	[ "$(cat "$root/xy")" = new ]
+}

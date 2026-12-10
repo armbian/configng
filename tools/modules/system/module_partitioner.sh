@@ -387,7 +387,12 @@ partitioner_ensure_crypt_tools() {
 partitioner_crypt_tui() {
 	local title="$1" disk="$2" unlock pw pw2 port
 	CRYPTROOT_ENABLE=no
-	dialog_yesno " $title " "\nEncrypt the root filesystem of /dev/$disk (LUKS)?\n\n/boot stays unencrypted on its own partition." "Encrypt" "No" 10 64 || return 0
+	# No: also no encryption from the LUKS root image of a live ISO.
+	if ! dialog_yesno " $title " "\nEncrypt the root filesystem of /dev/$disk (LUKS)?\n\n/boot stays unencrypted on its own partition." "Encrypt" "No" 10 64; then
+		INSTALL_IMAGE_DECRYPT=yes
+		return 0
+	fi
+	INSTALL_IMAGE_DECRYPT=no
 	unlock=$(dialog_menu " $title " "\nHow does the root unlock at boot?" 0 76 4 -- \
 		passphrase "Type the passphrase at the console" \
 		ssh "Type the passphrase at the console or over SSH" \
@@ -794,6 +799,7 @@ partitioner_cli_install() {
 			--size)   [[ $# -ge 2 ]] || { echo "armbian-install: --size requires a value" >&2; return "$INSTALL_EX_USAGE"; }; size_gib="$2"; shift 2 ;;
 			--replace) [[ $# -ge 2 ]] || { echo "armbian-install: --replace requires a value" >&2; return "$INSTALL_EX_USAGE"; }; replace="$2"; shift 2 ;;
 			--encrypt) CRYPTROOT_ENABLE=yes; shift ;;
+			--no-encrypt) INSTALL_IMAGE_DECRYPT=yes; shift ;;
 			--autounlock) CRYPTROOT_AUTOUNLOCK=yes; shift ;;
 			--ssh-unlock) CRYPTROOT_SSH_UNLOCK=yes; shift ;;
 			--passphrase-file|--ssh-unlock-port|--ssh-unlock-keys|--mapper|--luks-params)
@@ -1290,6 +1296,7 @@ partitioner_help() {
 	Encrypted root (LUKS), as the build framework's CRYPTROOT_* switches.
 	/boot stays on its own unencrypted partition. Not with sd.
 	    --encrypt                 CRYPTROOT_ENABLE=yes
+	    --no-encrypt              no encryption, also from the LUKS root image of a live ISO
 	    --passphrase-file <file>  CRYPTROOT_PASSPHRASE; asked when not given
 	    --autounlock              CRYPTROOT_AUTOUNLOCK=yes: a new keyfile in the
 	                              initramfs unlocks the root; no passphrase
