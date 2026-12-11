@@ -138,3 +138,13 @@ setup() {
 	run install_image_mode img
 	[ "$output" = decrypt ]
 }
+
+@test "CLI: the last of --encrypt and --no-encrypt wins over the environment" {
+	CRYPTROOT_ENABLE=yes
+	partitioner_cli_install --no-encrypt --target /nonexistent || true
+	[ "$CRYPTROOT_ENABLE" = no ]
+	[ "$INSTALL_IMAGE_DECRYPT" = yes ]
+	partitioner_cli_install --no-encrypt --encrypt --target /nonexistent || true
+	[ "$CRYPTROOT_ENABLE" = yes ]
+	[ "$INSTALL_IMAGE_DECRYPT" = no ]
+}

@@ -2132,8 +2132,16 @@ install_crypt_payload_offset_mib() {
 	# that luksFormat with CRYPTROOT_PARAMETERS gives: a format of a sparse
 	# temporary file, read back with luksDump. The minimum PBKDF2 cost keeps it
 	# fast; it does not change the layout.
-	local data="$1" tmp key params=() off rc=0
-	read -r -a params <<<"${CRYPTROOT_PARAMETERS:-}"
+	local data="$1" tmp key args=() params=() off i
+	read -r -a args <<<"${CRYPTROOT_PARAMETERS:-}"
+	# Drop the PBKDF options: they conflict with the fast probe settings.
+	for ((i = 0; i < ${#args[@]}; i++)); do
+		case "${args[i]}" in
+			--pbkdf | --pbkdf-force-iterations | --iter-time | -i | --pbkdf-memory | --pbkdf-parallel) ((i++)) ;;
+			--pbkdf=* | --pbkdf-force-iterations=* | --iter-time=* | --pbkdf-memory=* | --pbkdf-parallel=*) ;;
+			*) params+=("${args[i]}") ;;
+		esac
+	done
 	tmp="$(mktemp)" && key="$(mktemp)" || return 1
 	head -c 32 /dev/urandom >"$key"
 	truncate -s $((data + 1024 * 1048576)) "$tmp"

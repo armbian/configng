@@ -246,3 +246,11 @@ SD_PLAN=$'start=1\ntable=msdos\npart=root:100%:btrfs:boot'
 	run install_crypt_payload_offset_mib $((1024 * 1024 * 1024))
 	[ "$output" = 16 ]
 }
+
+@test "image check: the offset probe drops the PBKDF options" {
+	CRYPTROOT_PARAMETERS="--pbkdf pbkdf2 --iter-time 100 --pbkdf-memory=1024 --align-payload 131072"
+	run install_crypt_payload_offset_mib $((1024 * 1024 * 1024))
+	[ "$status" -eq 0 ]
+	[ "$output" = 64 ]
+	unset CRYPTROOT_PARAMETERS
+}

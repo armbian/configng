@@ -798,8 +798,8 @@ partitioner_cli_install() {
 			--fs)     [[ $# -ge 2 ]] || { echo "armbian-install: --fs requires a value" >&2; return "$INSTALL_EX_USAGE"; }; fs="$2"; shift 2 ;;
 			--size)   [[ $# -ge 2 ]] || { echo "armbian-install: --size requires a value" >&2; return "$INSTALL_EX_USAGE"; }; size_gib="$2"; shift 2 ;;
 			--replace) [[ $# -ge 2 ]] || { echo "armbian-install: --replace requires a value" >&2; return "$INSTALL_EX_USAGE"; }; replace="$2"; shift 2 ;;
-			--encrypt) CRYPTROOT_ENABLE=yes; shift ;;
-			--no-encrypt) INSTALL_IMAGE_DECRYPT=yes; shift ;;
+			--encrypt) CRYPTROOT_ENABLE=yes INSTALL_IMAGE_DECRYPT=no; shift ;;
+			--no-encrypt) CRYPTROOT_ENABLE=no INSTALL_IMAGE_DECRYPT=yes; shift ;;
 			--autounlock) CRYPTROOT_AUTOUNLOCK=yes; shift ;;
 			--ssh-unlock) CRYPTROOT_SSH_UNLOCK=yes; shift ;;
 			--passphrase-file|--ssh-unlock-port|--ssh-unlock-keys|--mapper|--luks-params)
