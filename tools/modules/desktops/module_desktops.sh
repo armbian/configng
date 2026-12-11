@@ -1568,6 +1568,9 @@ _module_desktops_translation_packages() {
 	for p in libreoffice-core:libreoffice-l10n thunderbird:thunderbird-l10n thunderbird:thunderbird-locale \
 		firefox:firefox-l10n firefox:firefox-locale firefox-esr:firefox-esr-l10n :hunspell; do
 		[[ -z ${p%%:*} ]] || pkg_installed "${p%%:*}" || continue
+		# Dictionaries of one language can conflict (hunspell-de-de and
+		# hunspell-de-de-frami): keep the one that Ubuntu lists.
+		[[ ${p#*:} == hunspell && " ${pkgs[*]} " == *" hunspell-$ll"[-\ ]* ]] && continue
 		pkgs+=("${p#*:}-$ll-$region" "${p#*:}-$ll")
 	done
 	# Keep the names that the repositories have: some have a region. Skip the
@@ -1610,26 +1613,28 @@ _module_desktops_install_translations() {
 # write the list file: "<lang> <package>" per line, and "@programs <names>",
 # the programs with translations at this time.
 _module_desktops_preload_translations() {
-	local lang p all=() line
-	local -a want
+	local lang p line
+	local -a want new
 	local -A seen
+	local opts=(-o Dpkg::Options::="--force-confdef" -o Dpkg::Options::="--force-confold")
 	mkdir -p "$(dirname "$DESKTOP_TRANSLATIONS_LIST")"
 	: > "$DESKTOP_TRANSLATIONS_LIST.tmp" || return 0
+	echo "Preloading translations: ${DESKTOP_TRANSLATIONS_PRELOAD}"
+	# One apt run per language. If it fails, install the packages one by one:
+	# a conflict or a broken package then costs that package only.
 	for lang in $DESKTOP_TRANSLATIONS_PRELOAD; do
 		read -r -a want <<< "$(_module_desktops_translation_packages "$lang")"
+		new=()
 		for p in "${want[@]}"; do
 			echo "$lang $p" >> "$DESKTOP_TRANSLATIONS_LIST.tmp"
-			[[ -n "${seen[$p]:-}" ]] || { seen[$p]=1; all+=("$p"); }
+			[[ -n "${seen[$p]:-}" ]] || { seen[$p]=1; new+=("$p"); }
+		done
+		((${#new[@]})) || continue
+		pkg_install "${opts[@]}" "${new[@]}" && continue
+		for p in "${new[@]}"; do
+			pkg_install "${opts[@]}" "$p" || echo "Warning: translation package $p not preloaded" >&2
 		done
 	done
-	if ((${#all[@]})); then
-		echo "Preloading translations: ${DESKTOP_TRANSLATIONS_PRELOAD}"
-		if ! pkg_install -o Dpkg::Options::="--force-confdef" -o Dpkg::Options::="--force-confold" "${all[@]}"; then
-			echo "Warning: translations not preloaded" >&2
-			rm -f "$DESKTOP_TRANSLATIONS_LIST.tmp"
-			return 0
-		fi
-	fi
 	# Only the packages that are installed now.
 	{
 		echo "@programs $(_module_desktops_translated_programs)"

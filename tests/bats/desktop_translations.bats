@@ -95,3 +95,40 @@ setup() {
 	grep -qx "pt_BR hunspell-pt" "$DESKTOP_TRANSLATIONS_LIST"
 	grep -q "^@programs" "$DESKTOP_TRANSLATIONS_LIST"
 }
+
+@test "preload: a failed language installs its packages one by one, other languages stay" {
+	DESKTOP_TRANSLATIONS_PRELOAD="de_DE fr_FR"
+	_module_desktops_translation_packages() {
+		case "$1" in
+			de_DE) echo "hunspell-de-de broken-de" ;;
+			fr_FR) echo "hunspell-fr" ;;
+		esac
+	}
+	# apt fails for any run that holds broken-de.
+	pkg_install() {
+		local a
+		for a in "$@"; do [[ "$a" == broken-de ]] && return 1; done
+		for a in "$@"; do [[ "$a" == -* || "$a" == Dpkg::* ]] || echo "$a" >>"$INSTALLED"; done
+	}
+	run _module_desktops_preload_translations
+	[ "$status" -eq 0 ]
+	[ "$(sort "$INSTALLED" | xargs)" = "hunspell-de-de hunspell-fr" ]
+	grep -qx "de_DE hunspell-de-de" "$DESKTOP_TRANSLATIONS_LIST"
+	grep -qx "fr_FR hunspell-fr" "$DESKTOP_TRANSLATIONS_LIST"
+	! grep -q broken-de "$DESKTOP_TRANSLATIONS_LIST"
+}
+
+@test "packages: no generic hunspell dictionary when Ubuntu lists one" {
+	grep() { [[ "$*" == *ID=ubuntu* ]] && return 0; command grep "$@"; }
+	check-language-support() { echo "language-pack-de hunspell-de-de-frami"; }
+	apt-cache() { echo "  Candidate: 1.0"; }
+	run _module_desktops_translation_packages de_DE
+	[ "$status" -eq 0 ]
+	[[ " $output " == *" hunspell-de-de-frami "* ]]
+	[[ " $output " != *" hunspell-de-de "* ]]
+	[[ " $output " != *" hunspell-de "* ]]
+	# Without an Ubuntu dictionary, the generic one stays.
+	check-language-support() { echo "language-pack-de"; }
+	run _module_desktops_translation_packages de_DE
+	[[ " $output " == *" hunspell-de-de "* ]]
+}
