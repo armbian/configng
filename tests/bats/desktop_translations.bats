@@ -132,3 +132,19 @@ setup() {
 	run _module_desktops_translation_packages de_DE
 	[[ " $output " == *" hunspell-de-de "* ]]
 }
+
+@test "packages: the apt output of the language-selector-common install stays out of the list" {
+	grep() { [[ "$*" == *ID=ubuntu* ]] && return 0; command grep "$@"; }
+	pkg_install() {
+		echo "Reading package lists..."
+		echo "Setting up $1 ..."
+		check-language-support() { echo "language-pack-de"; }
+	}
+	apt-cache() { echo "  Candidate: 1.0"; }
+	# The callers read stdout only, as here.
+	local out
+	out=$(_module_desktops_translation_packages de_DE 2> /dev/null)
+	[[ "$out" != *Reading* ]]
+	[[ "$out" != *Setting* ]]
+	[[ " $out " == *" language-pack-de "* ]]
+}
