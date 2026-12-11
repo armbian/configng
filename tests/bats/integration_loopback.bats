@@ -28,6 +28,8 @@ teardown() {
 	# A failed crypt test can leave its mapping open, which keeps the loop busy.
 	mountpoint -q "$BATS_TEST_TMPDIR/top" 2>/dev/null && umount "$BATS_TEST_TMPDIR/top"
 	[[ -n "${INSTALL_CRYPT_OPEN:-}" && -e "/dev/mapper/$INSTALL_CRYPT_OPEN" ]] && cryptsetup close "$INSTALL_CRYPT_OPEN"
+	[[ -n "${BATS_IMAGE_MAP:-}" && -e "/dev/mapper/$BATS_IMAGE_MAP" ]] && cryptsetup close "$BATS_IMAGE_MAP"
+	mountpoint -q "$BATS_TEST_TMPDIR/imgtop" 2>/dev/null && umount "$BATS_TEST_TMPDIR/imgtop"
 	# Unmount first, or losetup -d leaves a busy loop.
 	for d in nr/boot nr/media/boot-media cur/boot old cur top; do
 		mountpoint -q "$BATS_TEST_TMPDIR/$d" 2>/dev/null && umount "$BATS_TEST_TMPDIR/$d"
@@ -459,4 +461,128 @@ _crypt_teardown() {
 	[ ! -e "$ROOTFS/etc/rootfs.key" ]
 	[ ! -L "$ROOTFS/etc/systemd/system/multi-user.target.wants/armbian-luks-rekey.service" ]
 	! grep -q KEYFILE_PATTERN "$ROOTFS/etc/cryptsetup-initramfs/conf-hook"
+}
+
+# A btrfs root image as the ISO has it: one metadata copy, the root in @.
+# $1: image path. With $2 (a key file), the image is a LUKS2 container.
+_mkimage() {
+	local img="$1" key="${2:-}" plain="$BATS_TEST_TMPDIR/plain.btrfs" top="$BATS_TEST_TMPDIR/imgtop"
+	truncate -s 512M "$plain"
+	mkfs.btrfs -q -m single "$plain"
+	mkdir -p "$top"
+	mount -o loop "$plain" "$top"
+	btrfs subvolume create "$top/@" >/dev/null
+	btrfs subvolume set-default "$top/@"
+	echo image >"$top/@/marker"
+	umount "$top"
+	if [[ -z "$key" ]]; then
+		mv "$plain" "$img"
+		return
+	fi
+	truncate -s $((512 + 16))M "$img"
+	cryptsetup luksFormat -q --type luks2 --pbkdf pbkdf2 --pbkdf-force-iterations 1000 --key-file "$key" "$img"
+	# A name of this test only: teardown closes it when the test stops early.
+	local map="bats-image-$$-$BATS_TEST_NUMBER"
+	cryptsetup open --key-file "$key" "$img" "$map"
+	BATS_IMAGE_MAP="$map"
+	dd if="$plain" of="/dev/mapper/$map" bs=16M status=none
+	cryptsetup close "$map"
+	BATS_IMAGE_MAP=""
+	rm -f "$plain"
+}
+
+# The root partition of a uefi plan with a /boot partition, for LUKS.
+_root_part() {
+	local plan map
+	plan="$(install_plan_layout uefi btrfs 1 $((8*1024*1024*1024)) 512 0 "" "${1:-0}")"
+	map="$(install_apply_partitions "$LOOP" "$plan")"
+	awk '$1 == "root" { print $2 }' <<<"$map"
+}
+
+@test "loopback image: a plain image is cloned and gets its own UUID; the first boot grows it" {
+	command -v btrfstune >/dev/null || skip "btrfs-progs not available"
+	local img="$BATS_TEST_TMPDIR/filesystem.btrfs" part key="$BATS_TEST_TMPDIR/key"
+	_mkimage "$img"
+	part="$(_root_part)"
+	install_image_clone_root "$img" plain "$part" "$key"
+	[ "$INSTALL_IMAGE_ROOT_DEV" = "$part" ]
+	[ "$(blkid -s UUID -o value "$part")" != "$(blkid -s UUID -o value "$img")" ]
+	mkdir -p "$BATS_TEST_TMPDIR/top"
+	mount "$part" "$BATS_TEST_TMPDIR/top"
+	[ "$(cat "$BATS_TEST_TMPDIR/top/marker")" = image ]
+	# Not grown yet: armbian-resize-filesystem grows it at the first boot.
+	[ "$(btrfs filesystem usage -b "$BATS_TEST_TMPDIR/top" | awk '/Device size:/ { print $3 }')" -eq $((512*1024*1024)) ]
+}
+
+@test "loopback image: a LUKS image is cloned as it is, with the LUKS UUID and the key of the image" {
+	command -v btrfstune >/dev/null || skip "btrfs-progs not available"
+	local img="$BATS_TEST_TMPDIR/filesystem.btrfs" part key="$BATS_TEST_TMPDIR/image.key" out="$BATS_TEST_TMPDIR/out.key"
+	head -c 64 /dev/urandom >"$key"
+	_mkimage "$img" "$key"
+	CRYPTROOT_ENABLE=yes CRYPTROOT_AUTOUNLOCK=yes
+	install_crypt_defaults
+	part="$(_root_part 1)"
+	INSTALL_IMAGE_KEY="$key" install_image_clone_root "$img" keep "$part" "$out"
+	[ "$INSTALL_IMAGE_ROOT_DEV" = "/dev/mapper/$INSTALL_CRYPT_OPEN" ]
+	# The initramfs of the image names this LUKS UUID.
+	[ "$(cryptsetup luksUUID "$part")" = "$(cryptsetup luksUUID "$img")" ]
+	cmp -s "$key" "$out"
+	mkdir -p "$BATS_TEST_TMPDIR/top"
+	mount "$INSTALL_IMAGE_ROOT_DEV" "$BATS_TEST_TMPDIR/top"
+	[ "$(cat "$BATS_TEST_TMPDIR/top/marker")" = image ]
+	umount "$BATS_TEST_TMPDIR/top"
+	cryptsetup close "$INSTALL_CRYPT_OPEN"
+}
+
+@test "loopback image: --encrypt clones a plain image into a new LUKS with a new key" {
+	command -v btrfstune >/dev/null || skip "btrfs-progs not available"
+	local img="$BATS_TEST_TMPDIR/filesystem.btrfs" part out="$BATS_TEST_TMPDIR/out.key"
+	_mkimage "$img"
+	CRYPTROOT_ENABLE=yes CRYPTROOT_AUTOUNLOCK=yes
+	install_crypt_defaults
+	part="$(_root_part 1)"
+	install_image_clone_root "$img" new "$part" "$out"
+	cryptsetup isLuks "$part"
+	[ -s "$out" ]
+	cryptsetup open --test-passphrase --key-file "$out" "$part"
+	mkdir -p "$BATS_TEST_TMPDIR/top"
+	mount "$INSTALL_IMAGE_ROOT_DEV" "$BATS_TEST_TMPDIR/top"
+	[ "$(cat "$BATS_TEST_TMPDIR/top/marker")" = image ]
+	umount "$BATS_TEST_TMPDIR/top"
+	cryptsetup close "$INSTALL_CRYPT_OPEN"
+}
+
+@test "loopback image: re-encryption gives a new key; the image key no longer opens it" {
+	command -v btrfstune >/dev/null || skip "btrfs-progs not available"
+	local img="$BATS_TEST_TMPDIR/filesystem.btrfs" part key="$BATS_TEST_TMPDIR/image.key" out="$BATS_TEST_TMPDIR/out.key"
+	head -c 64 /dev/urandom >"$key"
+	_mkimage "$img" "$key"
+	CRYPTROOT_ENABLE=yes CRYPTROOT_AUTOUNLOCK=yes
+	install_crypt_defaults
+	part="$(_root_part 1)"
+	INSTALL_IMAGE_KEY="$key" install_image_clone_root "$img" rekey "$part" "$out"
+	run cmp -s "$key" "$out"
+	[ "$status" -ne 0 ]
+	run cryptsetup open --test-passphrase --key-file "$key" "$part"
+	[ "$status" -ne 0 ]
+	mkdir -p "$BATS_TEST_TMPDIR/top"
+	mount "$INSTALL_IMAGE_ROOT_DEV" "$BATS_TEST_TMPDIR/top"
+	[ "$(cat "$BATS_TEST_TMPDIR/top/marker")" = image ]
+	umount "$BATS_TEST_TMPDIR/top"
+	cryptsetup close "$INSTALL_CRYPT_OPEN"
+}
+
+@test "loopback image: a whiteout name with a wildcard deletes only its own path" {
+	local upper="$BATS_TEST_TMPDIR/upper" root="$BATS_TEST_TMPDIR/troot"
+	mkdir -p "$upper" "$root"
+	echo old >"$root/x*"
+	echo keep >"$root/xa"
+	mknod "$upper/x*" c 0 0 || skip "mknod is not allowed here"
+	echo new >"$upper/xy"
+	INSTALL_EXCLUDE=/dev/null
+	run install_image_overlay_copy "$root" "$upper"
+	[ "$status" -eq 0 ]
+	[ ! -e "$root/x*" ]
+	[ "$(cat "$root/xa")" = keep ]
+	[ "$(cat "$root/xy")" = new ]
 }

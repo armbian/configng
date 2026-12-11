@@ -16,6 +16,7 @@ setup() {
 	install_disk_has_bitlocker() { return 1; }
 	blockdev() { echo 512110190592; }
 	partitioner_modes_for() { echo "uefi"; }
+	install_image_source() { return 1; }
 	# [[ -b ]] cannot be stubbed: run the function body on a fake target check.
 	eval "$(declare -f partitioner_api_options | sed 's/\[\[ -b "\$target" \]\]/true/')"
 }
@@ -28,6 +29,39 @@ setup() {
 	[ "$(jq -c '[.modes[] | [.id, .crypt]]' <<<"$output")" = '[["uefi",true]]' ]
 	[ "$(jq -c .fs <<<"$output")" = '["ext4","btrfs"]' ]
 	[ "$(jq -r .dualboot <<<"$output")" = "null" ]
+}
+
+@test "options: a live ISO with a root image offers btrfs first, the default" {
+	install_image_source() { echo /run/live/medium/live/filesystem.btrfs; }
+	install_fs_kernel_supported() { return 0; }
+	run partitioner_api_options /dev/nvme0n1
+	[ "$(jq -c .fs <<<"$output")" = '["btrfs","ext4","f2fs"]' ]
+}
+
+@test "clone default: only where the install clones the image" {
+	install_image_source() { echo img; }
+	install_image_is_luks() { return 1; }
+	run partitioner_clone_applies uefi
+	[ "$status" -eq 0 ]
+	run partitioner_clone_applies uefi-dualboot
+	[ "$status" -ne 0 ]
+	run partitioner_clone_applies split-emmc
+	[ "$status" -ne 0 ]
+	# A LUKS image that stays encrypted needs a mode with /boot apart.
+	install_image_is_luks() { return 0; }
+	run partitioner_clone_applies sd
+	[ "$status" -ne 0 ]
+	run partitioner_clone_applies uefi
+	[ "$status" -eq 0 ]
+	# Decrypted, it clones in sd mode too.
+	INSTALL_IMAGE_DECRYPT=yes
+	run partitioner_clone_applies sd
+	[ "$status" -eq 0 ]
+	unset INSTALL_IMAGE_DECRYPT
+	# No btrfs in the running kernel.
+	install_fs_kernel_supported() { return 1; }
+	run partitioner_clone_applies uefi
+	[ "$status" -ne 0 ]
 }
 
 @test "options: sd mode cannot encrypt" {
@@ -93,4 +127,24 @@ setup() {
 @test "api: options needs --target" {
 	run partitioner_api options
 	[ "$status" -eq "$INSTALL_EX_USAGE" ]
+}
+
+@test "TUI: No to encryption also decrypts the LUKS root image" {
+	dialog_yesno() { return 1; }
+	partitioner_crypt_tui title vda
+	[ "$CRYPTROOT_ENABLE" = no ]
+	[ "$INSTALL_IMAGE_DECRYPT" = yes ]
+	install_image_is_luks() { return 0; }
+	run install_image_mode img
+	[ "$output" = decrypt ]
+}
+
+@test "CLI: the last of --encrypt and --no-encrypt wins over the environment" {
+	CRYPTROOT_ENABLE=yes
+	partitioner_cli_install --no-encrypt --target /nonexistent || true
+	[ "$CRYPTROOT_ENABLE" = no ]
+	[ "$INSTALL_IMAGE_DECRYPT" = yes ]
+	partitioner_cli_install --no-encrypt --encrypt --target /nonexistent || true
+	[ "$CRYPTROOT_ENABLE" = yes ]
+	[ "$INSTALL_IMAGE_DECRYPT" = no ]
 }

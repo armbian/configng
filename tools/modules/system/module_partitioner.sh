@@ -387,7 +387,12 @@ partitioner_ensure_crypt_tools() {
 partitioner_crypt_tui() {
 	local title="$1" disk="$2" unlock pw pw2 port
 	CRYPTROOT_ENABLE=no
-	dialog_yesno " $title " "\nEncrypt the root filesystem of /dev/$disk (LUKS)?\n\n/boot stays unencrypted on its own partition." "Encrypt" "No" 10 64 || return 0
+	# No: also no encryption from the LUKS root image of a live ISO.
+	if ! dialog_yesno " $title " "\nEncrypt the root filesystem of /dev/$disk (LUKS)?\n\n/boot stays unencrypted on its own partition." "Encrypt" "No" 10 64; then
+		INSTALL_IMAGE_DECRYPT=yes
+		return 0
+	fi
+	INSTALL_IMAGE_DECRYPT=no
 	unlock=$(dialog_menu " $title " "\nHow does the root unlock at boot?" 0 76 4 -- \
 		passphrase "Type the passphrase at the console" \
 		ssh "Type the passphrase at the console or over SSH" \
@@ -492,6 +497,10 @@ partitioner_tui() {
 	local fs
 	local -a fsmenu=(ext4 "Default, most compatible")
 	install_fs_kernel_supported btrfs && fsmenu+=(btrfs "Copy-on-write, compression, snapshots")
+	# A live ISO clones its btrfs root image: btrfs first, the menu default.
+	if partitioner_clone_applies "$boot"; then
+		fsmenu=(btrfs "Fastest install: clones the ISO image" ext4 "Most compatible, copies the files")
+	fi
 	install_fs_kernel_supported f2fs  && fsmenu+=(f2fs "Flash-friendly log-structured fs")
 	fs=$(dialog_menu " $title " "\nRoot filesystem for /dev/$disk:" 0 60 6 -- "${fsmenu[@]}")
 	[[ -z "$fs" ]] && return "$INSTALL_EX_OK"
@@ -757,6 +766,21 @@ partitioner_menu() {
 	esac
 }
 
+# True when an install in boot mode <mode> clones the btrfs root image of a
+# live ISO: the engine takes the image only in install_run_scenario. A clone
+# that stays encrypted needs a mode with /boot apart, as in the engine. The
+# kernel must mount btrfs.
+partitioner_clone_applies() {
+	local mode="$1" img
+	case "$mode" in uefi-dualboot|split-emmc) return 1 ;; esac
+	install_fs_kernel_supported btrfs || return 1
+	img="$(install_image_source)" || return 1
+	case "$(install_image_mode "$img")" in
+		keep|rekey) install_crypt_mode_ok "$mode" || return 1 ;;
+	esac
+	return 0
+}
+
 # ---- non-interactive CLI ----------------------------------------------------
 
 partitioner_cli_install() {
@@ -765,7 +789,7 @@ partitioner_cli_install() {
 	# can also come from the environment.
 	# --progress: stdout carries only the percentages, one per line, as clone
 	# --progress. The other messages go to stderr.
-	local target="" boot="" fs="ext4" assume_yes=0 size_gib=0 pwfile="" replace="" info=1
+	local target="" boot="" fs="" assume_yes=0 size_gib=0 pwfile="" replace="" info=1
 	INSTALL_LOG="/var/log/armbian-install.log"
 	while [[ $# -gt 0 ]]; do
 		case "$1" in
@@ -774,7 +798,8 @@ partitioner_cli_install() {
 			--fs)     [[ $# -ge 2 ]] || { echo "armbian-install: --fs requires a value" >&2; return "$INSTALL_EX_USAGE"; }; fs="$2"; shift 2 ;;
 			--size)   [[ $# -ge 2 ]] || { echo "armbian-install: --size requires a value" >&2; return "$INSTALL_EX_USAGE"; }; size_gib="$2"; shift 2 ;;
 			--replace) [[ $# -ge 2 ]] || { echo "armbian-install: --replace requires a value" >&2; return "$INSTALL_EX_USAGE"; }; replace="$2"; shift 2 ;;
-			--encrypt) CRYPTROOT_ENABLE=yes; shift ;;
+			--encrypt) CRYPTROOT_ENABLE=yes INSTALL_IMAGE_DECRYPT=no; shift ;;
+			--no-encrypt) CRYPTROOT_ENABLE=no INSTALL_IMAGE_DECRYPT=yes; shift ;;
 			--autounlock) CRYPTROOT_AUTOUNLOCK=yes; shift ;;
 			--ssh-unlock) CRYPTROOT_SSH_UNLOCK=yes; shift ;;
 			--passphrase-file|--ssh-unlock-port|--ssh-unlock-keys|--mapper|--luks-params)
@@ -794,6 +819,10 @@ partitioner_cli_install() {
 	done
 
 	[[ -b "$target" ]] || { echo "armbian-install: --target must be a block device" >&2; return "$INSTALL_EX_NODEV"; }
+	# Default: btrfs when the install clones the btrfs root image of a live ISO, else ext4.
+	if [[ -z "$fs" ]]; then
+		if partitioner_clone_applies "$boot"; then fs=btrfs; else fs=ext4; fi
+	fi
 	[[ -z "$replace" || "$boot" == uefi-dualboot ]] || { echo "armbian-install: --replace works only with --boot uefi-dualboot" >&2; return "$INSTALL_EX_USAGE"; }
 	if [[ "${CRYPTROOT_ENABLE:-no}" == yes ]]; then
 		install_crypt_mode_ok "$boot" \
@@ -1163,6 +1192,11 @@ partitioner_api_options() {
 	[[ -n "$error" ]] || read -r -a modes <<<"$(partitioner_modes_for "$role" "$disk")"
 	install_fs_kernel_supported btrfs && fs+=(btrfs)
 	install_fs_kernel_supported f2fs && fs+=(f2fs)
+	# The first file system is the default. A live ISO clones its btrfs image.
+	if [[ " ${fs[*]} " == *" btrfs "* ]] && install_image_source >/dev/null; then
+		fs=(btrfs "${fs[@]/btrfs/}")
+		read -r -a fs <<<"${fs[*]}"
+	fi
 
 	local m crypt modes_json="[]"
 	for m in "${modes[@]}"; do
@@ -1246,7 +1280,9 @@ partitioner_help() {
 	             standalone: full self-contained install on --target, for boards
 	                         whose bootloader loads /boot from that disk
 	                         (BOOTLOADER_BOOTS_FROM) - current media untouched
-	    --fs     ext4 | btrfs | f2fs
+	    --fs     ext4 | btrfs | f2fs. Default: btrfs when the install clones
+	             the btrfs root image of a live ISO (fastest), else ext4.
+	             uefi-dualboot and split-emmc copy the files
 	    --size   GiB for Armbian (uefi-dualboot only): free space first,
 	             then space from shrinking Windows
 	    --replace <partition>[,<partition>...]
@@ -1260,6 +1296,7 @@ partitioner_help() {
 	Encrypted root (LUKS), as the build framework's CRYPTROOT_* switches.
 	/boot stays on its own unencrypted partition. Not with sd.
 	    --encrypt                 CRYPTROOT_ENABLE=yes
+	    --no-encrypt              no encryption, also from the LUKS root image of a live ISO
 	    --passphrase-file <file>  CRYPTROOT_PASSPHRASE; asked when not given
 	    --autounlock              CRYPTROOT_AUTOUNLOCK=yes: a new keyfile in the
 	                              initramfs unlocks the root; no passphrase
