@@ -1540,7 +1540,7 @@ function module_desktops() {
 # DESKTOP_TRANSLATIONS_PRELOAD: the first-login setup then downloads nothing for
 # them. The list file names each preloaded package and its language. After
 # the user picks a language, the packages of the other languages go away.
-DESKTOP_TRANSLATIONS_PRELOAD="${DESKTOP_TRANSLATIONS_PRELOAD-de_DE fr_FR es_ES it_IT pt_PT pt_BR ru_RU pl_PL nl_NL zh_CN}"
+DESKTOP_TRANSLATIONS_PRELOAD="${DESKTOP_TRANSLATIONS_PRELOAD-de_DE fr_FR es_ES it_IT pt_PT pt_BR ru_RU pl_PL nl_NL zh_CN sl_SI}"
 DESKTOP_TRANSLATIONS_LIST="${DESKTOP_TRANSLATIONS_LIST:-/etc/armbian/desktop/translations}"
 
 # The system language without codeset or modifier (sl_SI), empty for English.
