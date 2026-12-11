@@ -132,3 +132,15 @@ setup() {
 	run _module_desktops_translation_packages de_DE
 	[[ " $output " == *" hunspell-de-de "* ]]
 }
+
+@test "install: a failed apt run returns 1, so the service runs again" {
+	_module_desktops_system_lang() { echo sl_SI; }
+	_module_desktops_translation_packages() { echo "hunspell-sl"; }
+	pkg_install() { return 1; }
+	run _module_desktops_install_translations
+	[ "$status" -eq 1 ]
+	pkg_install() { local a; for a in "$@"; do [[ "$a" == -* || "$a" == Dpkg::* ]] || echo "$a" >>"$INSTALLED"; done; }
+	run _module_desktops_install_translations
+	[ "$status" -eq 0 ]
+	grep -qx hunspell-sl "$INSTALLED"
+}
