@@ -20,7 +20,7 @@ module_options+=(
 	["module_desktops,help_tier"]="Print the installed tier of a desktop, or 'not installed' (de=name)"
 	["module_desktops,help_at-tier"]="Silent gate: exit 0 if a desktop is installed AND at the given tier (de=name tier=X)"
 	["module_desktops,help_set-tier"]="Move installed desktop to a target tier; auto-detects upgrade vs downgrade (de=name tier=X)"
-	["module_desktops,help_translations"]="Install the translations of the system language (LANG in /etc/default/locale)"
+	["module_desktops,help_translations"]="Install the translations of the system language (LANG in /etc/default/locale) and remove the preloaded ones of other languages"
 )
 
 #
@@ -795,9 +795,13 @@ function module_desktops() {
 					echo "Warning: armbian-plymouth-theme not installed (package not found in armbian repo)" >&2
 			fi
 
-			# Translations of the system language. Not at image build: the
-			# user picks the language at first login, which installs them.
-			[[ "$mode" != "build" ]] && _module_desktops_install_translations
+			# Translations. At image build: the preloaded languages. Else the
+			# system language.
+			if [[ "$mode" == "build" ]]; then
+				_module_desktops_preload_translations
+			else
+				_module_desktops_install_translations
+			fi
 
 			# Save the install manifest for uninstall to consume.
 			# Don't truncate an existing manifest if this run added nothing
@@ -1510,8 +1514,15 @@ function module_desktops() {
 		"${commands[16]}")
 			# translations — for a language chosen after the desktop install:
 			# armbian-firstlogin on desktop images, or a new system locale.
-			pkg_update || true
-			_module_desktops_install_translations
+			# A preloaded language needs no download. Then the other preloaded
+			# languages go away.
+			local lang
+			lang=$(_module_desktops_system_lang)
+			if [[ -n "$lang" ]] && ! _module_desktops_translations_preloaded "$lang"; then
+				pkg_update || true
+				_module_desktops_install_translations
+			fi
+			_module_desktops_purge_translations
 		;;
 
 		*)
@@ -1520,17 +1531,32 @@ function module_desktops() {
 	esac
 }
 
-# Install the translations of the system language. Ubuntu moves most of them
-# out of the program packages into language packs; Mozilla and LibreOffice
-# ship them in separate packages on Debian too. A failure only warns: the
-# desktop works in English.
-_module_desktops_install_translations() {
+# Translations of desktop programs. Ubuntu moves most of them out of the
+# program packages into language packs; Mozilla and LibreOffice ship them in
+# separate packages on Debian too. A failure only warns: the desktop works in
+# English.
+#
+# Desktop images carry the translations of the languages in
+# DESKTOP_TRANSLATIONS_PRELOAD: the first-login setup then downloads nothing for
+# them. The list file names each preloaded package and its language. After
+# the user picks a language, the packages of the other languages go away.
+DESKTOP_TRANSLATIONS_PRELOAD="${DESKTOP_TRANSLATIONS_PRELOAD-de_DE fr_FR es_ES it_IT pt_PT pt_BR ru_RU pl_PL nl_NL zh_CN}"
+DESKTOP_TRANSLATIONS_LIST="${DESKTOP_TRANSLATIONS_LIST:-/etc/armbian/desktop/translations}"
+
+# The system language without codeset or modifier (sl_SI), empty for English.
+_module_desktops_system_lang() {
 	local f lang
 	f=$(readlink -f /etc/default/locale)
 	lang=$(sed -n 's/^LANG=//p' "$f" 2> /dev/null | tr -d '"' | tail -n 1)
 	lang=${lang%%[.@]*}
 	[[ -n "$lang" && "$lang" != C && "$lang" != POSIX && "$lang" != en_* ]] || return 0
-	local ll=${lang%%_*} region=${lang#*_} pkgs=() want=() p v
+	echo "$lang"
+}
+
+# The translation packages of <lang> (sl_SI) that the repositories have, for the
+# installed programs. Needs the package lists.
+_module_desktops_translation_packages() {
+	local lang="$1" ll=${1%%_*} region=${1#*_} pkgs=() want=() p v
 	region=${region,,}
 	# Ubuntu: check-language-support lists the language packs, fonts and help.
 	if grep -qs '^ID=ubuntu' /etc/os-release; then
@@ -1550,10 +1576,110 @@ _module_desktops_install_translations() {
 		v=$(LC_ALL=C apt-cache policy "$p" 2> /dev/null | awk '/Candidate:/ { print $2 }')
 		[[ -n $v && $v != "(none)" && $v != *snap* && " ${want[*]} " != *" $p "* ]] && want+=("$p")
 	done
+	echo "${want[*]}"
+}
+
+# The programs that have separate translations. The preload list records the
+# installed ones: a program added later needs its translations.
+DESKTOP_TRANSLATED_PROGRAMS="libreoffice-core thunderbird firefox firefox-esr"
+_module_desktops_translated_programs() {
+	local p out=()
+	for p in $DESKTOP_TRANSLATED_PROGRAMS; do
+		pkg_installed "$p" && out+=("$p")
+	done
+	echo "${out[*]}"
+}
+
+# Install the translations of the system language. DESKTOP_TRANSLATIONS_WANTED:
+# the packages of the system language, for the purge that follows.
+_module_desktops_install_translations() {
+	local lang want=()
+	DESKTOP_TRANSLATIONS_WANTED=""
+	lang=$(_module_desktops_system_lang)
+	[[ -n "$lang" ]] || return 0
+	read -r -a want <<< "$(_module_desktops_translation_packages "$lang")"
+	DESKTOP_TRANSLATIONS_WANTED="${want[*]}"
 	((${#want[@]})) || return 0
 	echo "Installing translations for ${lang}: ${want[*]}"
 	pkg_install -o Dpkg::Options::="--force-confdef" -o Dpkg::Options::="--force-confold" "${want[@]}" ||
 		echo "Warning: translations for ${lang} not installed" >&2
+	return 0
+}
+
+# At image build: install the translations of DESKTOP_TRANSLATIONS_PRELOAD and
+# write the list file: "<lang> <package>" per line, and "@programs <names>",
+# the programs with translations at this time.
+_module_desktops_preload_translations() {
+	local lang p all=() line
+	local -a want
+	local -A seen
+	mkdir -p "$(dirname "$DESKTOP_TRANSLATIONS_LIST")"
+	: > "$DESKTOP_TRANSLATIONS_LIST.tmp" || return 0
+	for lang in $DESKTOP_TRANSLATIONS_PRELOAD; do
+		read -r -a want <<< "$(_module_desktops_translation_packages "$lang")"
+		for p in "${want[@]}"; do
+			echo "$lang $p" >> "$DESKTOP_TRANSLATIONS_LIST.tmp"
+			[[ -n "${seen[$p]:-}" ]] || { seen[$p]=1; all+=("$p"); }
+		done
+	done
+	if ((${#all[@]})); then
+		echo "Preloading translations: ${DESKTOP_TRANSLATIONS_PRELOAD}"
+		if ! pkg_install -o Dpkg::Options::="--force-confdef" -o Dpkg::Options::="--force-confold" "${all[@]}"; then
+			echo "Warning: translations not preloaded" >&2
+			rm -f "$DESKTOP_TRANSLATIONS_LIST.tmp"
+			return 0
+		fi
+	fi
+	# Only the packages that are installed now.
+	{
+		echo "@programs $(_module_desktops_translated_programs)"
+		while read -r line; do
+			pkg_installed "${line#* }" && echo "$line"
+		done < "$DESKTOP_TRANSLATIONS_LIST.tmp"
+	} > "$DESKTOP_TRANSLATIONS_LIST"
+	rm -f "$DESKTOP_TRANSLATIONS_LIST.tmp"
+}
+
+# True when the image preloaded the translations of <lang>, they are installed,
+# and no program with translations came after the preload.
+_module_desktops_translations_preloaded() {
+	local lang="$1" l p found=0 programs=""
+	[[ -f "$DESKTOP_TRANSLATIONS_LIST" ]] || return 1
+	while read -r l p; do
+		if [[ "$l" == "@programs" ]]; then
+			programs="$p"
+			continue
+		fi
+		[[ "$l" == "$lang" ]] || continue
+		pkg_installed "$p" || return 1
+		found=1
+	done < "$DESKTOP_TRANSLATIONS_LIST"
+	[[ "$found" == 1 && "$programs" == "$(_module_desktops_translated_programs)" ]]
+}
+
+# Purge the preloaded translations of the other languages. The packages of the
+# system language stay: its list entries and DESKTOP_TRANSLATIONS_WANTED (de_AT
+# uses thunderbird-l10n-de, listed for de_DE). Unlisted packages stay.
+_module_desktops_purge_translations() {
+	[[ -f "$DESKTOP_TRANSLATIONS_LIST" ]] || return 0
+	local lang l p purge=()
+	local -A keep
+	lang=$(_module_desktops_system_lang)
+	for p in ${DESKTOP_TRANSLATIONS_WANTED:-}; do keep[$p]=1; done
+	while read -r l p; do
+		[[ "$l" == "$lang" ]] && keep[$p]=1
+	done < "$DESKTOP_TRANSLATIONS_LIST"
+	while read -r l p; do
+		[[ "$l" == @* ]] && continue
+		[[ -z "${keep[$p]:-}" ]] && pkg_installed "$p" && [[ " ${purge[*]} " != *" $p "* ]] && purge+=("$p")
+	done < "$DESKTOP_TRANSLATIONS_LIST"
+	if ((${#purge[@]})); then
+		echo "Removing the translations of other languages: ${purge[*]}"
+		pkg_remove "${purge[@]}" || { echo "Warning: translations of other languages not removed" >&2; return 0; }
+	fi
+	# The list keeps the program line and the system language only.
+	awk -v lang="$lang" '$1 == "@programs" || $1 == lang' "$DESKTOP_TRANSLATIONS_LIST" > "$DESKTOP_TRANSLATIONS_LIST.tmp" \
+		&& mv "$DESKTOP_TRANSLATIONS_LIST.tmp" "$DESKTOP_TRANSLATIONS_LIST"
 	return 0
 }
 
