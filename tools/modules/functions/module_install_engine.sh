@@ -2132,20 +2132,15 @@ install_crypt_payload_offset_mib() {
 	# that luksFormat with CRYPTROOT_PARAMETERS gives: a format of a sparse
 	# temporary file, read back with luksDump. The minimum PBKDF2 cost keeps it
 	# fast; it does not change the layout.
-	local data="$1" tmp key args=() params=() off i
-	read -r -a args <<<"${CRYPTROOT_PARAMETERS:-}"
-	# Drop the PBKDF options: they conflict with the fast probe settings.
-	for ((i = 0; i < ${#args[@]}; i++)); do
-		case "${args[i]}" in
-			--pbkdf | --pbkdf-force-iterations | --iter-time | -i | --pbkdf-memory | --pbkdf-parallel) ((i++)) ;;
-			--pbkdf=* | --pbkdf-force-iterations=* | --iter-time=* | --pbkdf-memory=* | --pbkdf-parallel=*) ;;
-			*) params+=("${args[i]}") ;;
-		esac
-	done
+	local data="$1" tmp key params=() fast=(--pbkdf pbkdf2 --pbkdf-force-iterations 1000) off
+	read -r -a params <<<"${CRYPTROOT_PARAMETERS:-}"
+	# PBKDF options of the user conflict with the fast settings. Keep them as
+	# they are: the probe then also rejects bad values before the wipe.
+	[[ " ${params[*]} " =~ \ (--pbkdf|--pbkdf-force-iterations|--iter-time|-i|--pbkdf-memory|--pbkdf-parallel)(=|\ ) ]] && fast=()
 	tmp="$(mktemp)" && key="$(mktemp)" || return 1
 	head -c 32 /dev/urandom >"$key"
 	truncate -s $((data + 1024 * 1048576)) "$tmp"
-	if cryptsetup luksFormat -q "${params[@]}" --pbkdf pbkdf2 --pbkdf-force-iterations 1000 --key-file "$key" "$tmp" >>"$INSTALL_LOG" 2>&1; then
+	if cryptsetup luksFormat -q "${params[@]}" "${fast[@]}" --key-file "$key" "$tmp" >>"$INSTALL_LOG" 2>&1; then
 		# LUKS2: "offset: <bytes> [bytes]" of the data segment. LUKS1: "Payload offset: <sectors>".
 		off="$(LC_ALL=C cryptsetup luksDump "$tmp" 2>/dev/null | awk '
 			/^Payload offset:/ { print $3 * 512; exit }

@@ -247,10 +247,14 @@ SD_PLAN=$'start=1\ntable=msdos\npart=root:100%:btrfs:boot'
 	[ "$output" = 16 ]
 }
 
-@test "image check: the offset probe drops the PBKDF options" {
-	CRYPTROOT_PARAMETERS="--pbkdf pbkdf2 --iter-time 100 --pbkdf-memory=1024 --align-payload 131072"
+@test "image check: the offset probe keeps the PBKDF options of the user" {
+	CRYPTROOT_PARAMETERS="--pbkdf pbkdf2 --iter-time 100 --align-payload 131072"
 	run install_crypt_payload_offset_mib $((1024 * 1024 * 1024))
 	[ "$status" -eq 0 ]
 	[ "$output" = 64 ]
+	# A bad value fails before the wipe, not at the real format.
+	CRYPTROOT_PARAMETERS="--pbkdf-memory invalid --align-payload 131072"
+	run install_crypt_payload_offset_mib $((1024 * 1024 * 1024))
+	[ "$status" -ne 0 ]
 	unset CRYPTROOT_PARAMETERS
 }
