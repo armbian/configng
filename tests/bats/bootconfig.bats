@@ -335,6 +335,8 @@ _extlinux_fixture() {
 	install_setup_grub_firstboot "$r"
 	[ -f "$r/etc/systemd/system/armbian-grub-update.service" ]
 	grep -q "update-grub" "$r/etc/systemd/system/armbian-grub-update.service"
+	# one lock with the update-grub of armbian-firstrun
+	grep -q "^ExecStart=/usr/bin/flock /run/lock/armbian-update-grub /usr/sbin/update-grub$" "$r/etc/systemd/system/armbian-grub-update.service"
 	# enabled via a wants symlink so it runs on first boot
 	[ -L "$r/etc/systemd/system/multi-user.target.wants/armbian-grub-update.service" ]
 }

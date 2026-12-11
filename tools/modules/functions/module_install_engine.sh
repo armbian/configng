@@ -1181,7 +1181,9 @@ install_setup_grub_firstboot() {
 
 		[Service]
 		Type=oneshot
-		ExecStart=/usr/sbin/update-grub
+		# armbian-firstrun runs update-grub at the same boot. Both write
+		# grub.cfg.new: one lock for all update-grub runs of the first boot.
+		ExecStart=/usr/bin/flock /run/lock/armbian-update-grub /usr/sbin/update-grub
 		ExecStartPost=-/usr/bin/systemctl --no-reload disable armbian-grub-update.service
 		ExecStartPost=-/bin/rm -f /etc/systemd/system/armbian-grub-update.service
 
