@@ -2445,6 +2445,23 @@ _module_desktops_change_tier() {
 				to_remove+=("$pkg")
 			fi
 		done
+		# Only the packages that the target tier does not need. A plain
+		# purge takes the packages that depend on them along: gdm3 and
+		# gnome-shell for a GNOME mid to minimal downgrade.
+		if [[ ${#to_remove[@]} -gt 0 ]]; then
+			local delta list
+			local -a keep_pkgs=("${target_arr[@]}" language-selector-common)
+			[[ -n "$DESKTOP_DM" && "$DESKTOP_DM" != none ]] && keep_pkgs+=("$DESKTOP_DM")
+			delta=$(mktemp) || return 1
+			printf '%s\n' "${to_remove[@]}" > "$delta"
+			if ! list=$(_module_desktops_switch_unused "$delta" "${keep_pkgs[@]}"); then
+				rm -f "$delta"
+				echo "Error: no safe package list for the downgrade" >&2
+				return 1
+			fi
+			rm -f "$delta"
+			mapfile -t to_remove < <(awk 'NF' <<< "$list")
+		fi
 	fi
 
 	# Apply the change.
@@ -2494,8 +2511,8 @@ _module_desktops_change_tier() {
 			echo "${de}: nothing to remove for downgrade ${current} -> ${target}"
 		else
 			echo "Downgrading ${de} from ${current} to ${target} (${#to_remove[@]} packages to remove)"
-			if ! pkg_remove "${to_remove[@]}"; then
-				echo "Error: pkg_remove failed during downgrade" >&2
+			if ! _module_desktops_purge "${to_remove[@]}"; then
+				echo "Error: package purge failed during downgrade" >&2
 				return 1
 			fi
 			# rewrite the manifest, removing the just-removed packages
