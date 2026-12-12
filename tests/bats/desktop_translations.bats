@@ -80,6 +80,21 @@ setup() {
 	[ ! -s "$DESKTOP_TRANSLATIONS_LIST" ]
 }
 
+@test "preload: a second desktop keeps the entries of the first preload" {
+	# check-language-support lists only missing packages: the second preload
+	# finds nothing for fr_FR.
+	printf '%s\n' "@programs" "fr_FR language-pack-fr" "fr_FR gone-pkg" >"$DESKTOP_TRANSLATIONS_LIST"
+	echo language-pack-fr >"$INSTALLED"
+	DESKTOP_TRANSLATIONS_PRELOAD="de_DE fr_FR"
+	_module_desktops_translation_packages() { [[ "$1" == de_DE ]] && echo "language-pack-de"; }
+	run _module_desktops_preload_translations
+	[ "$status" -eq 0 ]
+	grep -qx "de_DE language-pack-de" "$DESKTOP_TRANSLATIONS_LIST"
+	grep -qx "fr_FR language-pack-fr" "$DESKTOP_TRANSLATIONS_LIST"
+	! grep -q gone-pkg "$DESKTOP_TRANSLATIONS_LIST"
+	[ "$(grep -c '^@programs' "$DESKTOP_TRANSLATIONS_LIST")" -eq 1 ]
+}
+
 @test "preload: installs the packages of each language once and lists them" {
 	DESKTOP_TRANSLATIONS_PRELOAD="pt_PT pt_BR"
 	_module_desktops_translation_packages() {
