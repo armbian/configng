@@ -58,10 +58,12 @@ jobs:
           seen=" "
           for rel in $RELEASES; do
             # The YAML parser runs in the image of the release.
-            names=$(docker run --rm -v "$PWD":/src:ro "ghcr.io/armbian/repository-update:${rel}-amd64" bash -c \
+            json=$(docker run --rm -v "$PWD":/src:ro "ghcr.io/armbian/repository-update:${rel}-amd64" bash -c \
               "cp -a /src /cfg && cd /cfg && bash tools/config-assemble.sh -p > /dev/null 2>&1 \
-              && ./bin/armbian-config --api module_desktops supported arch=amd64 release=${rel}" \
-              | sed -n '/^\[/,$p' | jq -r '.[] | select(.available and .status != "unsupported" and .name != "gnome") | .name')
+              && ./bin/armbian-config --api module_desktops supported arch=amd64 release=${rel}" | sed -n '/^\[/,$p')
+            # A missing parser result is no empty list.
+            jq -e 'type == "array"' > /dev/null <<< "$json" || { echo "::error::no desktop list for ${rel}"; exit 1; }
+            names=$(jq -r '.[] | select(.available and .status != "unsupported" and .name != "gnome") | .name' <<< "$json")
             seen+="$(tr '\n' ' ' <<< "$names") "
             for de in $names; do
               [[ -z "$DESKTOPS" || " $DESKTOPS " == *" $de "* ]] || continue
@@ -130,7 +132,7 @@ jobs:
           # Not only the record: the GNOME packages go too.
           check "gnome-shell is still installed" "! grep -qx gnome-shell /tmp/after"
           check "apt-get check fails" "apt-get check > /dev/null"
-          check "dpkg --audit reports packages" "[ -z \"\$(dpkg --audit)\" ]"
+          check "dpkg --audit fails or reports packages" "audit=\$(dpkg --audit) && [ -z \"\$audit\" ]"
           check "packages not fully installed" "[ \$(dpkg -l | awk 'NR > 5 && \$1 != \"ii\" && \$1 != \"rc\"' | wc -l) -eq 0 ]"
           dms=$(for d in gdm3 lightdm sddm cutefish-dm cosmic-greeter; do
             if dpkg-query -W -f='${db:Status-Status}\n' "$d" 2> /dev/null | grep -qx installed; then echo "$d"; fi; done | xargs)
