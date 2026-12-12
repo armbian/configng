@@ -106,13 +106,16 @@ jobs:
           bash tools/config-assemble.sh -p
           ac() { ./bin/armbian-config --api module_desktops "$@"; }
           installed() { dpkg-query -W -f='${db:Status-Status} ${Package}\n' | awk '$1 == "installed" { print $2 }' | sort; }
+          sessions() { { find /usr/share/xsessions /usr/share/wayland-sessions -name '*.desktop' 2> /dev/null || true; } | sort; }
 
           ac install de=gnome tier="$TIER" mode=build
           installed > /tmp/before
+          sessions > /tmp/sessions-before
           t0=$(date +%s)
           ac switch de="$DE" tier="$TIER" mode=build
           secs=$(( $(date +%s) - t0 ))
           installed > /tmp/after
+          sessions > /tmp/sessions-after
 
           fail=0
           check() { if ! eval "$2"; then echo "::error::$1"; fail=1; fi; }
@@ -124,7 +127,8 @@ jobs:
           dms=$(for d in gdm3 lightdm sddm cutefish-dm cosmic-greeter; do
             if dpkg-query -W -f='${db:Status-Status}\n' "$d" 2> /dev/null | grep -qx installed; then echo "$d"; fi; done | xargs)
           check "display managers: '$dms'" "[ \$(wc -w <<< \"$dms\") -eq 1 ]"
-          check "no session other than GNOME" "{ find /usr/share/xsessions /usr/share/wayland-sessions -name '*.desktop' ! -name 'gnome*' ! -name 'ubuntu*' 2> /dev/null || true; } | grep -q ."
+          # The new desktop brings its own session file.
+          check "no session of $DE" "comm -13 /tmp/sessions-before /tmp/sessions-after | grep -q ."
 
           {
             echo "### GNOME to ${DE} ${TIER}"
