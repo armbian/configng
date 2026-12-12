@@ -2137,6 +2137,8 @@ function module_desktops() {
 # the user picks a language, the packages of the other languages go away.
 DESKTOP_TRANSLATIONS_PRELOAD="${DESKTOP_TRANSLATIONS_PRELOAD-de_DE fr_FR es_ES it_IT pt_PT pt_BR ru_RU pl_PL nl_NL zh_CN sl_SI}"
 DESKTOP_TRANSLATIONS_LIST="${DESKTOP_TRANSLATIONS_LIST:-/etc/armbian/desktop/translations}"
+# Preloaded packages that the purge of the other languages keeps.
+DESKTOP_TRANSLATIONS_KEEP="fonts-noto-core fonts-noto-ui-core fonts-noto-mono"
 
 # The system language without codeset or modifier (sl_SI), empty for English.
 # DESKTOP_LOCALE: the locale that the first-login setup sets later.
@@ -2290,6 +2292,9 @@ _module_desktops_purge_translations() {
 	local -A keep
 	lang=$(_module_desktops_system_lang)
 	for p in ${DESKTOP_TRANSLATIONS_WANTED:-}; do keep[$p]=1; done
+	# The general fonts stay: the desktop uses them for all languages, and a
+	# session that runs already loses its text when they go.
+	for p in $DESKTOP_TRANSLATIONS_KEEP; do keep[$p]=1; done
 	while read -r l p; do
 		[[ "$l" == "$lang" ]] && keep[$p]=1
 	done < "$DESKTOP_TRANSLATIONS_LIST"

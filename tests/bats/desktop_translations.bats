@@ -244,3 +244,12 @@ setup() {
 	DESKTOP_LOCALE=en_US.UTF-8 run _module_desktops_system_lang
 	[ -z "$output" ]
 }
+
+@test "purge: the general fonts stay" {
+	_module_desktops_system_lang() { echo sl_SI; }
+	printf '%s\n' "@programs" "de_DE fonts-noto-core" "de_DE hunspell-de-de" >"$DESKTOP_TRANSLATIONS_LIST"
+	printf '%s\n' fonts-noto-core hunspell-de-de >"$INSTALLED"
+	_module_desktops_purge_translations
+	grep -qx fonts-noto-core "$INSTALLED"
+	if grep -qx hunspell-de-de "$INSTALLED"; then exit 1; fi
+}
