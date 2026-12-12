@@ -596,6 +596,18 @@ function _module_desktops_is_installed() {
 # (netplan renderer), so purging it, or a package it needs, leaves the
 # system offline. The kept packages become manually installed.
 #
+# Wait until no process holds the dpkg lock, for at most 10 minutes.
+function _module_desktops_wait_dpkg() {
+	local i
+	for (( i = 0; i < 300; i++ )); do
+		lslocks -n -o PATH 2> /dev/null | grep -q '^/var/lib/dpkg/lock' || return 0
+		(( i == 0 )) && echo "Waiting for another package manager to finish..."
+		sleep 2
+	done
+	echo "Error: another package manager holds the dpkg lock" >&2
+	return 1
+}
+
 function _module_desktops_without_network() {
 	(( $# )) || return 0
 	local -A keep=()
@@ -1837,6 +1849,18 @@ function module_desktops() {
 					return 1
 				;;
 			esac
+			# At the first boot, PackageKit can install packages: wait for
+			# it, and let each apt call wait for the dpkg lock.
+			_module_desktops_wait_dpkg || return 1
+			local apt_config
+			apt_config=$(mktemp) || return 1
+			{
+				[[ -f /etc/apt/apt.conf ]] && echo '#include "/etc/apt/apt.conf";'
+				echo 'DPkg::Lock::Timeout "600";'
+			} > "$apt_config"
+			local -x APT_CONFIG="$apt_config"
+			# shellcheck disable=SC2064 # expand now
+			trap "rm -f '$apt_config'" RETURN
 			# A switch that a power loss cut short runs again from here.
 			if ! _module_desktops_dpkg_heal; then
 				echo "Error: the package system is broken; run 'apt-get --fix-broken install'" >&2

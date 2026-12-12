@@ -327,3 +327,21 @@ gnome_then_xfce() {
 	[ "$(uses rockchip-rk3588 current gnome mid)" = no ]
 	[ "$(uses sun50iw9 vendor gnome mid)" = no ]
 }
+
+@test "wait dpkg: returns when no process holds the dpkg lock" {
+	lslocks() { echo /var/lib/apt/lists/lock; }
+	run _module_desktops_wait_dpkg
+	[ "$status" -eq 0 ]
+	[ -z "$output" ]
+}
+
+@test "wait dpkg: waits while another process holds the lock" {
+	n="$BATS_TEST_TMPDIR/n"
+	echo 0 >"$n"
+	lslocks() { local c; c=$(<"$n"); echo $((c + 1)) >"$n"; (( c < 2 )) && echo /var/lib/dpkg/lock-frontend; return 0; }
+	sleep() { :; }
+	run _module_desktops_wait_dpkg
+	[ "$status" -eq 0 ]
+	[[ "$output" == *"Waiting for another package manager"* ]]
+	[ "$(<"$n")" -eq 3 ]
+}
