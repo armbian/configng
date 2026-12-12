@@ -256,7 +256,7 @@ pkg_install()
 	if [[ $exit_code -ne 0 && -n "${PKG_INSTALL_PLAN_FILE:-}" && ${#new_packages[@]} -gt 0 && $status_rc -le 1 ]]; then
 		local -A touched=()
 		local p untouched=()
-		while read -r p; do touched[$p]=1; done < <(awk '$1 != "not-installed" && $1 != "config-files" { print $2 }' <<< "$status_out")
+		while read -r p; do [[ -n "$p" ]] && touched[$p]=1; done < <(awk '$1 != "not-installed" && $1 != "config-files" && $2 != "" { print $2 }' <<< "$status_out")
 		for p in "${new_packages[@]}"; do
 			[[ -n "${touched[$p]:-}" ]] || untouched+=("$p")
 		done
