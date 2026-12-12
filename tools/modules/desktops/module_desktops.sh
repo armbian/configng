@@ -1562,8 +1562,10 @@ _module_desktops_translation_packages() {
 	# The caller reads stdout as the package list: apt output goes to stderr.
 	if grep -qs '^ID=ubuntu' /etc/os-release; then
 		command -v check-language-support > /dev/null || pkg_install language-selector-common >&2 || true
+		# The full locale: a language alone needs /usr/share/i18n/SUPPORTED
+		# (package locales, missing on a fresh image), and zh gives zh-hant.
 		command -v check-language-support > /dev/null &&
-			read -r -a pkgs <<< "$(check-language-support -l "$ll" 2> /dev/null)"
+			read -r -a pkgs <<< "$(check-language-support -l "$lang" 2> /dev/null)"
 	fi
 	# Programs with separate translations. Debian names them *-l10n-*, Ubuntu *-locale-*.
 	for p in libreoffice-core:libreoffice-l10n thunderbird:thunderbird-l10n thunderbird:thunderbird-locale \

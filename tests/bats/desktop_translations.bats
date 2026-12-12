@@ -153,3 +153,11 @@ setup() {
 	[[ "$out" != *Setting* ]]
 	[[ " $out " == *" language-pack-de "* ]]
 }
+
+@test "packages: check-language-support gets the full locale" {
+	grep() { [[ "$*" == *os-release* ]] && return 0; command grep "$@"; }
+	check-language-support() { echo "$2" > "$BATS_TEST_TMPDIR/cls"; }
+	apt-cache() { :; }
+	_module_desktops_translation_packages zh_CN > /dev/null
+	[ "$(cat "$BATS_TEST_TMPDIR/cls")" = "zh_CN" ]
+}
