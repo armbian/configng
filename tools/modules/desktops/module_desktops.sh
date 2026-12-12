@@ -1891,6 +1891,9 @@ function module_desktops() {
 				mapfile -t excluded < <(dpkg-query -W -f='${db:Status-Status} ${Package}\n' $DESKTOP_PACKAGES_EXCLUDE 2> /dev/null \
 					| awk '$1 == "installed" { print $2 }')
 			fi
+			# The language is known: preload only its translations. English: none.
+			local DESKTOP_TRANSLATIONS_PRELOAD
+			DESKTOP_TRANSLATIONS_PRELOAD=$(_module_desktops_system_lang)
 			local current="" ok=1
 			[[ -f "/etc/armbian/desktop/${de}.tier" ]] && current=$(< "/etc/armbian/desktop/${de}.tier")
 			if [[ -n "$current" && "$current" != "$tier" ]]; then
@@ -2047,10 +2050,13 @@ DESKTOP_TRANSLATIONS_PRELOAD="${DESKTOP_TRANSLATIONS_PRELOAD-de_DE fr_FR es_ES i
 DESKTOP_TRANSLATIONS_LIST="${DESKTOP_TRANSLATIONS_LIST:-/etc/armbian/desktop/translations}"
 
 # The system language without codeset or modifier (sl_SI), empty for English.
+# DESKTOP_LOCALE: the locale that the first-login setup sets later.
 _module_desktops_system_lang() {
-	local f lang
-	f=$(readlink -f /etc/default/locale)
-	lang=$(sed -n 's/^LANG=//p' "$f" 2> /dev/null | tr -d '"' | tail -n 1)
+	local f lang="${DESKTOP_LOCALE:-}"
+	if [[ -z "$lang" ]]; then
+		f=$(readlink -f /etc/default/locale)
+		lang=$(sed -n 's/^LANG=//p' "$f" 2> /dev/null | tr -d '"' | tail -n 1)
+	fi
 	lang=${lang%%[.@]*}
 	[[ -n "$lang" && "$lang" != C && "$lang" != POSIX && "$lang" != en_* ]] || return 0
 	echo "$lang"

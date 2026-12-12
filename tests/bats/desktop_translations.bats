@@ -237,3 +237,10 @@ setup() {
 	DESKTOP_TRANSLATIONS_FAILED="" _module_desktops_purge_translations
 	if grep -q "^@retry" "$DESKTOP_TRANSLATIONS_LIST"; then exit 1; fi
 }
+
+@test "system lang: DESKTOP_LOCALE comes before /etc/default/locale" {
+	DESKTOP_LOCALE=sl_SI.UTF-8 run _module_desktops_system_lang
+	[ "$output" = "sl_SI" ]
+	DESKTOP_LOCALE=en_US.UTF-8 run _module_desktops_system_lang
+	[ -z "$output" ]
+}
