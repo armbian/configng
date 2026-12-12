@@ -208,11 +208,12 @@ pkg_install()
 		grep '^E:' <<< "$dry_run_output" | head -n 5 >&2
 		return 1
 	fi
-	# PKG_INSTALL_UPGRADE_APT_CONFIG: the apt configuration of an install that
-	# upgrades installed packages.
-	if [[ -n "${PKG_INSTALL_UPGRADE_APT_CONFIG:-}" ]] && grep -q '^Inst [^ ]* \[' <<< "$dry_run_output"; then
-		echo "The install upgrades installed packages: writes with fsync"
-		local -x APT_CONFIG="$PKG_INSTALL_UPGRADE_APT_CONFIG"
+	# PKG_INSTALL_FAST_APT_CONFIG: the apt configuration without fsync. Only
+	# for a recorded plan that upgrades no installed package: a retry
+	# reinstalls the recorded packages only.
+	if [[ -n "${PKG_INSTALL_FAST_APT_CONFIG:-}" && -n "${PKG_INSTALL_PLAN_FILE:-}" && $dry_rc -eq 0 ]] \
+		&& ! grep -q '^Inst [^ ]* \[' <<< "$dry_run_output"; then
+		local -x APT_CONFIG="$PKG_INSTALL_FAST_APT_CONFIG"
 	fi
 	local new_packages=()
 	local capture=false
@@ -281,8 +282,11 @@ pkg_install()
 			[[ -n "${touched[$p]:-}" || -n "${plan_before[$p]:-}" ]] || untouched+=("$p")
 		done
 		if [[ ${#untouched[@]} -gt 0 ]]; then
-			printf '%s\n' "${untouched[@]}" | awk 'NR == FNR { drop[$1] = 1; next } !($1 in drop)' - "$PKG_INSTALL_PLAN_FILE" \
-				> "${PKG_INSTALL_PLAN_FILE}.tmp" && mv "${PKG_INSTALL_PLAN_FILE}.tmp" "$PKG_INSTALL_PLAN_FILE"
+			if ! printf '%s\n' "${untouched[@]}" | awk 'NR == FNR { drop[$1] = 1; next } !($1 in drop)' - "$PKG_INSTALL_PLAN_FILE" \
+				> "${PKG_INSTALL_PLAN_FILE}.tmp" || ! mv "${PKG_INSTALL_PLAN_FILE}.tmp" "$PKG_INSTALL_PLAN_FILE"; then
+				rm -f "${PKG_INSTALL_PLAN_FILE}.tmp"
+				echo "Error: ${PKG_INSTALL_PLAN_FILE} still lists packages that apt did not install: ${untouched[*]}" >&2
+			fi
 		fi
 	fi
 

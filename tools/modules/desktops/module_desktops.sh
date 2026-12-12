@@ -783,8 +783,15 @@ function _module_desktops_switch_unused() {
 	mapfile -t cand < <(_module_desktops_without_network "${cand[@]}")
 	# dpkg-query without names lists all packages.
 	[[ ${#cand[@]} -gt 0 ]] || return 0
-	# Only the installed packages.
-	mapfile -t cand < <(dpkg-query -W -f='${db:Status-Status} ${Package}\n' "${cand[@]}" 2> /dev/null | awk '$1 == "installed" { print $2 }')
+	# Only the installed packages. dpkg-query exits 1 for unknown packages; a
+	# higher status is no empty plan.
+	local states state_rc=0
+	states=$(dpkg-query -W -f='${db:Status-Status} ${Package}\n' "${cand[@]}" 2> /dev/null) || state_rc=$?
+	if (( state_rc > 1 )); then
+		echo "Error: cannot read the package states of ${manifest}" >&2
+		return 1
+	fi
+	mapfile -t cand < <(awk '$1 == "installed" { print $2 }' <<< "$states")
 	[[ ${#cand[@]} -gt 0 ]] || return 0
 	mapfile -t keep < <(dpkg-query -W -f='${db:Status-Status} ${Package}\n' "$@" 2> /dev/null | awk '$1 == "installed" { print $2 }')
 	[[ ${#keep[@]} -gt 0 ]] && apt-mark manual "${keep[@]}" > /dev/null
@@ -1897,17 +1904,26 @@ function module_desktops() {
 				echo 'DPkg::Lock::Timeout "600";'
 			} > "$apt_safe"
 			{ cat "$apt_safe"; echo 'DPkg::Options:: "--force-unsafe-io";'; } > "$apt_config"
-			local -x APT_CONFIG="$apt_config"
-			# The retry reinstalls the packages of the desktop records only. An
-			# upgrade of another installed package (google-chrome-stable) is
-			# not in them: pkg_install then uses fsync.
-			local -x PKG_INSTALL_UPGRADE_APT_CONFIG="$apt_safe"
+			# fsync by default. Only the desktop install, with a checked plan
+			# and no upgrade, writes without (PKG_INSTALL_FAST_APT_CONFIG).
+			local -x APT_CONFIG="$apt_safe" PKG_INSTALL_FAST_APT_CONFIG=""
+			# One switch at a time: the retry marker belongs to one switch.
+			local lock_fd
+			if ! exec {lock_fd}> /run/armbian-desktop-switch.lock; then
+				rm -f "$apt_config" "$apt_safe"
+				return 1
+			fi
+			if ! flock -n "$lock_fd"; then
+				echo "Error: another desktop switch runs" >&2
+				exec {lock_fd}>&-
+				rm -f "$apt_config" "$apt_safe"
+				return 1
+			fi
 			# The manual page index: the next man-db run builds it, not each
-			# package trigger.
-			local man_auto=/var/lib/man-db/auto-update man_was=0
-			[[ -e "$man_auto" ]] && rm -f "$man_auto" && man_was=1
+			# package trigger. The off file restores the marker after a stop.
+			local man_auto=/var/lib/man-db/auto-update man_off=/var/lib/man-db/auto-update.armbian-off
 			# shellcheck disable=SC2064 # expand now
-			trap "rm -f '$apt_config' '$apt_safe'; (( $man_was )) && touch '$man_auto'" RETURN
+			trap "rm -f '$apt_config' '$apt_safe'; [[ -e '$man_off' ]] && touch '$man_auto' && rm -f '$man_off'; exec ${lock_fd}>&-" RETURN
 			# A switch that a power loss cut short runs again from here. The
 			# download stage changes no package.
 			if [[ "$stage" != download ]] && ! APT_CONFIG="$apt_safe" _module_desktops_dpkg_heal; then
@@ -1962,6 +1978,9 @@ function module_desktops() {
 				DEBIAN_FRONTEND=noninteractive apt-get -y -d install "${dl_opts[@]}" "${dl[@]}"
 				return $?
 			fi
+			# A switch that a stop cut short left the marker off.
+			[[ -e "$man_off" ]] && touch "$man_auto" && rm -f "$man_off"
+			[[ -e "$man_auto" ]] && touch "$man_off" && rm -f "$man_auto"
 			if [[ "$stage" == remove && ! -f "/etc/armbian/desktop/${de}.tier" ]]; then
 				echo "Error: ${de} is not installed: install it first (stage=install)" >&2
 				return 1
@@ -1992,6 +2011,7 @@ function module_desktops() {
 					echo "Error: cannot write ${marker}" >&2
 					return 1
 				fi
+				PKG_INSTALL_FAST_APT_CONFIG="$apt_config"
 				# An install without fsync that a power loss stopped: its files
 				# can be empty. Install the packages of the desktop again, before
 				# the install: its branding changes files of these packages.
@@ -2029,7 +2049,7 @@ function module_desktops() {
 				fi
 			fi
 			# The marker is gone: the next package writes use fsync.
-			APT_CONFIG="$apt_safe"
+			PKG_INSTALL_FAST_APT_CONFIG=""
 			if (( ! ok )); then
 				if [[ ${#excluded[@]} -gt 0 ]]; then
 					echo "Installing again for the old desktop: ${excluded[*]}"
@@ -2144,7 +2164,8 @@ function module_desktops() {
 					rc=1
 					continue
 				fi
-				if ! rm -f "/etc/armbian/desktop/${old}.packages" "/etc/armbian/desktop/${old}.tier"; then
+				# The tier marker first: a manifest without it is no installed desktop.
+				if ! rm -f "/etc/armbian/desktop/${old}.tier" || ! rm -f "/etc/armbian/desktop/${old}.packages"; then
 					echo "Error: cannot remove the records of ${old}" >&2
 					rc=1
 					continue

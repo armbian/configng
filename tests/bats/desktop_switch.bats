@@ -145,9 +145,12 @@ gnome_then_xfce() {
 
 @test "unused: a package of the manifest that is not installed is skipped" {
 	gnome_then_xfce
+	expected=$(_module_desktops_switch_unused "$MANIFEST" xfce4 mate-polkit lightdm | sort)
+	gnome_then_xfce
 	echo old-pkg >>"$MANIFEST"
 	run _module_desktops_switch_unused "$MANIFEST" xfce4 mate-polkit lightdm
-	[[ " $(xargs <<< "$output") " != *" old-pkg "* ]]
+	[ "$status" -eq 0 ]
+	[ "$(sort <<< "$output")" = "$expected" ]
 }
 
 @test "unused: no manifest, nothing to remove" {
@@ -356,6 +359,8 @@ gnome_then_xfce() {
 }
 
 @test "switch: the download stage repairs no package and uses the desktop sources" {
+	# The switch reads the desktop records of the host first.
+	compgen -G "/etc/armbian/desktop/*.tier" > /dev/null && skip "the host has desktop records"
 	_module_desktops_dpkg_heal() { echo healed; }
 	_module_desktops_wait_dpkg() { :; }
 	module_desktop_repo() { echo "repo $1"; }
