@@ -68,6 +68,10 @@ jobs:
               done
             done
           done
+          if [[ ${#entries[@]} -eq 0 ]]; then
+            echo "::error::no desktop matches the request"
+            exit 1
+          fi
           matrix=$(printf '%s\n' "${entries[@]}" | jq -sc .)
           echo "::notice::$(jq length <<< "$matrix") switches"
           echo "matrix=$matrix" >> "$GITHUB_OUTPUT"
@@ -112,15 +116,15 @@ jobs:
 
           fail=0
           check() { if ! eval "$2"; then echo "::error::$1"; fail=1; fi; }
-          check "$DE is not registered" "ac status de=$DE > /dev/null"
-          check "gnome is still registered" "! ac status de=gnome > /dev/null"
+          check "$DE is not registered at $TIER" "[ \"\$(cat /etc/armbian/desktop/$DE.tier)\" = $TIER ]"
+          check "gnome is still registered" "[ ! -e /etc/armbian/desktop/gnome.tier ]"
           check "apt-get check fails" "apt-get check > /dev/null"
           check "dpkg --audit reports packages" "[ -z \"\$(dpkg --audit)\" ]"
           check "packages not fully installed" "[ \$(dpkg -l | awk 'NR > 5 && \$1 != \"ii\" && \$1 != \"rc\"' | wc -l) -eq 0 ]"
           dms=$(for d in gdm3 lightdm sddm cutefish-dm cosmic-greeter; do
-            dpkg-query -W -f='${db:Status-Status}\n' "$d" 2> /dev/null | grep -qx installed && echo "$d"; done | xargs)
+            if dpkg-query -W -f='${db:Status-Status}\n' "$d" 2> /dev/null | grep -qx installed; then echo "$d"; fi; done | xargs)
           check "display managers: '$dms'" "[ \$(wc -w <<< \"$dms\") -eq 1 ]"
-          check "no desktop session" "ls /usr/share/xsessions/*.desktop /usr/share/wayland-sessions/*.desktop > /dev/null 2>&1"
+          check "no session other than GNOME" "{ find /usr/share/xsessions /usr/share/wayland-sessions -name '*.desktop' ! -name 'gnome*' ! -name 'ubuntu*' 2> /dev/null || true; } | grep -q ."
 
           {
             echo "### GNOME to ${DE} ${TIER}"
@@ -134,7 +138,7 @@ jobs:
   report:
     name: "Report"
     needs: [prepare, switch]
-    if: ${{ always() && github.event_name == 'schedule' && needs.switch.result == 'failure' }}
+    if: ${{ always() && github.event_name == 'schedule' && (needs.prepare.result == 'failure' || needs.switch.result == 'failure') }}
     runs-on: ubuntu-24.04
     permissions:
       issues: write
