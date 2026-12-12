@@ -100,3 +100,20 @@ setup() {
 	[[ "$output" != *"libc6"* ]]
 	[[ "$output" != *"dpkg"* ]]
 }
+
+@test "pkg_install: a failed install drops the planned packages that dpkg did not touch" {
+	local plan="$BATS_TEST_TMPDIR/plan"
+	echo old-pkg > "$plan"
+	cat > "$STUB/apt-get" <<-'STUBEOF'
+		#!/usr/bin/env bash
+		[[ " $* " == *" -s "* ]] && printf '%s\n' "The following NEW packages will be installed:" "  pkg-a pkg-b"
+		exit "${FAKE_APT_RC:-0}"
+	STUBEOF
+	# dpkg unpacked pkg-a; pkg-b is unknown.
+	dpkg-query() { echo "half-configured pkg-a"; }
+	export FAKE_APT_RC=1
+	DIALOG=read
+	PKG_INSTALL_PLAN_FILE="$plan" run pkg_install pkg-a pkg-b
+	[ "$status" -ne 0 ]
+	[ "$(xargs < "$plan")" = "old-pkg pkg-a" ]
+}

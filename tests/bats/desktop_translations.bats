@@ -176,3 +176,17 @@ setup() {
 	_module_desktops_translation_packages zh_CN > /dev/null
 	[ "$(cat "$BATS_TEST_TMPDIR/cls")" = "zh_CN" ]
 }
+
+@test "preload: a language with a failed package gets a retry mark" {
+	DESKTOP_TRANSLATIONS_PRELOAD="de_DE"
+	_module_desktops_translated_programs() { echo libreoffice-core; }
+	_module_desktops_translation_packages() { echo "hunspell-de-de libreoffice-l10n-de"; }
+	# An earlier preload kept hunspell-de-de. libreoffice-l10n-de fails now.
+	echo "de_DE hunspell-de-de" >"$DESKTOP_TRANSLATIONS_LIST"
+	echo hunspell-de-de >"$INSTALLED"
+	pkg_install() { [[ " $* " == *" libreoffice-l10n-de "* ]] && return 1; return 0; }
+	_module_desktops_preload_translations
+	grep -qx "@retry de_DE" "$DESKTOP_TRANSLATIONS_LIST"
+	run _module_desktops_translations_preloaded de_DE
+	[ "$status" -ne 0 ]
+}

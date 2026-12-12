@@ -765,6 +765,8 @@ function _module_desktops_switch_unused() {
 	local pkg round size
 	mapfile -t cand < <(awk 'NF { sub(/:.*/, ""); print }' "$manifest" 2> /dev/null)
 	mapfile -t cand < <(_module_desktops_without_network "${cand[@]}")
+	# dpkg-query without names lists all packages.
+	[[ ${#cand[@]} -gt 0 ]] || return 0
 	# Only the installed packages.
 	mapfile -t cand < <(dpkg-query -W -f='${db:Status-Status} ${Package}\n' "${cand[@]}" 2> /dev/null | awk '$1 == "installed" { print $2 }')
 	[[ ${#cand[@]} -gt 0 ]] || return 0
@@ -815,9 +817,20 @@ function _module_desktops_switch_unused() {
 			:
 		elif sim=$(LC_ALL=C DEBIAN_FRONTEND=noninteractive apt-get -s -y purge "${!in_list[@]}" 2>&1); then
 			mapfile -t purged < <(awk '/^(Purg|Remv) / { sub(/:.*/, "", $2); print $2 }' <<< "$sim")
+			local listed=0
 			for pkg in "${purged[@]}"; do
-				[[ -n "${in_list[$pkg]:-}" ]] || collateral+=("$pkg")
+				if [[ -n "${in_list[$pkg]:-}" ]]; then
+					listed=$((listed + 1))
+				else
+					collateral+=("$pkg")
+				fi
 			done
+			# Each list package is installed, so the simulation names each one.
+			# Else the apt output is not understood: the collateral is unknown.
+			if (( listed < ${#in_list[@]} )); then
+				echo "Error: the apt simulation does not name all packages of the purge" >&2
+				return 1
+			fi
 		else
 			# apt refuses to remove some packages. Their dependencies stay:
 			# the packages with unmet dependencies are the collateral. A
@@ -939,13 +952,14 @@ function _module_desktops_switch_dm() {
 		# display manager can link the new one.
 		srv_disable "$unit" 2> /dev/null || true
 		srv_disable display-manager 2> /dev/null || true
-		rm -f /etc/systemd/system/display-manager.service
+		rm -f /etc/systemd/system/display-manager.service || return 1
 		return 0
 	fi
 	_desktop_in_container && return 0
 	systemctl enable --force "${unit}.service" 2> /dev/null || return 1
+	# The boot target changes only after the display manager starts.
+	systemctl restart display-manager 2> /dev/null || return 1
 	systemctl set-default graphical.target 2> /dev/null || true
-	systemctl restart display-manager 2> /dev/null
 }
 
 #
@@ -1831,6 +1845,13 @@ function module_desktops() {
 				fi
 			done
 
+			# The Rockchip multimedia files of the old desktop. An install
+			# that uses them writes them again.
+			local -A media_mtime=()
+			for m in /etc/apt/preferences.d/amazingfated-rk3588-rockchip-multimedia-pin /etc/chromium.d/armbian-rk3588-multimedia; do
+				[[ -f "$m" ]] && media_mtime[$m]=$(stat -c %Y.%i "$m")
+			done
+
 			if [[ -f "/etc/armbian/desktop/${de}.tier" ]]; then
 				module_desktops set-tier de="$de" tier="$tier" || return 1
 			else
@@ -1860,7 +1881,9 @@ function module_desktops() {
 			local -a unused=() replace=()
 			local list
 			for old in "${olds[@]}"; do
-				if [[ "$mode" != build ]]; then
+				# The autologin of the old desktop goes. With the same display
+				# manager, the file is the autologin of the new desktop.
+				if [[ "$mode" != build && "$(module_desktop_yamlparse "$old" > /dev/null 2>&1; echo "$DESKTOP_DM")" != "$new_dm" ]]; then
 					module_desktops manual de="$old" 2> /dev/null
 				fi
 				# The packages that a fresh install of the new desktop takes in
@@ -1894,12 +1917,27 @@ function module_desktops() {
 					rc=1
 					continue
 				fi
+				# The packages of the old desktop that stay belong to the new
+				# desktop now, as after a fresh install: its remove or
+				# downgrade takes them.
+				# shellcheck disable=SC2016 # a dpkg-query format
+				awk 'NF { sub(/:.*/, ""); print }' "/etc/armbian/desktop/${old}.packages" \
+					| xargs -r dpkg-query -W -f='${db:Status-Status} ${Package}\n' 2> /dev/null \
+					| awk '$1 == "installed" { print $2 }' >> "/etc/armbian/desktop/${de}.packages"
+				awk '!seen[$0]++' "/etc/armbian/desktop/${de}.packages" > "/etc/armbian/desktop/${de}.packages.tmp" \
+					&& mv "/etc/armbian/desktop/${de}.packages.tmp" "/etc/armbian/desktop/${de}.packages"
 				rm -f "/etc/armbian/desktop/${old}.packages" "/etc/armbian/desktop/${old}.tier"
 				[[ "$old" =~ ^[a-zA-Z0-9._-]+$ ]] && rm -f "/etc/apt/preferences.d/${old}"
 			done
 
+			# Multimedia files that the new desktop did not write again.
+			if (( rc == 0 )); then
+				for m in "${!media_mtime[@]}"; do
+					[[ "$(stat -c %Y.%i "$m" 2> /dev/null)" == "${media_mtime[$m]}" ]] && rm -f "$m"
+				done
+			fi
 			_module_desktops_switch_dm "$new_dm" "$mode" || {
-				echo "Error: cannot start ${new_dm}" >&2
+				echo "Error: display manager ${new_dm} not set up" >&2
 				rc=1
 			}
 			pkg_clean
@@ -2000,7 +2038,7 @@ _module_desktops_install_translations() {
 # the programs with translations at this time.
 _module_desktops_preload_translations() {
 	local lang p line
-	local -a want new
+	local -a want new retry=()
 	local -A seen
 	local opts=(-o Dpkg::Options::="--force-confdef" -o Dpkg::Options::="--force-confold")
 	mkdir -p "$(dirname "$DESKTOP_TRANSLATIONS_LIST")"
@@ -2018,7 +2056,9 @@ _module_desktops_preload_translations() {
 		((${#new[@]})) || continue
 		pkg_install "${opts[@]}" "${new[@]}" && continue
 		for p in "${new[@]}"; do
-			pkg_install "${opts[@]}" "$p" || echo "Warning: translation package $p not preloaded" >&2
+			pkg_install "${opts[@]}" "$p" && continue
+			echo "Warning: translation package $p not preloaded" >&2
+			[[ " ${retry[*]} " == *" $lang "* ]] || retry+=("$lang")
 		done
 	done
 	# Only the packages that are installed now. Keep the entries of an
@@ -2026,6 +2066,8 @@ _module_desktops_preload_translations() {
 	# the missing packages.
 	{
 		echo "@programs $(_module_desktops_translated_programs)"
+		# A language with a failed package: the first login installs it.
+		for lang in "${retry[@]}"; do echo "@retry $lang"; done
 		{
 			cat "$DESKTOP_TRANSLATIONS_LIST.tmp"
 			grep -v '^@' "$DESKTOP_TRANSLATIONS_LIST" 2> /dev/null
@@ -2046,6 +2088,7 @@ _module_desktops_translations_preloaded() {
 			programs="$p"
 			continue
 		fi
+		[[ "$l" == "@retry" && "$p" == "$lang" ]] && return 1
 		[[ "$l" == "$lang" ]] || continue
 		pkg_installed "$p" || return 1
 		found=1
@@ -2236,14 +2279,13 @@ _module_desktops_change_tier() {
 			for exclude in $DESKTOP_PACKAGES_EXCLUDE; do
 				apt_extra+=("${exclude}-")
 			done
-			if ! pkg_install --allow-downgrades -o Dpkg::Options::="--force-confdef" -o Dpkg::Options::="--force-confold" "${apt_extra[@]}" "${to_install[@]}"; then
+			# The manifest lists the new packages before the install: a power
+			# loss then keeps them.
+			mkdir -p /etc/armbian/desktop
+			if ! PKG_INSTALL_PLAN_FILE="/etc/armbian/desktop/${de}.packages" \
+				pkg_install --allow-downgrades -o Dpkg::Options::="--force-confdef" -o Dpkg::Options::="--force-confold" "${apt_extra[@]}" "${to_install[@]}"; then
 				echo "Error: pkg_install failed during upgrade" >&2
 				return 1
-			fi
-			# append the newly-installed packages to the manifest
-			if [[ ${#ACTUALLY_INSTALLED[@]} -gt 0 ]]; then
-				mkdir -p /etc/armbian/desktop
-				printf '%s\n' "${ACTUALLY_INSTALLED[@]}" >> "/etc/armbian/desktop/${de}.packages"
 			fi
 			# Configure the new packages, as an install does (for example the
 			# COSMIC Store backends at the mid tier).
