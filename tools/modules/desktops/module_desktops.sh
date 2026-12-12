@@ -147,32 +147,25 @@ function _module_desktops_write_apt_pin() {
 # module_devicetree_overlays (atomic temp+mv, .bak preserved,
 # validates name against the discovered .dtbo set, idempotent).
 #
-function _module_desktops_rockchip_multimedia() {
+#
+# True when desktop $1 at tier $2 uses the Rockchip multimedia stack.
+#
+function _module_desktops_uses_rockchip_multimedia() {
 	# Board/branch gate — shared by both stages.
-	if [[ ! "${BOARDFAMILY:-}" =~ ^(rockchip-rk3588|rk35xx)$ ]]; then
-		debug_log "_module_desktops_rockchip_multimedia: BOARDFAMILY='${BOARDFAMILY:-}' — not rk3588-family, skipping"
-		return 0
-	fi
-	if [[ "${BRANCH:-}" != "vendor" ]]; then
-		debug_log "_module_desktops_rockchip_multimedia: BRANCH='${BRANCH:-}' — not vendor, skipping"
-		return 0
-	fi
-
+	[[ "${BOARDFAMILY:-}" =~ ^(rockchip-rk3588|rk35xx)$ && "${BRANCH:-}" == "vendor" ]] || return 1
 	# Tier gate — minimal doesn't install the Mesa / GStreamer stack
 	# that would use any of this.
-	if [[ "${tier:-}" == "minimal" ]]; then
-		debug_log "_module_desktops_rockchip_multimedia: tier=minimal, skipping"
-		return 0
-	fi
-
+	[[ "$2" != "minimal" ]] || return 1
 	# X11-only DEs — no Wayland compositor, no GBM path, and no
 	# chromium-in-Wayland benefit from the PPA build either.
-	case "${de:-}" in
-		xfce|i3-wm)
-			debug_log "_module_desktops_rockchip_multimedia: de=${de} is X11-only, skipping"
-			return 0
-		;;
-	esac
+	[[ "$1" != xfce && "$1" != i3-wm ]]
+}
+
+function _module_desktops_rockchip_multimedia() {
+	if ! _module_desktops_uses_rockchip_multimedia "${de:-}" "${tier:-}"; then
+		debug_log "_module_desktops_rockchip_multimedia: de=${de:-} tier=${tier:-} BOARDFAMILY=${BOARDFAMILY:-} BRANCH=${BRANCH:-}, skipping"
+		return 0
+	fi
 
 	# ---------------------------------------------------------------
 	# Stage 1: amazingfated rockchip-multimedia PPA (noble only).
@@ -1845,13 +1838,6 @@ function module_desktops() {
 				fi
 			done
 
-			# The Rockchip multimedia files of the old desktop. An install
-			# that uses them writes them again.
-			local -A media_mtime=()
-			for m in /etc/apt/preferences.d/amazingfated-rk3588-rockchip-multimedia-pin /etc/chromium.d/armbian-rk3588-multimedia; do
-				[[ -f "$m" ]] && media_mtime[$m]=$(stat -c %Y.%i "$m")
-			done
-
 			if [[ -f "/etc/armbian/desktop/${de}.tier" ]]; then
 				module_desktops set-tier de="$de" tier="$tier" || return 1
 			else
@@ -1930,11 +1916,10 @@ function module_desktops() {
 				[[ "$old" =~ ^[a-zA-Z0-9._-]+$ ]] && rm -f "/etc/apt/preferences.d/${old}"
 			done
 
-			# Multimedia files that the new desktop did not write again.
-			if (( rc == 0 )); then
-				for m in "${!media_mtime[@]}"; do
-					[[ "$(stat -c %Y.%i "$m" 2> /dev/null)" == "${media_mtime[$m]}" ]] && rm -f "$m"
-				done
+			# The Rockchip multimedia files of the old desktop, when the new
+			# desktop does not use them. remove deletes them too.
+			if (( rc == 0 )) && ! _module_desktops_uses_rockchip_multimedia "$de" "$tier"; then
+				rm -f /etc/apt/preferences.d/amazingfated-rk3588-rockchip-multimedia-pin /etc/chromium.d/armbian-rk3588-multimedia
 			fi
 			_module_desktops_switch_dm "$new_dm" "$mode" || {
 				echo "Error: display manager ${new_dm} not set up" >&2
