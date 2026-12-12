@@ -100,3 +100,75 @@ setup() {
 	[[ "$output" != *"libc6"* ]]
 	[[ "$output" != *"dpkg"* ]]
 }
+
+@test "pkg_install: a failed install drops the planned packages that dpkg did not touch" {
+	local plan="$BATS_TEST_TMPDIR/plan"
+	echo old-pkg > "$plan"
+	# The simulation succeeds. The real install sees the plan, then fails.
+	cat > "$STUB/apt-get" <<-'STUBEOF'
+		#!/usr/bin/env bash
+		if [[ " $* " == *" -s "* ]]; then
+			printf '%s\n' "The following NEW packages will be installed:" "  pkg-a pkg-b"
+			exit 0
+		fi
+		xargs < "$PLAN" > "$SEEN"
+		exit 1
+	STUBEOF
+	export PLAN="$plan" SEEN="$BATS_TEST_TMPDIR/seen"
+	# dpkg unpacked pkg-a; pkg-b is unknown.
+	dpkg-query() { echo "half-configured pkg-a"; return 1; }
+	DIALOG=read
+	PKG_INSTALL_PLAN_FILE="$plan" run pkg_install pkg-a pkg-b
+	[ "$status" -ne 0 ]
+	[ "$(cat "$SEEN")" = "old-pkg pkg-a pkg-b" ]
+	[ "$(xargs < "$plan")" = "old-pkg pkg-a" ]
+}
+
+@test "pkg_install: a failed dpkg-query keeps the plan of a failed install" {
+	local plan="$BATS_TEST_TMPDIR/plan"
+	echo old-pkg > "$plan"
+	cat > "$STUB/apt-get" <<-'STUBEOF'
+		#!/usr/bin/env bash
+		[[ " $* " == *" -s "* ]] && printf '%s\n' "The following NEW packages will be installed:" "  pkg-a pkg-b" && exit 0
+		exit 1
+	STUBEOF
+	dpkg-query() { return 2; }
+	DIALOG=read
+	PKG_INSTALL_PLAN_FILE="$plan" run pkg_install pkg-a pkg-b
+	[ "$status" -ne 0 ]
+	[ "$(xargs < "$plan")" = "old-pkg pkg-a pkg-b" ]
+}
+
+@test "pkg_install: a failed simulation stops an install with a plan" {
+	local plan="$BATS_TEST_TMPDIR/plan"
+	echo old-pkg > "$plan"
+	cat > "$STUB/apt-get" <<-'STUBEOF'
+		#!/usr/bin/env bash
+		[[ " $* " == *" -s "* ]] && { echo "E: broken"; exit 100; }
+		echo real >> "$CALLS"
+		exit 0
+	STUBEOF
+	export CALLS="$BATS_TEST_TMPDIR/calls"
+	DIALOG=read
+	PKG_INSTALL_PLAN_FILE="$plan" run pkg_install pkg-a
+	[ "$status" -ne 0 ]
+	[ ! -e "$CALLS" ]
+	[ "$(xargs < "$plan")" = "old-pkg" ]
+}
+
+@test "pkg_install: a failed install keeps the records from before it" {
+	local plan="$BATS_TEST_TMPDIR/plan"
+	printf '%s\n' old-pkg pkg-a > "$plan"
+	cat > "$STUB/apt-get" <<-'STUBEOF'
+		#!/usr/bin/env bash
+		[[ " $* " == *" -s "* ]] && printf '%s\n' "The following NEW packages will be installed:" "  pkg-a pkg-b" && exit 0
+		exit 1
+	STUBEOF
+	# pkg-a: only its configuration files. pkg-b: unknown.
+	dpkg-query() { echo "config-files pkg-a"; return 1; }
+	DIALOG=read
+	PKG_INSTALL_PLAN_FILE="$plan" run pkg_install pkg-a pkg-b
+	[ "$status" -ne 0 ]
+	grep -qx pkg-a "$plan"
+	! grep -qx pkg-b "$plan"
+}
