@@ -118,6 +118,7 @@ gnome_then_xfce() {
 
 @test "unused: a package in the list of the new desktop stays, with a manual mark" {
 	gnome_then_xfce
+	sed -i '/^xorg$/d' "$MANUAL"
 	run _module_desktops_switch_unused "$MANIFEST" xfce4 mate-polkit lightdm update-manager xorg
 	[ "$(sort <<< "$output" | xargs)" = "gdm3 gnome-shell libmutter" ]
 	grep -qx xorg "$MANUAL"
@@ -186,6 +187,8 @@ gnome_then_xfce() {
 				" e2fsprogs : PreDepends: gtk (= 1.0) but it is not going to be installed" "E: Error"
 			return 100
 		fi
+		local a
+		for a; do [[ "$a" == -* || "$a" == purge ]] || echo "Purg $a [1.0]"; done
 		return 0
 	}
 	apt-cache() { [[ " $* " == *" e2fsprogs "* ]] && printf '%s\n' e2fsprogs "  PreDepends: gtk"; return 0; }
@@ -274,4 +277,22 @@ gnome_then_xfce() {
 	run module_desktops switch de=xfce
 	[ "$status" -eq 1 ]
 	[[ "$output" == *"specify de=name tier="* ]]
+}
+
+@test "unused: a simulation that does not name the list packages is an error" {
+	gnome_then_xfce
+	# An apt output format that the parser does not know.
+	apt-get() { echo "Purge gnome-shell"; return 0; }
+	run _module_desktops_switch_unused "$MANIFEST" xfce4 mate-polkit lightdm
+	[ "$status" -eq 1 ]
+	[[ "$output" == *"does not name all packages"* ]]
+}
+
+@test "unused: a manifest of network packages only gives no list" {
+	gnome_then_xfce
+	# dpkg-query without names lists all packages.
+	_module_desktops_without_network() { :; }
+	run _module_desktops_switch_unused "$MANIFEST" xfce4 mate-polkit lightdm
+	[ "$status" -eq 0 ]
+	[ -z "$output" ]
 }

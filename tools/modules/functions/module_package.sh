@@ -227,8 +227,11 @@ pkg_install()
 	# PKG_INSTALL_PLAN_FILE: list the new packages before the install. A
 	# power loss during the install then keeps the list.
 	if [[ -n "${PKG_INSTALL_PLAN_FILE:-}" && ${#new_packages[@]} -gt 0 ]]; then
-		printf '%s\n' "${new_packages[@]}" >> "$PKG_INSTALL_PLAN_FILE" || return 1
-		sync -f "$PKG_INSTALL_PLAN_FILE" 2> /dev/null || true
+		if ! printf '%s\n' "${new_packages[@]}" >> "$PKG_INSTALL_PLAN_FILE" \
+			|| ! sync -f "$PKG_INSTALL_PLAN_FILE"; then
+			echo "Error: cannot write ${PKG_INSTALL_PLAN_FILE}" >&2
+			return 1
+		fi
 	fi
 
 	local exit_code
@@ -239,6 +242,21 @@ pkg_install()
 		DEBIAN_FRONTEND=noninteractive dpkg --configure -a
 		apt_operation_progress install "$@"
 		exit_code=$?
+	fi
+
+	# A failed install: the plan drops the packages that dpkg did not touch.
+	if [[ $exit_code -ne 0 && -n "${PKG_INSTALL_PLAN_FILE:-}" && ${#new_packages[@]} -gt 0 ]]; then
+		local -A touched=()
+		local p untouched=()
+		while read -r p; do touched[$p]=1; done < <(dpkg-query -W -f='${db:Status-Status} ${Package}\n' "${new_packages[@]}" 2> /dev/null \
+			| awk '$1 != "not-installed" && $1 != "config-files" { print $2 }')
+		for p in "${new_packages[@]}"; do
+			[[ -n "${touched[$p]:-}" ]] || untouched+=("$p")
+		done
+		if [[ ${#untouched[@]} -gt 0 ]]; then
+			printf '%s\n' "${untouched[@]}" | awk 'NR == FNR { drop[$1] = 1; next } !($1 in drop)' - "$PKG_INSTALL_PLAN_FILE" \
+				> "${PKG_INSTALL_PLAN_FILE}.tmp" && mv "${PKG_INSTALL_PLAN_FILE}.tmp" "$PKG_INSTALL_PLAN_FILE"
+		fi
 	fi
 
 	# Track newly installed packages
