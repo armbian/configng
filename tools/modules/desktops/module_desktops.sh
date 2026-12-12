@@ -714,12 +714,12 @@ function _module_desktops_purge() {
 #
 function _module_desktops_dep_groups() {
 	awk '
-		function flush() { if (g != "") print (or ? "|" : "") g; g = ""; or = 0 }
+		function flush() { if (g != "") print (is_or ? "|" : "") g; g = ""; is_or = 0 }
 		/^[^ ]/ { flush(); closed = 0; next }
 		/^ +[|]?(Pre)?Depends: / {
 			if (closed) flush()
 			alt = ($0 ~ /^ +[|]/)
-			if (alt) or = 1
+			if (alt) is_or = 1
 			n = $0
 			sub(/^ +[|]?(Pre)?Depends: /, "", n)
 			sub(/:[a-z0-9]+>?$/, "", n)
