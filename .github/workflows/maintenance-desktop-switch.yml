@@ -55,18 +55,24 @@ jobs:
             [[ "$v" =~ ^[a-z0-9\ -]*$ ]] || { echo "::error::invalid input: $v"; exit 1; }
           done
           entries=()
+          seen=" "
           for rel in $RELEASES; do
             # The YAML parser runs in the image of the release.
             names=$(docker run --rm -v "$PWD":/src:ro "ghcr.io/armbian/repository-update:${rel}-amd64" bash -c \
               "cp -a /src /cfg && cd /cfg && bash tools/config-assemble.sh -p > /dev/null 2>&1 \
               && ./bin/armbian-config --api module_desktops supported arch=amd64 release=${rel}" \
               | sed -n '/^\[/,$p' | jq -r '.[] | select(.available and .name != "gnome") | .name')
+            seen+="$(echo $names) "
             for de in $names; do
               [[ -z "$DESKTOPS" || " $DESKTOPS " == *" $de "* ]] || continue
               for tier in $TIERS; do
                 entries+=("{\"release\":\"$rel\",\"de\":\"$de\",\"tier\":\"$tier\"}")
               done
             done
+          done
+          # A requested desktop that no selected release has: a typo, or a wrong release.
+          for de in $DESKTOPS; do
+            [[ "$seen" == *" $de "* ]] || { echo "::error::desktop $de is not in the selected releases"; exit 1; }
           done
           if [[ ${#entries[@]} -eq 0 ]]; then
             echo "::error::no desktop matches the request"
