@@ -2407,7 +2407,7 @@ _module_desktops_change_tier() {
 	# own awk record. Plain '$current_pkgs' would put every package
 	# on one line and break the comparison.
 	local to_install=()
-	local to_remove=()
+	local to_remove=() conffiles_left=()
 	if [[ "$direction" == "upgrade" ]]; then
 		# Packages of the target tier that are not installed. Not "target
 		# minus current": both come from today's YAML, so a package added
@@ -2460,6 +2460,11 @@ _module_desktops_change_tier() {
 				return 1
 			fi
 			rm -f "$delta"
+			# A downgrade that a stop cut short leaves packages with their
+			# configuration files only: the purge below finishes them.
+			# shellcheck disable=SC2016 # a dpkg-query format
+			mapfile -t conffiles_left < <(dpkg-query -W -f='${db:Status-Status} ${Package}\n' "${to_remove[@]}" 2> /dev/null \
+				| awk '$1 == "config-files" { print $2 }')
 			mapfile -t to_remove < <(awk 'NF' <<< "$list")
 		fi
 	fi
@@ -2507,12 +2512,16 @@ _module_desktops_change_tier() {
 		# The Rockchip multimedia setup of an install at this tier.
 		PKG_INSTALL_PLAN_FILE="/etc/armbian/desktop/${de}.packages" tier="$target" _module_desktops_rockchip_multimedia
 	else
-		if [[ ${#to_remove[@]} -eq 0 ]]; then
+		if [[ ${#to_remove[@]} -eq 0 && ${#conffiles_left[@]} -eq 0 ]]; then
 			echo "${de}: nothing to remove for downgrade ${current} -> ${target}"
 		else
 			echo "Downgrading ${de} from ${current} to ${target} (${#to_remove[@]} packages to remove)"
 			if ! _module_desktops_purge "${to_remove[@]}"; then
 				echo "Error: package purge failed during downgrade" >&2
+				return 1
+			fi
+			if [[ ${#conffiles_left[@]} -gt 0 ]] && ! DEBIAN_FRONTEND=noninteractive dpkg --purge "${conffiles_left[@]}" > /dev/null; then
+				echo "Error: cannot purge the configuration files of ${conffiles_left[*]}" >&2
 				return 1
 			fi
 			# rewrite the manifest, removing the just-removed packages
