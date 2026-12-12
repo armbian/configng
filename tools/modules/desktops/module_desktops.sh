@@ -1984,6 +1984,20 @@ function module_desktops() {
 					echo "Error: cannot write ${marker}" >&2
 					return 1
 				fi
+				# The retry reinstalls the packages of the desktop records only. An
+				# upgrade of another installed package (google-chrome-stable) is
+				# not in them: then the whole install uses fsync.
+				local -a sim_pkgs=()
+				local sim_pkg
+				for sim_pkg in $DESKTOP_PACKAGES; do
+					_module_desktops_skip_unavailable "$sim_pkg" || sim_pkgs+=("$sim_pkg")
+				done
+				[[ -n "$DESKTOP_DM" && "$DESKTOP_DM" != none ]] && sim_pkgs+=("$DESKTOP_DM")
+				if [[ ${#sim_pkgs[@]} -gt 0 ]] && ! LC_ALL=C apt-get -s install --no-install-recommends "${sim_pkgs[@]}" 2> /dev/null \
+					| awk '/^Inst [^ ]+ \[/ { up = 1 } END { exit up }'; then
+					echo "The install upgrades installed packages: writes with fsync"
+					APT_CONFIG="$apt_safe"
+				fi
 				if [[ -n "$current" && "$current" != "$tier" ]]; then
 					module_desktops set-tier de="$de" tier="$tier" || ok=0
 				fi
