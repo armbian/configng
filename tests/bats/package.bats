@@ -104,16 +104,37 @@ setup() {
 @test "pkg_install: a failed install drops the planned packages that dpkg did not touch" {
 	local plan="$BATS_TEST_TMPDIR/plan"
 	echo old-pkg > "$plan"
+	# The simulation succeeds. The real install sees the plan, then fails.
 	cat > "$STUB/apt-get" <<-'STUBEOF'
 		#!/usr/bin/env bash
-		[[ " $* " == *" -s "* ]] && printf '%s\n' "The following NEW packages will be installed:" "  pkg-a pkg-b"
-		exit "${FAKE_APT_RC:-0}"
+		if [[ " $* " == *" -s "* ]]; then
+			printf '%s\n' "The following NEW packages will be installed:" "  pkg-a pkg-b"
+			exit 0
+		fi
+		xargs < "$PLAN" > "$SEEN"
+		exit 1
 	STUBEOF
+	export PLAN="$plan" SEEN="$BATS_TEST_TMPDIR/seen"
 	# dpkg unpacked pkg-a; pkg-b is unknown.
-	dpkg-query() { echo "half-configured pkg-a"; }
-	export FAKE_APT_RC=1
+	dpkg-query() { echo "half-configured pkg-a"; return 1; }
 	DIALOG=read
 	PKG_INSTALL_PLAN_FILE="$plan" run pkg_install pkg-a pkg-b
 	[ "$status" -ne 0 ]
+	[ "$(cat "$SEEN")" = "old-pkg pkg-a pkg-b" ]
 	[ "$(xargs < "$plan")" = "old-pkg pkg-a" ]
+}
+
+@test "pkg_install: a failed dpkg-query keeps the plan of a failed install" {
+	local plan="$BATS_TEST_TMPDIR/plan"
+	echo old-pkg > "$plan"
+	cat > "$STUB/apt-get" <<-'STUBEOF'
+		#!/usr/bin/env bash
+		[[ " $* " == *" -s "* ]] && printf '%s\n' "The following NEW packages will be installed:" "  pkg-a pkg-b" && exit 0
+		exit 1
+	STUBEOF
+	dpkg-query() { return 2; }
+	DIALOG=read
+	PKG_INSTALL_PLAN_FILE="$plan" run pkg_install pkg-a pkg-b
+	[ "$status" -ne 0 ]
+	[ "$(xargs < "$plan")" = "old-pkg pkg-a pkg-b" ]
 }

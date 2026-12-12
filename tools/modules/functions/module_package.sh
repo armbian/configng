@@ -225,10 +225,12 @@ pkg_install()
 	done <<< "$dry_run_output"
 	debug_log "pkg_install: apt dry-run reports ${#new_packages[@]} new packages"
 	# PKG_INSTALL_PLAN_FILE: list the new packages before the install. A
-	# power loss during the install then keeps the list.
+	# power loss during the install then keeps the list. A failed write
+	# keeps the old list.
 	if [[ -n "${PKG_INSTALL_PLAN_FILE:-}" && ${#new_packages[@]} -gt 0 ]]; then
-		if ! printf '%s\n' "${new_packages[@]}" >> "$PKG_INSTALL_PLAN_FILE" \
-			|| ! sync -f "$PKG_INSTALL_PLAN_FILE"; then
+		if ! ( [[ ! -e "$PKG_INSTALL_PLAN_FILE" ]] || cat "$PKG_INSTALL_PLAN_FILE" || exit 1; printf '%s\n' "${new_packages[@]}" ) > "${PKG_INSTALL_PLAN_FILE}.tmp" \
+			|| ! sync -f "${PKG_INSTALL_PLAN_FILE}.tmp" || ! mv "${PKG_INSTALL_PLAN_FILE}.tmp" "$PKG_INSTALL_PLAN_FILE"; then
+			rm -f "${PKG_INSTALL_PLAN_FILE}.tmp"
 			echo "Error: cannot write ${PKG_INSTALL_PLAN_FILE}" >&2
 			return 1
 		fi
@@ -245,11 +247,16 @@ pkg_install()
 	fi
 
 	# A failed install: the plan drops the packages that dpkg did not touch.
+	# dpkg-query exits 1 for unknown packages; a higher status is a failure,
+	# and the plan stays.
+	local status_out status_rc=0
 	if [[ $exit_code -ne 0 && -n "${PKG_INSTALL_PLAN_FILE:-}" && ${#new_packages[@]} -gt 0 ]]; then
+		status_out=$(dpkg-query -W -f='${db:Status-Status} ${Package}\n' "${new_packages[@]}" 2> /dev/null) || status_rc=$?
+	fi
+	if [[ $exit_code -ne 0 && -n "${PKG_INSTALL_PLAN_FILE:-}" && ${#new_packages[@]} -gt 0 && $status_rc -le 1 ]]; then
 		local -A touched=()
 		local p untouched=()
-		while read -r p; do touched[$p]=1; done < <(dpkg-query -W -f='${db:Status-Status} ${Package}\n' "${new_packages[@]}" 2> /dev/null \
-			| awk '$1 != "not-installed" && $1 != "config-files" { print $2 }')
+		while read -r p; do touched[$p]=1; done < <(awk '$1 != "not-installed" && $1 != "config-files" { print $2 }' <<< "$status_out")
 		for p in "${new_packages[@]}"; do
 			[[ -n "${touched[$p]:-}" ]] || untouched+=("$p")
 		done
