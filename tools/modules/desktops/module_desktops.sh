@@ -1926,7 +1926,7 @@ function module_desktops() {
 			local -x APT_CONFIG="$apt_safe" PKG_INSTALL_FAST_APT_CONFIG=""
 			# One switch at a time: the retry marker belongs to one switch.
 			local lock_fd
-			if ! exec {lock_fd}> /run/armbian-desktop-switch.lock; then
+			if ! exec {lock_fd}> "${DESKTOP_SWITCH_LOCK:-/run/armbian-desktop-switch.lock}"; then
 				rm -f "$apt_config" "$apt_safe"
 				return 1
 			fi
