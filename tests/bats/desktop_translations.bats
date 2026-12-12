@@ -135,6 +135,11 @@ setup() {
 
 @test "packages: the apt output of the language-selector-common install stays out of the list" {
 	grep() { [[ "$*" == *ID=ubuntu* ]] && return 0; command grep "$@"; }
+	# Hide a check-language-support of the host until pkg_install provides the stub.
+	command() {
+		[[ "$1" == -v && "$2" == check-language-support ]] && ! declare -F check-language-support > /dev/null && return 1
+		builtin command "$@"
+	}
 	pkg_install() {
 		echo "Reading package lists..."
 		echo "Setting up $1 ..."
