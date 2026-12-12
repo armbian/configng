@@ -1,0 +1,171 @@
+name: "Maintenance: Desktop switch matrix"
+
+# Weekly: switch a GNOME install to each supported desktop and tier.
+# Package changes in the archives can break the switch without a
+# configng change. A failure opens or updates one issue.
+
+on:
+  schedule:
+    - cron: "0 3 * * 2"
+  workflow_dispatch:
+    inputs:
+      releases:
+        description: "Releases, space-separated"
+        required: false
+        default: "trixie resolute"
+      tiers:
+        description: "Tiers, space-separated"
+        required: false
+        default: "mid full"
+      desktops:
+        description: "Desktops, space-separated (empty: all supported)"
+        required: false
+        default: ""
+
+permissions:
+  contents: read
+
+concurrency:
+  group: desktop-switch-matrix
+  cancel-in-progress: false
+
+jobs:
+
+  prepare:
+    name: "Matrix"
+    if: ${{ github.repository_owner == 'Armbian' }}
+    runs-on: ubuntu-24.04
+    outputs:
+      matrix: ${{ steps.matrix.outputs.matrix }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: "Supported desktops per release"
+        id: matrix
+        shell: bash
+        env:
+          RELEASES: ${{ inputs.releases || 'trixie resolute' }}
+          TIERS: ${{ inputs.tiers || 'mid full' }}
+          DESKTOPS: ${{ inputs.desktops }}
+        run: |
+          set -euo pipefail
+          for v in "$RELEASES" "$TIERS" "$DESKTOPS"; do
+            [[ "$v" =~ ^[a-z0-9\ -]*$ ]] || { echo "::error::invalid input: $v"; exit 1; }
+          done
+          entries=()
+          seen=" "
+          for rel in $RELEASES; do
+            # The YAML parser runs in the image of the release.
+            names=$(docker run --rm -v "$PWD":/src:ro "ghcr.io/armbian/repository-update:${rel}-amd64" bash -c \
+              "cp -a /src /cfg && cd /cfg && bash tools/config-assemble.sh -p > /dev/null 2>&1 \
+              && ./bin/armbian-config --api module_desktops supported arch=amd64 release=${rel}" \
+              | sed -n '/^\[/,$p' | jq -r '.[] | select(.available and .name != "gnome") | .name')
+            seen+="$(tr '\n' ' ' <<< "$names") "
+            for de in $names; do
+              [[ -z "$DESKTOPS" || " $DESKTOPS " == *" $de "* ]] || continue
+              for tier in $TIERS; do
+                entries+=("{\"release\":\"$rel\",\"de\":\"$de\",\"tier\":\"$tier\"}")
+              done
+            done
+          done
+          # A requested desktop that no selected release has: a typo, or a wrong release.
+          for de in $DESKTOPS; do
+            [[ "$seen" == *" $de "* ]] || { echo "::error::desktop $de is not in the selected releases"; exit 1; }
+          done
+          if [[ ${#entries[@]} -eq 0 ]]; then
+            echo "::error::no desktop matches the request"
+            exit 1
+          fi
+          matrix=$(printf '%s\n' "${entries[@]}" | jq -sc .)
+          echo "::notice::$(jq length <<< "$matrix") switches"
+          echo "matrix=$matrix" >> "$GITHUB_OUTPUT"
+
+  switch:
+    name: "GNOME to ${{ matrix.de }} ${{ matrix.tier }} (${{ matrix.release }})"
+    needs: prepare
+    if: ${{ needs.prepare.outputs.matrix != '[]' }}
+    strategy:
+      fail-fast: false
+      max-parallel: 8
+      matrix:
+        include: ${{ fromJSON(needs.prepare.outputs.matrix) }}
+    runs-on: ["docker", "X64"]
+    timeout-minutes: 120
+    container:
+      image: ghcr.io/armbian/repository-update:${{ matrix.release }}-amd64
+      options: --privileged --security-opt seccomp=unconfined --tmpfs /tmp --tmpfs /run --tmpfs /run/lock
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: "Switch"
+        shell: bash
+        env:
+          DE: ${{ matrix.de }}
+          TIER: ${{ matrix.tier }}
+        run: |
+          set -euo pipefail
+          export TERM=linux SOFTWARE_FOLDER=/armbian-test
+          bash tools/config-assemble.sh -p
+          ac() { ./bin/armbian-config --api module_desktops "$@"; }
+          installed() { dpkg-query -W -f='${db:Status-Status} ${Package}\n' | awk '$1 == "installed" { print $2 }' | sort; }
+          sessions() { { find /usr/share/xsessions /usr/share/wayland-sessions -name '*.desktop' 2> /dev/null || true; } | sort; }
+
+          ac install de=gnome tier="$TIER" mode=build
+          installed > /tmp/before
+          sessions > /tmp/sessions-before
+          t0=$(date +%s)
+          ac switch de="$DE" tier="$TIER" mode=build
+          secs=$(( $(date +%s) - t0 ))
+          installed > /tmp/after
+          sessions > /tmp/sessions-after
+
+          fail=0
+          check() { if ! eval "$2"; then echo "::error::$1"; fail=1; fi; }
+          check "$DE is not registered at $TIER" "[ \"\$(cat /etc/armbian/desktop/$DE.tier)\" = $TIER ]"
+          check "gnome is still registered" "[ ! -e /etc/armbian/desktop/gnome.tier ]"
+          check "apt-get check fails" "apt-get check > /dev/null"
+          check "dpkg --audit reports packages" "[ -z \"\$(dpkg --audit)\" ]"
+          check "packages not fully installed" "[ \$(dpkg -l | awk 'NR > 5 && \$1 != \"ii\" && \$1 != \"rc\"' | wc -l) -eq 0 ]"
+          dms=$(for d in gdm3 lightdm sddm cutefish-dm cosmic-greeter; do
+            if dpkg-query -W -f='${db:Status-Status}\n' "$d" 2> /dev/null | grep -qx installed; then echo "$d"; fi; done | xargs)
+          check "display managers: '$dms'" "[ \$(wc -w <<< \"$dms\") -eq 1 ]"
+          # The new desktop brings its own session file.
+          check "no session of $DE" "comm -13 /tmp/sessions-before /tmp/sessions-after | grep -q ."
+
+          {
+            echo "### GNOME to ${DE} ${TIER}"
+            echo "- Switch: ${secs} s"
+            echo "- Removed: $(comm -23 /tmp/before /tmp/after | wc -l), added: $(comm -13 /tmp/before /tmp/after | wc -l)"
+            echo "- Display manager: ${dms}"
+            echo "- Autoremove candidates: $(apt-get -s autoremove 2> /dev/null | grep -c '^Remv' || true)"
+          } >> "$GITHUB_STEP_SUMMARY"
+          exit $fail
+
+  report:
+    name: "Report"
+    needs: [prepare, switch]
+    if: ${{ always() && github.event_name == 'schedule' && (needs.prepare.result == 'failure' || needs.switch.result == 'failure') }}
+    runs-on: ubuntu-24.04
+    permissions:
+      issues: write
+    steps:
+      - name: "Open or update the issue"
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          title="Desktop switch matrix fails"
+          body="The weekly desktop switch matrix fails: ${RUN_URL}"
+          issue=$(gh issue list --state open --search "in:title \"$title\"" --json number --jq '.[0].number // empty')
+          if [[ -n "$issue" ]]; then
+            gh issue comment "$issue" --body "$body"
+          else
+            gh issue create --title "$title" --body "$body"
+          fi
