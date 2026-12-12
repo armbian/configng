@@ -62,7 +62,7 @@ jobs:
               "cp -a /src /cfg && cd /cfg && bash tools/config-assemble.sh -p > /dev/null 2>&1 \
               && ./bin/armbian-config --api module_desktops supported arch=amd64 release=${rel}" \
               | sed -n '/^\[/,$p' | jq -r '.[] | select(.available and .name != "gnome") | .name')
-            seen+="$(echo $names) "
+            seen+="$(tr '\n' ' ' <<< "$names") "
             for de in $names; do
               [[ -z "$DESKTOPS" || " $DESKTOPS " == *" $de "* ]] || continue
               for tier in $TIERS; do
