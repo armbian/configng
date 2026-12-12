@@ -224,6 +224,12 @@ pkg_install()
 		fi
 	done <<< "$dry_run_output"
 	debug_log "pkg_install: apt dry-run reports ${#new_packages[@]} new packages"
+	# PKG_INSTALL_PLAN_FILE: list the new packages before the install. A
+	# power loss during the install then keeps the list.
+	if [[ -n "${PKG_INSTALL_PLAN_FILE:-}" && ${#new_packages[@]} -gt 0 ]]; then
+		printf '%s\n' "${new_packages[@]}" >> "$PKG_INSTALL_PLAN_FILE" || return 1
+		sync -f "$PKG_INSTALL_PLAN_FILE" 2> /dev/null || true
+	fi
 
 	local exit_code
 	apt_operation_progress install "$@"

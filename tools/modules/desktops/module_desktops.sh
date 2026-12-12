@@ -2,7 +2,7 @@ module_options+=(
 	["module_desktops,author"]="@igorpecovnik"
 	["module_desktops,feature"]="module_desktops"
 	["module_desktops,desc"]="Install and manage desktop environments (YAML-driven)"
-	["module_desktops,example"]="install remove disable enable status auto manual login supported installed help upgrade downgrade tier at-tier set-tier translations"
+	["module_desktops,example"]="install remove disable enable status auto manual login supported installed help upgrade downgrade tier at-tier set-tier translations switch"
 	["module_desktops,status"]="Active"
 	["module_desktops,arch"]=""
 	["module_desktops,help_install"]="Install desktop (de=name tier=minimal|mid|full [mode=build])"
@@ -21,6 +21,7 @@ module_options+=(
 	["module_desktops,help_at-tier"]="Silent gate: exit 0 if a desktop is installed AND at the given tier (de=name tier=X)"
 	["module_desktops,help_set-tier"]="Move installed desktop to a target tier; auto-detects upgrade vs downgrade (de=name tier=X)"
 	["module_desktops,help_translations"]="Install the translations of the system language (LANG in /etc/default/locale) and remove the preloaded ones of other languages"
+	["module_desktops,help_switch"]="Install a desktop and remove the others; keep what it needs (de=name tier=minimal|mid|full [mode=build])"
 )
 
 #
@@ -597,6 +598,357 @@ function _module_desktops_is_installed() {
 }
 
 #
+# Print the packages of the arguments that are not in the network stack,
+# one per line. Install switched the system network to NetworkManager
+# (netplan renderer), so purging it, or a package it needs, leaves the
+# system offline. The kept packages become manually installed.
+#
+function _module_desktops_without_network() {
+	(( $# )) || return 0
+	local -A keep=()
+	local pkg kept=()
+	for pkg in network-manager netplan.io wpasupplicant \
+		$(apt-cache depends --recurse --no-recommends --no-suggests --no-conflicts \
+			--no-breaks --no-replaces --no-enhances network-manager netplan.io wpasupplicant 2>/dev/null |
+			sed -n 's/^\([a-z0-9][a-z0-9.+-]*\)$/\1/p; s/^ *|\{0,1\}\(Pre\)\{0,1\}Depends: \([a-z0-9][a-z0-9.+-]*\)$/\2/p'); do
+		keep[$pkg]=1
+	done
+	for pkg; do
+		if [[ -n "${keep[${pkg%:*}]:-}" ]]; then
+			kept+=("$pkg")
+		else
+			printf '%s\n' "$pkg"
+		fi
+	done
+	if [[ ${#kept[@]} -gt 0 ]]; then
+		echo "Keeping the network stack: ${kept[*]}" >&2
+		apt-mark manual "${kept[@]}" > /dev/null 2>&1
+	fi
+}
+
+#
+# Finish a package operation that a power loss or a kill cut short: apt
+# refuses every change while dpkg is in that state.
+#
+function _module_desktops_dpkg_heal() {
+	local state pkg
+	# A removal that a kill cut short leaves the package half-installed
+	# (rH, pH): finish it. A refused removal leaves it to --fix-broken.
+	while read -r state pkg; do
+		case "$state" in
+			rH*) DEBIAN_FRONTEND=noninteractive dpkg --remove --force-remove-reinstreq "$pkg" ;;
+			pH*) DEBIAN_FRONTEND=noninteractive dpkg --purge --force-remove-reinstreq "$pkg" ;;
+		esac
+	done < <(dpkg-query -W -f='${db:Status-Abbrev} ${binary:Package}\n' 2> /dev/null | awk '$1 ~ /^[rp]H/')
+	# The other remove or purge selections of a killed apt: the caller
+	# decides again.
+	dpkg-query -W -f='${db:Status-Abbrev} ${binary:Package}\n' 2> /dev/null \
+		| awk '$1 ~ /^[rp]i/ { print $2, "install" }' | dpkg --set-selections 2> /dev/null || true
+	if [[ -n "$(ls -A /var/lib/dpkg/updates/ 2> /dev/null)" ]] || dpkg --audit 2> /dev/null | grep -q .; then
+		echo "Finishing an interrupted package operation"
+		DEBIAN_FRONTEND=noninteractive dpkg --force-confdef --force-confold --configure -a || true
+	fi
+	apt-get check > /dev/null 2>&1 && return 0
+	DEBIAN_FRONTEND=noninteractive apt-get -y -o Dpkg::Options::="--force-confdef" -o Dpkg::Options::="--force-confold" --fix-broken install
+}
+
+#
+# Purge the packages of the arguments. No packages: return 0.
+#
+# Straight purge — do NOT use pkg_remove (which does `apt-get autopurge`).
+# autopurge adds an orphan-cleanup cascade on top of the removal: on fresh
+# noble/trixie images several t64-renamed libs (libext2fs2t64, libss2,
+# logsave) are marked auto-installed, and once the DE is gone nothing
+# manual depends on them — so apt proposes to orphan-remove the whole
+# chain, which transitively reaches e2fsprogs (Essential). apt 2.9+/solver
+# 3.0 vetoes the transaction:
+#   E: Essential packages were removed and -y was used
+#      without --allow-remove-essential.
+# Nothing actually gets removed and the DE is left fully installed.
+#
+# Essential filter: some base images (notably
+# armbian/repository-update:*-armhf/*-arm64 built from debian-slim) ship
+# *without* e2fsprogs pre-installed. A desktop that pulls in
+# dracut-install or gnome-disk-utility transitively installs e2fsprogs
+# during `install`, which then lands in the manifest. Purging it is what
+# triggers the 'Essential packages will be removed' refusal. Simulate the
+# purge, pull any packages apt flags as essential-breaking out of the
+# list, and run the real purge without them. These packages weren't added
+# by the user's choice of DE — they were holes in the base image — so
+# leaving them in place is the correct outcome.
+#
+function _module_desktops_purge() {
+	local -a to_remove=("$@") essentials=()
+	[[ ${#to_remove[@]} -gt 0 ]] || return 0
+	_module_desktops_dpkg_heal || return 1
+	mapfile -t essentials < <(
+		DEBIAN_FRONTEND=noninteractive apt-get -s -y purge "${to_remove[@]}" 2>&1 | \
+		awk '
+			/^WARNING: The following essential packages/ { capture=1; next }
+			/^This should NOT be done/ { next }
+			capture && /^[^[:space:]]/ { capture=0 }
+			capture {
+				gsub(/\(due to [^)]*\)/, "")
+				for (i=1;i<=NF;i++) print $i
+			}
+		'
+	)
+	if [[ ${#essentials[@]} -gt 0 ]]; then
+		echo "Warning: skipping packages apt flagged as essential-breaking: ${essentials[*]}" >&2
+		local -A skip=()
+		local pkg filtered=()
+		for pkg in "${essentials[@]}"; do skip[$pkg]=1; done
+		for pkg in "${to_remove[@]}"; do
+			[[ -n "${skip[$pkg]:-}" ]] || filtered+=("$pkg")
+		done
+		to_remove=("${filtered[@]}")
+	fi
+	[[ ${#to_remove[@]} -gt 0 ]] || return 0
+	DEBIAN_FRONTEND=noninteractive apt-get -y purge "${to_remove[@]}"
+}
+
+#
+# Read `apt-cache depends` output. Print each dependency group on one
+# line: the alternatives of an OR dependency and the providers of virtual
+# packages. A virtual package keeps its <name>. An OR group starts with "|".
+#
+function _module_desktops_dep_groups() {
+	awk '
+		function flush() { if (g != "") print (or ? "|" : "") g; g = ""; or = 0 }
+		/^[^ ]/ { flush(); closed = 0; next }
+		/^ +[|]?(Pre)?Depends: / {
+			if (closed) flush()
+			alt = ($0 ~ /^ +[|]/)
+			if (alt) or = 1
+			n = $0
+			sub(/^ +[|]?(Pre)?Depends: /, "", n)
+			sub(/:[a-z0-9]+>?$/, "", n)
+			if (n ~ /^</ && n !~ />$/) n = n ">"
+			g = g " " n
+			closed = !alt
+			next
+		}
+		/^    [^ ]/ { n = $1; sub(/:.*/, "", n); g = g " " n; next }
+		END { flush() }
+	'
+}
+
+#
+# switch: print the packages of install manifest $1 that the other
+# installed packages do not need, one per line. Arguments after $1: the
+# packages of the new desktop; they stay, with a manual mark.
+#
+# apt decides, in a loop. Simulate the purge of the list. A package
+# outside the list that the purge takes is collateral: its direct
+# dependencies leave the list. Repeat until the purge takes no collateral.
+# Autoremove does not fit: it keeps every installed alternative of an OR
+# dependency (update-manager: gnome-shell | mate-polkit) and every
+# recommended package, so most of the old desktop stays.
+#
+# _DESKTOPS_SWITCH_TRANSIENT: packages that go later (the preloaded
+# translations). The simulation purges them too, so that no other package
+# relies on them (libenchant-2-2: hunspell-en-us | hunspell-dictionary).
+# They are not in the output. A second round of simulations without them
+# keeps their dependencies.
+#
+# _DESKTOPS_SWITCH_REPLACE: a file. A dependency that only list packages
+# satisfy gets its first alternative there, if that is not installed: the
+# install of the new desktop took the old package in its place (blueman:
+# notification-daemon, which gnome-shell provides). The caller installs
+# the replacements and runs this again without the file.
+#
+function _module_desktops_switch_unused() {
+	local manifest="$1"
+	shift
+	local -a cand=() keep=() purged=() collateral=()
+	local -A in_list=()
+	local pkg round size
+	mapfile -t cand < <(awk 'NF { sub(/:.*/, ""); print }' "$manifest" 2> /dev/null)
+	mapfile -t cand < <(_module_desktops_without_network "${cand[@]}")
+	# Only the installed packages.
+	mapfile -t cand < <(dpkg-query -W -f='${db:Status-Status} ${Package}\n' "${cand[@]}" 2> /dev/null | awk '$1 == "installed" { print $2 }')
+	[[ ${#cand[@]} -gt 0 ]] || return 0
+	mapfile -t keep < <(dpkg-query -W -f='${db:Status-Status} ${Package}\n' "$@" 2> /dev/null | awk '$1 == "installed" { print $2 }')
+	[[ ${#keep[@]} -gt 0 ]] && apt-mark manual "${keep[@]}" > /dev/null
+	for pkg in "${cand[@]}"; do in_list[$pkg]=1; done
+	for pkg in "${keep[@]}"; do unset "in_list[$pkg]"; done
+	# For the OR replacements: the old packages, the OR groups that only
+	# old packages satisfied, and the old packages that a single
+	# dependency needs.
+	local -A old_pkg=() hard=()
+	local -a or_groups=()
+	local -A installed=()
+	local -a essential=() transient=()
+	while read -r pkg; do installed[$pkg]=1; done < <(dpkg-query -W -f='${db:Status-Status} ${Package}\n' 2> /dev/null | awk '$1 == "installed" { print $2 }')
+	read -r -a transient <<< "${_DESKTOPS_SWITCH_TRANSIENT:-}"
+	for pkg in "${transient[@]}"; do
+		[[ -n "${installed[$pkg]:-}" ]] && in_list[$pkg]=2
+	done
+	# Essential, protected, required and important packages stay, with all
+	# their dependencies: apt refuses a purge that takes one (e2fsprogs:
+	# important), and lists nothing.
+	mapfile -t essential < <(dpkg-query -W -f='${db:Status-Status}|${Essential}|${Protected}|${Priority}|${Package}\n' 2> /dev/null \
+		| awk -F'|' '$1 == "installed" && ($2 == "yes" || $3 == "yes" || $4 == "required" || $4 == "important") { print $5 }')
+	if [[ ${#essential[@]} -gt 0 ]]; then
+		while read -r pkg; do
+			unset "in_list[$pkg]"
+		done < <(apt-cache depends --recurse --installed --no-recommends --no-suggests --no-conflicts \
+			--no-breaks --no-replaces --no-enhances "${essential[@]}" 2> /dev/null \
+			| sed -n 's/^\([a-z0-9][a-z0-9.+-]*\)\(:[a-z0-9]*\)\{0,1\}$/\1/p; s/^ *|\{0,1\}\(Pre\)\{0,1\}Depends: <\{0,1\}\([a-z0-9][a-z0-9.+-]*\).*/\2/p; s/^    \([a-z0-9][a-z0-9.+-]*\).*$/\1/p')
+	fi
+	local sim
+	# A desktop installed with Recommends keeps them.
+	if [[ "${DESKTOP_INSTALL_RECOMMENDS:-}" == yes && ${#keep[@]} -gt 0 ]]; then
+		while read -r pkg; do
+			unset "in_list[$pkg]"
+		done < <(apt-cache depends --installed --no-depends --no-pre-depends --no-suggests --no-conflicts \
+			--no-breaks --no-replaces --no-enhances "${keep[@]}" 2> /dev/null \
+			| sed -n 's/^ *|\{0,1\}Recommends: <\{0,1\}\([a-z0-9][a-z0-9.+-]*\).*/\1/p; s/^    \([a-z0-9][a-z0-9.+-]*\)$/\1/p')
+	fi
+	for pkg in "${!in_list[@]}"; do
+		[[ "${in_list[$pkg]}" == 1 ]] && old_pkg[$pkg]=1
+	done
+
+	for (( round = 0; round < 100; round++ )); do
+		collateral=()
+		if [[ ${#in_list[@]} -eq 0 ]]; then
+			:
+		elif sim=$(LC_ALL=C DEBIAN_FRONTEND=noninteractive apt-get -s -y purge "${!in_list[@]}" 2>&1); then
+			mapfile -t purged < <(awk '/^(Purg|Remv) / { sub(/:.*/, "", $2); print $2 }' <<< "$sim")
+			for pkg in "${purged[@]}"; do
+				[[ -n "${in_list[$pkg]:-}" ]] || collateral+=("$pkg")
+			done
+		else
+			# apt refuses to remove some packages. Their dependencies stay:
+			# the packages with unmet dependencies are the collateral. A
+			# failed simulation lists nothing: without names, no proof.
+			mapfile -t collateral < <(sed -n 's/^ \([a-z0-9][a-z0-9.+-]*\)\(:[a-z0-9]*\)\{0,1\} : .*/\1/p' <<< "$sim" | sort -u)
+			if [[ ${#collateral[@]} -eq 0 ]]; then
+				echo "Error: apt cannot simulate the purge:" >&2
+				grep '^E:' <<< "$sim" | head -n 5 >&2
+				return 1
+			fi
+		fi
+		if [[ ${#collateral[@]} -eq 0 ]]; then
+			# The transient packages stay for now: their dependencies too.
+			# Simulate again without them.
+			if [[ ${#transient[@]} -gt 0 ]]; then
+				for pkg in "${transient[@]}"; do
+					[[ "${in_list[$pkg]:-}" == 2 ]] && unset "in_list[$pkg]"
+				done
+				transient=()
+				continue
+			fi
+			[[ -n "${_DESKTOPS_SWITCH_REPLACE:-}" ]] && _module_desktops_switch_or_replace
+			printf '%s\n' "${!in_list[@]}"
+			return 0
+		fi
+		# Keep the packages of each dependency group of the collateral
+		# that only list packages satisfy. A group: the alternatives of an
+		# OR dependency, with the providers of virtual packages. Every
+		# installed package outside the list stays. No --installed: it
+		# drops alternatives, but keeps their OR marks.
+		size=${#in_list[@]}
+		local -a group=()
+		local member satisfied
+		while read -r -a group; do
+			satisfied=0
+			for member in "${group[@]}"; do
+				[[ -n "${installed[$member]:-}" && -z "${in_list[$member]:-}" ]] || continue
+				satisfied=1
+				break
+			done
+			(( satisfied )) && continue
+			if [[ "${group[0]}" == "|" ]]; then
+				or_groups+=("${group[*]:1}")
+			elif [[ ${#group[@]} -eq 1 && "${group[0]}" != "<"* ]]; then
+				hard[${group[0]}]=1
+			fi
+			# Replacement: a dependency on one real package that other packages
+			# provide. A fresh install of the new desktop takes the real package.
+			# Not for an OR group: there a fresh install takes an installed
+			# alternative.
+			member="${group[0]}"
+			if [[ -n "${_DESKTOPS_SWITCH_REPLACE:-}" && "$member" != "|"* && "$member" != "<"* \
+				&& ${#group[@]} -gt 1 && -z "${installed[$member]:-}" ]] \
+				&& [[ ! "$(LC_ALL=C apt-cache policy "$member" 2> /dev/null | awk '/Candidate:/ { print $2 }')" =~ ^(|\(none\))$ ]]; then
+				echo "$member" >> "$_DESKTOPS_SWITCH_REPLACE"
+				installed[$member]=1
+				continue
+			fi
+			for member in "${group[@]}"; do
+				unset "in_list[$member]"
+			done
+		done < <(apt-cache depends --no-recommends --no-suggests --no-conflicts \
+			--no-breaks --no-replaces --no-enhances "${collateral[@]}" 2> /dev/null | _module_desktops_dep_groups)
+		# No package left the list: the collateral has another cause.
+		if [[ ${#in_list[@]} -eq $size ]]; then
+			echo "Error: the purge takes other packages: ${collateral[*]}" >&2
+			return 1
+		fi
+	done
+	echo "Error: no stable package list after ${round} rounds" >&2
+	return 1
+}
+
+#
+# switch: the OR replacements, after the loop of _module_desktops_switch_unused
+# (dynamic scope: in_list, installed, old_pkg, hard, or_groups). An OR group
+# that only kept old packages satisfy, none of them needed by a single
+# dependency, gets the alternative that a fresh install takes: the first
+# one with a candidate (mate: mate-notification-daemon | notification-daemon,
+# which gnome-shell provides).
+#
+function _module_desktops_switch_or_replace() {
+	local g m outside
+	local -a members=()
+	for g in "${or_groups[@]}"; do
+		read -r -a members <<< "$g"
+		outside=0
+		for m in "${members[@]}"; do
+			[[ -n "${installed[$m]:-}" && -z "${in_list[$m]:-}" ]] || continue
+			[[ -z "${old_pkg[$m]:-}" || -n "${hard[$m]:-}" ]] && { outside=1; break; }
+		done
+		(( outside )) && continue
+		# apt takes the first alternative that it can install. An installed
+		# one: a fresh install has it too.
+		for m in "${members[@]}"; do
+			[[ "$m" == "<"* ]] && continue
+			[[ -n "${installed[$m]:-}" ]] && break
+			[[ "$(LC_ALL=C apt-cache policy "$m" 2> /dev/null | awk '/Candidate:/ { print $2 }')" =~ ^(|\(none\))$ ]] && continue
+			echo "$m" >> "$_DESKTOPS_SWITCH_REPLACE"
+			installed[$m]=1
+			break
+		done
+	done
+}
+
+#
+# switch: make display manager $1 the display manager after the switch.
+# mode=build: leave it off; armbian-firstlogin starts it after the user
+# setup. Else start it.
+#
+function _module_desktops_switch_dm() {
+	local dm="$1" mode="$2" unit
+	[[ -n "$dm" && "$dm" != none ]] || return 0
+	command -v "$dm" > /etc/X11/default-display-manager 2> /dev/null || true
+	unit="$dm"
+	[[ "$dm" == gdm3 ]] && unit=gdm
+	if [[ "$mode" == build ]]; then
+		# The state of an install with mode=build: the purge of the old
+		# display manager can link the new one.
+		srv_disable "$unit" 2> /dev/null || true
+		srv_disable display-manager 2> /dev/null || true
+		rm -f /etc/systemd/system/display-manager.service
+		return 0
+	fi
+	_desktop_in_container && return 0
+	systemctl enable --force "${unit}.service" 2> /dev/null || return 1
+	systemctl set-default graphical.target 2> /dev/null || true
+	systemctl restart display-manager 2> /dev/null
+}
+
+#
 # Module to install and manage desktop environments (YAML-driven)
 #
 function module_desktops() {
@@ -702,6 +1054,12 @@ function module_desktops() {
 
 			# update package list
 			pkg_update
+
+			# The manifest gets each planned package before its install: a
+			# power loss during the install keeps them listed.
+			mkdir -p /etc/armbian/desktop
+			# shellcheck disable=SC2034 # read by pkg_install
+			local PKG_INSTALL_PLAN_FILE="/etc/armbian/desktop/${de}.packages"
 
 			# Reset the install tracker before invoking pkg_install. pkg_install
 			# does an `apt-get -s install` dry-run and appends the resulting
@@ -1000,97 +1358,15 @@ function module_desktops() {
 				done
 			fi
 
-			# Keep the network stack. Install switched the system network to
-			# NetworkManager (netplan renderer), so purging it, or a package
-			# it needs, leaves the system offline.
-			if [[ ${#to_remove[@]} -gt 0 ]]; then
-				local -A keep=()
-				for pkg in network-manager netplan.io wpasupplicant \
-					$(apt-cache depends --recurse --no-recommends --no-suggests --no-conflicts \
-						--no-breaks --no-replaces --no-enhances network-manager netplan.io wpasupplicant 2>/dev/null |
-						sed -n 's/^\([a-z0-9][a-z0-9.+-]*\)$/\1/p; s/^ *|\{0,1\}\(Pre\)\{0,1\}Depends: \([a-z0-9][a-z0-9.+-]*\)$/\2/p'); do
-					keep[$pkg]=1
-				done
-				local kept=() filtered=()
-				for pkg in "${to_remove[@]}"; do
-					if [[ -n "${keep[${pkg%:*}]:-}" ]]; then
-						kept+=("$pkg")
-					else
-						filtered+=("$pkg")
-					fi
-				done
-				to_remove=("${filtered[@]}")
-				if [[ ${#kept[@]} -gt 0 ]]; then
-					echo "Keeping the network stack: ${kept[*]}"
-					apt-mark manual "${kept[@]}" > /dev/null 2>&1
-				fi
-			fi
+			# Keep the network stack: purging it leaves the system offline.
+			mapfile -t to_remove < <(_module_desktops_without_network "${to_remove[@]}")
 
-			if [[ ${#to_remove[@]} -gt 0 ]]; then
-				# Straight purge — do NOT use pkg_remove (which does
-				# `apt-get autopurge`). autopurge adds an orphan-cleanup
-				# cascade on top of the removal: on fresh noble/trixie
-				# images several t64-renamed libs (libext2fs2t64, libss2,
-				# logsave) are marked auto-installed, and once the DE is
-				# gone nothing manual depends on them — so apt proposes
-				# to orphan-remove the whole chain, which transitively
-				# reaches e2fsprogs (Essential). apt 2.9+/solver 3.0
-				# vetoes the transaction:
-				#   E: Essential packages were removed and -y was used
-				#      without --allow-remove-essential.
-				# Nothing actually gets removed and the DE is left fully
-				# installed. The manifest already lists every package
-				# the matching install added, so a plain purge (no
-				# cascade) is both sufficient and safe.
-				#
-				# Essential filter: some base images (notably
-				# armbian/repository-update:*-armhf/*-arm64 built from
-				# debian-slim) ship *without* e2fsprogs pre-installed.
-				# A desktop that pulls in dracut-install or
-				# gnome-disk-utility transitively installs e2fsprogs
-				# during `install`, which then lands in the manifest.
-				# Purging it is what triggers the 'Essential packages
-				# will be removed' refusal. Simulate the purge, pull
-				# any packages apt flags as essential-breaking out of
-				# the list, and run the real purge without them. These
-				# packages weren't added by the user's choice of DE —
-				# they were holes in the base image — so leaving them
-				# in place is the correct outcome.
-				local essentials=()
-				mapfile -t essentials < <(
-					DEBIAN_FRONTEND=noninteractive apt-get -s -y purge "${to_remove[@]}" 2>&1 | \
-					awk '
-						/^WARNING: The following essential packages/ { capture=1; next }
-						/^This should NOT be done/ { next }
-						capture && /^[^[:space:]]/ { capture=0 }
-						capture {
-							gsub(/\(due to [^)]*\)/, "")
-							for (i=1;i<=NF;i++) print $i
-						}
-					'
-				)
-				if [[ ${#essentials[@]} -gt 0 ]]; then
-					echo "Warning: skipping packages apt flagged as essential-breaking: ${essentials[*]}" >&2
-					local filtered=() essential
-					for pkg in "${to_remove[@]}"; do
-						local skip=0
-						for essential in "${essentials[@]}"; do
-							if [[ "$pkg" == "$essential" ]]; then skip=1; break; fi
-						done
-						(( skip == 0 )) && filtered+=("$pkg")
-					done
-					to_remove=("${filtered[@]}")
-				fi
-
-				# On failure, keep the manifest so the next `remove`
-				# call retries against the same list instead of falling
-				# into the less-precise YAML-walk path.
-				if [[ ${#to_remove[@]} -gt 0 ]]; then
-					if ! DEBIAN_FRONTEND=noninteractive apt-get -y purge "${to_remove[@]}"; then
-						echo "Error: package purge failed for ${de}; manifest preserved at ${desktop_pkg_file} for retry" >&2
-						return 1
-					fi
-				fi
+			# On failure, keep the manifest so the next `remove`
+			# call retries against the same list instead of falling
+			# into the less-precise YAML-walk path.
+			if ! _module_desktops_purge "${to_remove[@]}"; then
+				echo "Error: package purge failed for ${de}; manifest preserved at ${desktop_pkg_file} for retry" >&2
+				return 1
 			fi
 			rm -f "$desktop_pkg_file" "/etc/armbian/desktop/${de}.tier"
 
@@ -1525,6 +1801,113 @@ function module_desktops() {
 			_module_desktops_purge_translations
 		;;
 
+		"${commands[17]}")
+			# switch — install desktop $de, then remove the other
+			# desktops. The removal keeps the packages that the new
+			# desktop needs. A failed install keeps the old desktop.
+			# mode=build: no user, no display manager start
+			# (armbian-firstlogin before the user setup).
+			if [[ -z "$de" || -z "$tier" ]]; then
+				echo "Error: specify de=name tier=minimal|mid|full" >&2
+				return 1
+			fi
+			# A switch that a power loss cut short runs again from here.
+			if ! _module_desktops_dpkg_heal; then
+				echo "Error: the package system is broken; run 'apt-get --fix-broken install'" >&2
+				return 1
+			fi
+			local m old rc=0
+			local -a olds=()
+			for m in /etc/armbian/desktop/*.tier; do
+				[[ -f "$m" ]] || continue
+				old="${m##*/}"
+				old="${old%.tier}"
+				[[ "$old" == "$de" ]] || olds+=("$old")
+			done
+			for old in "${olds[@]}"; do
+				if [[ ! -f "/etc/armbian/desktop/${old}.packages" ]]; then
+					echo "Error: no install manifest for ${old}: remove it with 'module_desktops remove de=${old}'" >&2
+					return 1
+				fi
+			done
+
+			if [[ -f "/etc/armbian/desktop/${de}.tier" ]]; then
+				module_desktops set-tier de="$de" tier="$tier" || return 1
+			else
+				module_desktops install de="$de" tier="$tier" ${mode:+mode="$mode"} || return 1
+			fi
+
+			# The packages of the new desktop. Read after the install:
+			# install and set-tier parse other YAML files.
+			module_desktop_yamlparse "$de" "$(dpkg --print-architecture)" "$DISTROID" "$tier" || return 1
+			local new_dm="$DESKTOP_DM"
+			local -a new_pkgs=()
+			read -r -a new_pkgs <<< "$DESKTOP_PACKAGES"
+			[[ -n "$new_dm" && "$new_dm" != none ]] && new_pkgs+=("$new_dm")
+
+			# check-language-support finds the translations of the system
+			# language at the first login.
+			new_pkgs+=(language-selector-common)
+			# The preloaded translations stay, but the first login removes most
+			# of them: no other package may rely on them.
+			local l p
+			local -a transient=()
+			while read -r l p; do
+				[[ "$l" == @* || -z "$p" ]] || transient+=("$p")
+			done < "$DESKTOP_TRANSLATIONS_LIST" 2> /dev/null
+			local _DESKTOPS_SWITCH_TRANSIENT="${transient[*]}" _DESKTOPS_SWITCH_REPLACE=""
+
+			local -a unused=() replace=()
+			local list
+			for old in "${olds[@]}"; do
+				if [[ "$mode" != build ]]; then
+					module_desktops manual de="$old" 2> /dev/null
+				fi
+				# The packages that a fresh install of the new desktop takes in
+				# place of the old ones. They join the manifest of the new desktop.
+				# No replacements: the first result is the final one.
+				_DESKTOPS_SWITCH_REPLACE=$(mktemp) || return 1
+				local first_rc=0
+				list=$(_module_desktops_switch_unused "/etc/armbian/desktop/${old}.packages" "${new_pkgs[@]}") || first_rc=1
+				mapfile -t replace < <(sort -u "$_DESKTOPS_SWITCH_REPLACE")
+				rm -f "$_DESKTOPS_SWITCH_REPLACE"
+				_DESKTOPS_SWITCH_REPLACE=""
+				if [[ ${#replace[@]} -gt 0 ]]; then
+					echo "Installing in place of ${old} packages: ${replace[*]}"
+					if PKG_INSTALL_PLAN_FILE="/etc/armbian/desktop/${de}.packages" \
+						pkg_install --no-install-recommends -o Dpkg::Options::="--force-confdef" -o Dpkg::Options::="--force-confold" "${replace[@]}"; then
+						new_pkgs+=("${replace[@]}")
+					else
+						echo "Warning: ${replace[*]} not installed; ${old} keeps the packages in their place" >&2
+					fi
+				fi
+				if [[ ${#replace[@]} -gt 0 || $first_rc -ne 0 ]] \
+					&& ! list=$(_module_desktops_switch_unused "/etc/armbian/desktop/${old}.packages" "${new_pkgs[@]}"); then
+					echo "Error: ${old} stays: no safe package list" >&2
+					rc=1
+					continue
+				fi
+				mapfile -t unused < <(awk 'NF' <<< "$list")
+				echo "Removing ${old}: ${#unused[@]} packages that ${de} does not use."
+				if ! _module_desktops_purge "${unused[@]}"; then
+					echo "Error: package purge failed for ${old}" >&2
+					rc=1
+					continue
+				fi
+				rm -f "/etc/armbian/desktop/${old}.packages" "/etc/armbian/desktop/${old}.tier"
+				[[ "$old" =~ ^[a-zA-Z0-9._-]+$ ]] && rm -f "/etc/apt/preferences.d/${old}"
+			done
+
+			_module_desktops_switch_dm "$new_dm" "$mode" || {
+				echo "Error: cannot start ${new_dm}" >&2
+				rc=1
+			}
+			pkg_clean
+			unset _DESKTOPS_INSTALLED_CACHE
+			(( rc == 0 )) && echo "Switched to ${de}."
+			return $rc
+		;;
+
 		*)
 			${module_options["module_desktops,feature"]} help
 		;;
@@ -1638,14 +2021,19 @@ _module_desktops_preload_translations() {
 			pkg_install "${opts[@]}" "$p" || echo "Warning: translation package $p not preloaded" >&2
 		done
 	done
-	# Only the packages that are installed now.
+	# Only the packages that are installed now. Keep the entries of an
+	# earlier preload (another desktop): check-language-support lists only
+	# the missing packages.
 	{
 		echo "@programs $(_module_desktops_translated_programs)"
-		while read -r line; do
-			pkg_installed "${line#* }" && echo "$line"
-		done < "$DESKTOP_TRANSLATIONS_LIST.tmp"
-	} > "$DESKTOP_TRANSLATIONS_LIST"
-	rm -f "$DESKTOP_TRANSLATIONS_LIST.tmp"
+		{
+			cat "$DESKTOP_TRANSLATIONS_LIST.tmp"
+			grep -v '^@' "$DESKTOP_TRANSLATIONS_LIST" 2> /dev/null
+		} | awk '!seen[$0]++' | while read -r line; do
+			if pkg_installed "${line#* }"; then echo "$line"; fi
+		done
+	} > "$DESKTOP_TRANSLATIONS_LIST.new" && mv "$DESKTOP_TRANSLATIONS_LIST.new" "$DESKTOP_TRANSLATIONS_LIST"
+	rm -f "$DESKTOP_TRANSLATIONS_LIST.tmp" "$DESKTOP_TRANSLATIONS_LIST.new"
 }
 
 # True when the image preloaded the translations of <lang>, they are installed,
