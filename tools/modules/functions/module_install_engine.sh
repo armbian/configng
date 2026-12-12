@@ -2313,9 +2313,28 @@ install_image_live_changes() {
 	# lists in /etc/armbian-live-files. Overlay whiteouts delete their path.
 	local root="$1" upper="${2:-/run/live/overlay/rw}"
 	if [[ -d "$upper" ]]; then
+		# The clone has the size of the image. The changes can be larger (the
+		# packages of a desktop switch in the apt cache): grow first.
+		install_image_grow_root "$root"
 		install_image_overlay_copy "$root" "$upper" || return
 	fi
 	install_image_target_cleanup "$root"
+}
+
+install_image_grow_root() {
+	# install_image_grow_root <target_root> - grow the file system to its device.
+	# A failure only warns: the first boot grows it too.
+	local root="$1" fs dev
+	fs=$(findmnt -no FSTYPE --target "$root" 2> /dev/null)
+	case "$fs" in
+		btrfs) btrfs filesystem resize max "$root" >> "$INSTALL_LOG" 2>&1 ;;
+		ext4)
+			dev=$(findmnt -no SOURCE --target "$root" 2> /dev/null)
+			resize2fs "${dev%%[*}" >> "$INSTALL_LOG" 2>&1
+		;;
+		*) return 0 ;;
+	esac || install_log WARN "image: cannot grow the ${fs} root on ${root}"
+	return 0
 }
 
 _install_rsync_exclude() {
