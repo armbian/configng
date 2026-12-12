@@ -1612,7 +1612,8 @@ function module_desktops() {
 				;;
 				cutefish-dm) rm -f /etc/cutefish-dm.conf ;;
 			esac
-			_desktop_in_container || systemctl restart display-manager 2>/dev/null || true
+			# The switch: the display manager of the new desktop runs a session.
+			[[ -n "${_DESKTOPS_NO_DM_RESTART:-}" ]] || _desktop_in_container || systemctl restart display-manager 2>/dev/null || true
 		;;
 
 		"${commands[7]}")
@@ -1982,6 +1983,8 @@ function module_desktops() {
 					sync && rm -f "$marker"
 				fi
 			fi
+			# The marker is gone: the next package writes use fsync.
+			APT_CONFIG="$apt_safe"
 			if (( ! ok )); then
 				if [[ ${#excluded[@]} -gt 0 ]]; then
 					echo "Installing again for the old desktop: ${excluded[*]}"
@@ -2022,7 +2025,7 @@ function module_desktops() {
 				# The autologin of the old desktop goes. With the same display
 				# manager, the file is the autologin of the new desktop.
 				if [[ "$mode" != build && "$(module_desktop_yamlparse "$old" > /dev/null 2>&1; echo "$DESKTOP_DM")" != "$new_dm" ]]; then
-					module_desktops manual de="$old" 2> /dev/null
+					_DESKTOPS_NO_DM_RESTART=1 module_desktops manual de="$old" 2> /dev/null
 				fi
 				# The packages that a fresh install of the new desktop takes in
 				# place of the old ones. They join the manifest of the new desktop.
