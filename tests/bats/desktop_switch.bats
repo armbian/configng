@@ -345,3 +345,11 @@ gnome_then_xfce() {
 	[[ "$output" == *"Waiting for another package manager"* ]]
 	[ "$(<"$n")" -eq 3 ]
 }
+
+@test "switch: an invalid stage stops before the package repair" {
+	_module_desktops_dpkg_heal() { echo healed; }
+	run module_desktops switch de=xfce tier=mid stage=typo
+	[ "$status" -eq 1 ]
+	[[ "$output" == *"invalid stage"* ]]
+	[[ "$output" != *healed* ]]
+}
