@@ -844,7 +844,11 @@ function _module_desktops_switch_unused() {
 			# Each list package is installed, so the simulation names each one.
 			# Else the apt output is not understood: the collateral is unknown.
 			if (( listed < ${#in_list[@]} )); then
-				echo "Error: the apt simulation does not name all packages of the purge" >&2
+				local -A named=()
+				local -a missing=()
+				for pkg in "${purged[@]}"; do named[$pkg]=1; done
+				for pkg in "${!in_list[@]}"; do [[ -n "${named[$pkg]:-}" ]] || missing+=("$pkg"); done
+				echo "Error: the apt simulation does not name all packages of the purge: ${missing[*]:0:10}" >&2
 				return 1
 			fi
 		else
