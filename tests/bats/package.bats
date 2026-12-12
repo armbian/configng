@@ -172,3 +172,27 @@ setup() {
 	grep -qx pkg-a "$plan"
 	! grep -qx pkg-b "$plan"
 }
+
+@test "pkg_install: an install that upgrades installed packages uses the upgrade apt configuration" {
+	local log="$BATS_TEST_TMPDIR/apt-config.log"
+	cat > "$STUB/apt-get" <<-STUBEOF
+		#!/usr/bin/env bash
+		[[ " \$* " == *" -s "* ]] && { printf '%s\n' "Inst chrome [1.0] (2.0 stable [amd64])" "Inst newpkg (1.0 stable [amd64])"; exit 0; }
+		echo "\${APT_CONFIG:-none}" >> "$log"
+	STUBEOF
+	chmod +x "$STUB/apt-get"
+	apt_operation_progress() { apt-get "$@"; }
+	debug_log() { :; }
+	DIALOG=read
+	APT_CONFIG=unsafe PKG_INSTALL_UPGRADE_APT_CONFIG=safe pkg_install chrome newpkg
+	[ "$(cat "$log")" = safe ]
+	# No upgrade: the configuration stays.
+	cat > "$STUB/apt-get" <<-STUBEOF
+		#!/usr/bin/env bash
+		[[ " \$* " == *" -s "* ]] && { echo "Inst newpkg (1.0 stable [amd64])"; exit 0; }
+		echo "\${APT_CONFIG:-none}" >> "$log"
+	STUBEOF
+	: > "$log"
+	APT_CONFIG=unsafe PKG_INSTALL_UPGRADE_APT_CONFIG=safe pkg_install newpkg
+	[ "$(cat "$log")" = unsafe ]
+}

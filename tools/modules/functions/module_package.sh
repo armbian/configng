@@ -208,6 +208,12 @@ pkg_install()
 		grep '^E:' <<< "$dry_run_output" | head -n 5 >&2
 		return 1
 	fi
+	# PKG_INSTALL_UPGRADE_APT_CONFIG: the apt configuration of an install that
+	# upgrades installed packages.
+	if [[ -n "${PKG_INSTALL_UPGRADE_APT_CONFIG:-}" ]] && grep -q '^Inst [^ ]* \[' <<< "$dry_run_output"; then
+		echo "The install upgrades installed packages: writes with fsync"
+		local -x APT_CONFIG="$PKG_INSTALL_UPGRADE_APT_CONFIG"
+	fi
 	local new_packages=()
 	local capture=false
 	while IFS= read -r line; do

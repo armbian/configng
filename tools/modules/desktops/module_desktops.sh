@@ -1894,6 +1894,10 @@ function module_desktops() {
 			} > "$apt_safe"
 			{ cat "$apt_safe"; echo 'DPkg::Options:: "--force-unsafe-io";'; } > "$apt_config"
 			local -x APT_CONFIG="$apt_config"
+			# The retry reinstalls the packages of the desktop records only. An
+			# upgrade of another installed package (google-chrome-stable) is
+			# not in them: pkg_install then uses fsync.
+			local -x PKG_INSTALL_UPGRADE_APT_CONFIG="$apt_safe"
 			# The manual page index: the next man-db run builds it, not each
 			# package trigger.
 			local man_auto=/var/lib/man-db/auto-update man_was=0
@@ -1983,20 +1987,6 @@ function module_desktops() {
 				if ! { mkdir -p /etc/armbian/desktop && echo "$de" > "$marker" && sync -f "$marker"; }; then
 					echo "Error: cannot write ${marker}" >&2
 					return 1
-				fi
-				# The retry reinstalls the packages of the desktop records only. An
-				# upgrade of another installed package (google-chrome-stable) is
-				# not in them: then the whole install uses fsync.
-				local -a sim_pkgs=()
-				local sim_pkg
-				for sim_pkg in $DESKTOP_PACKAGES; do
-					_module_desktops_skip_unavailable "$sim_pkg" || sim_pkgs+=("$sim_pkg")
-				done
-				[[ -n "$DESKTOP_DM" && "$DESKTOP_DM" != none ]] && sim_pkgs+=("$DESKTOP_DM")
-				if [[ ${#sim_pkgs[@]} -gt 0 ]] && ! LC_ALL=C apt-get -s install --no-install-recommends "${sim_pkgs[@]}" 2> /dev/null \
-					| awk '/^Inst [^ ]+ \[/ { up = 1 } END { exit up }'; then
-					echo "The install upgrades installed packages: writes with fsync"
-					APT_CONFIG="$apt_safe"
 				fi
 				if [[ -n "$current" && "$current" != "$tier" ]]; then
 					module_desktops set-tier de="$de" tier="$tier" || ok=0
