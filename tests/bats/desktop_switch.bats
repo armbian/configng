@@ -296,3 +296,14 @@ gnome_then_xfce() {
 	[ "$status" -eq 0 ]
 	[ -z "$output" ]
 }
+
+@test "multimedia: only a Wayland desktop above minimal on an rk3588 vendor kernel uses the stack" {
+	uses() { BOARDFAMILY=$1 BRANCH=$2 _module_desktops_uses_rockchip_multimedia "$3" "$4" && echo yes || echo no; }
+	[ "$(uses rockchip-rk3588 vendor gnome mid)" = yes ]
+	[ "$(uses rk35xx vendor kde-plasma full)" = yes ]
+	[ "$(uses rockchip-rk3588 vendor xfce mid)" = no ]
+	[ "$(uses rockchip-rk3588 vendor i3-wm full)" = no ]
+	[ "$(uses rockchip-rk3588 vendor kde-plasma minimal)" = no ]
+	[ "$(uses rockchip-rk3588 current gnome mid)" = no ]
+	[ "$(uses sun50iw9 vendor gnome mid)" = no ]
+}
