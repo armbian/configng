@@ -199,7 +199,8 @@ pkg_install()
 	# Dry-run to capture the list of new packages apt will install
 	local dry_run_output
 	local dry_rc=0
-	dry_run_output=$(apt-get -s -y install "${dry_opts[@]}" "${pkg_names[@]}" 2>&1) || dry_rc=$?
+	# The parser reads the English headings.
+	dry_run_output=$(LC_ALL=C apt-get -s -y install "${dry_opts[@]}" "${pkg_names[@]}" 2>&1) || dry_rc=$?
 	debug_log "pkg_install: dry-run for ${#pkg_names[@]} packages"
 	# An install that records its packages needs the list: no simulation, no install.
 	if [[ -n "${PKG_INSTALL_PLAN_FILE:-}" && $dry_rc -ne 0 ]]; then

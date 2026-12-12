@@ -355,6 +355,22 @@ gnome_then_xfce() {
 	[[ "$output" != *healed* ]]
 }
 
+@test "switch: the download stage repairs no package and uses the desktop sources" {
+	_module_desktops_dpkg_heal() { echo healed; }
+	_module_desktops_wait_dpkg() { :; }
+	module_desktop_repo() { echo "repo $1"; }
+	_module_desktops_write_apt_pin() { :; }
+	pkg_update() { :; }
+	module_desktop_yamlparse() { DESKTOP_PACKAGES="a b" DESKTOP_DM=lightdm DESKTOP_PACKAGES_EXCLUDE="" DESKTOP_INSTALL_RECOMMENDS=no; }
+	_module_desktops_skip_unavailable() { return 1; }
+	apt-get() { echo "apt-get $*"; }
+	run module_desktops switch de=xfce tier=mid stage=download
+	[ "$status" -eq 0 ]
+	[[ "$output" != *healed* ]]
+	[[ "$output" == *"repo xfce"* ]]
+	[[ "$output" == *"-d install --no-install-recommends a b lightdm"* ]]
+}
+
 @test "switch: an unknown desktop stops before the package repair" {
 	_module_desktops_dpkg_heal() { echo healed; }
 	run module_desktops switch de=not-a-desktop tier=mid

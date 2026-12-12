@@ -1898,8 +1898,9 @@ function module_desktops() {
 			[[ -e "$man_auto" ]] && rm -f "$man_auto" && man_was=1
 			# shellcheck disable=SC2064 # expand now
 			trap "rm -f '$apt_config' '$apt_safe'; (( $man_was )) && touch '$man_auto'" RETURN
-			# A switch that a power loss cut short runs again from here.
-			if ! _module_desktops_dpkg_heal; then
+			# A switch that a power loss cut short runs again from here. The
+			# download stage changes no package.
+			if [[ "$stage" != download ]] && ! _module_desktops_dpkg_heal; then
 				echo "Error: the package system is broken; run 'apt-get --fix-broken install'" >&2
 				return 1
 			fi
@@ -1931,6 +1932,12 @@ function module_desktops() {
 			# A live ISO: the packages go to the apt cache. The copy takes them
 			# to the installed system: its first boot only installs.
 			if [[ "$stage" == download ]]; then
+				# The sources and the pin of the install.
+				if ! module_desktop_repo "$de"; then
+					echo "Error: failed to set up repository for '${de}'" >&2
+					return 1
+				fi
+				_module_desktops_write_apt_pin || true
 				pkg_update || return 1
 				local -a dl=() dl_opts=(--no-install-recommends)
 				[[ "$DESKTOP_INSTALL_RECOMMENDS" == yes ]] && dl_opts=(--install-recommends)
@@ -1949,6 +1956,11 @@ function module_desktops() {
 				echo "Error: ${de} is not installed: install it first (stage=install)" >&2
 				return 1
 			fi
+			# The remove keeps the packages of the installed tier only.
+			if [[ "$stage" == remove && "$(< "/etc/armbian/desktop/${de}.tier")" != "$tier" ]]; then
+				echo "Error: ${de} is installed at tier $(< "/etc/armbian/desktop/${de}.tier"), not ${tier}" >&2
+				return 1
+			fi
 			# The language is known: preload only its translations. English: none.
 			local DESKTOP_TRANSLATIONS_PRELOAD
 			DESKTOP_TRANSLATIONS_PRELOAD=$(_module_desktops_system_lang)
@@ -1956,7 +1968,11 @@ function module_desktops() {
 			[[ -f "$marker" ]] && reinstall=1
 			[[ -f "/etc/armbian/desktop/${de}.tier" ]] && current=$(< "/etc/armbian/desktop/${de}.tier")
 			if [[ "$stage" != remove ]]; then
-				mkdir -p /etc/armbian/desktop && touch "$marker" && sync -f "$marker"
+				# No install without fsync before the marker is on disk.
+				if ! { mkdir -p /etc/armbian/desktop && touch "$marker" && sync -f "$marker"; }; then
+					echo "Error: cannot write ${marker}" >&2
+					return 1
+				fi
 				if [[ -n "$current" && "$current" != "$tier" ]]; then
 					module_desktops set-tier de="$de" tier="$tier" || ok=0
 				fi
@@ -1979,8 +1995,10 @@ function module_desktops() {
 							-o Dpkg::Options::="--force-confdef" -o Dpkg::Options::="--force-confold" "${again[@]}" || ok=0
 					fi
 				fi
-				if (( ok )); then
-					sync && rm -f "$marker"
+				# A failed sync keeps the marker: the retry installs again.
+				if (( ok )) && { ! sync || ! rm -f "$marker"; }; then
+					echo "Error: cannot sync the install to disk" >&2
+					return 1
 				fi
 			fi
 			# The marker is gone: the next package writes use fsync.
