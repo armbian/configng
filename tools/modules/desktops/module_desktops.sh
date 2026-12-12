@@ -21,7 +21,7 @@ module_options+=(
 	["module_desktops,help_at-tier"]="Silent gate: exit 0 if a desktop is installed AND at the given tier (de=name tier=X)"
 	["module_desktops,help_set-tier"]="Move installed desktop to a target tier; auto-detects upgrade vs downgrade (de=name tier=X)"
 	["module_desktops,help_translations"]="Install the translations of the system language (LANG in /etc/default/locale) and remove the preloaded ones of other languages"
-	["module_desktops,help_switch"]="Install a desktop and remove the others; keep what it needs (de=name tier=minimal|mid|full [mode=build])"
+	["module_desktops,help_switch"]="Install a desktop and remove the others; keep what it needs (de=name tier=minimal|mid|full [mode=build] [stage=download|install|remove])"
 )
 
 #
@@ -984,6 +984,7 @@ function module_desktops() {
 	local query_release=""
 	local tier=""
 	local mode=""
+	local stage=""
 	local filter=""
 	local status=""
 	local selected
@@ -994,6 +995,7 @@ function module_desktops() {
 		[[ "${split[0]}" == "release" ]] && query_release="${split[1]}"
 		[[ "${split[0]}" == "tier" ]] && tier="${split[1]}"
 		[[ "${split[0]}" == "mode" ]] && mode="${split[1]}"
+		[[ "${split[0]}" == "stage" ]] && stage="${split[1]}"
 		[[ "${split[0]}" == "filter" ]] && filter="${split[1]}"
 		[[ "${split[0]}" == "status" ]] && status="${split[1]}"
 	done
@@ -1838,6 +1840,10 @@ function module_desktops() {
 			# desktop needs. A failed install keeps the old desktop.
 			# mode=build: no user, no display manager start
 			# (armbian-firstlogin before the user setup).
+			# stage=download: only download the packages of $de (a live ISO,
+			# before the copy). stage=install: only install $de; prints its
+			# display manager. stage=remove: only remove the other desktops,
+			# no display manager change (the new desktop runs already).
 			if [[ -z "$de" || -z "$tier" ]]; then
 				echo "Error: specify de=name tier=minimal|mid|full" >&2
 				return 1
@@ -1849,18 +1855,33 @@ function module_desktops() {
 					return 1
 				;;
 			esac
+			case "$stage" in
+				""|download|install|remove) ;;
+				*)
+					echo "Error: invalid stage '${stage}', must be one of download|install|remove" >&2
+					return 1
+				;;
+			esac
 			# At the first boot, PackageKit can install packages: wait for
 			# it, and let each apt call wait for the dpkg lock.
 			_module_desktops_wait_dpkg || return 1
-			local apt_config
-			apt_config=$(mktemp) || return 1
+			# dpkg writes without fsync: one sync at the end of the install is
+			# much faster. A marker file records an install that did not end:
+			# its retry installs the packages again, with fsync.
+			local apt_safe apt_config
+			apt_safe=$(mktemp) && apt_config=$(mktemp) || return 1
 			{
 				[[ -f /etc/apt/apt.conf ]] && echo '#include "/etc/apt/apt.conf";'
 				echo 'DPkg::Lock::Timeout "600";'
-			} > "$apt_config"
+			} > "$apt_safe"
+			{ cat "$apt_safe"; echo 'DPkg::Options:: "--force-unsafe-io";'; } > "$apt_config"
 			local -x APT_CONFIG="$apt_config"
+			# The manual page index: the next man-db run builds it, not each
+			# package trigger.
+			local man_auto=/var/lib/man-db/auto-update man_was=0
+			[[ -e "$man_auto" ]] && rm -f "$man_auto" && man_was=1
 			# shellcheck disable=SC2064 # expand now
-			trap "rm -f '$apt_config'" RETURN
+			trap "rm -f '$apt_config' '$apt_safe'; (( $man_was )) && touch '$man_auto'" RETURN
 			# A switch that a power loss cut short runs again from here.
 			if ! _module_desktops_dpkg_heal; then
 				echo "Error: the package system is broken; run 'apt-get --fix-broken install'" >&2
@@ -1891,19 +1912,60 @@ function module_desktops() {
 				mapfile -t excluded < <(dpkg-query -W -f='${db:Status-Status} ${Package}\n' $DESKTOP_PACKAGES_EXCLUDE 2> /dev/null \
 					| awk '$1 == "installed" { print $2 }')
 			fi
+			# A live ISO: the packages go to the apt cache. The copy takes them
+			# to the installed system: its first boot only installs.
+			if [[ "$stage" == download ]]; then
+				pkg_update || return 1
+				local -a dl=() dl_opts=(--no-install-recommends)
+				[[ "$DESKTOP_INSTALL_RECOMMENDS" == yes ]] && dl_opts=(--install-recommends)
+				local pkg
+				for pkg in $DESKTOP_PACKAGES; do
+					_module_desktops_skip_unavailable "$pkg" && continue
+					dl+=("$pkg")
+				done
+				[[ -n "$DESKTOP_DM" && "$DESKTOP_DM" != none ]] && dl+=("$DESKTOP_DM")
+				for pkg in $DESKTOP_PACKAGES_EXCLUDE; do dl_opts+=("${pkg}-"); done
+				echo "Downloading ${de}: ${#dl[@]} packages and their dependencies"
+				DEBIAN_FRONTEND=noninteractive apt-get -y -d install "${dl_opts[@]}" "${dl[@]}"
+				return $?
+			fi
+			if [[ "$stage" == remove && ! -f "/etc/armbian/desktop/${de}.tier" ]]; then
+				echo "Error: ${de} is not installed: install it first (stage=install)" >&2
+				return 1
+			fi
 			# The language is known: preload only its translations. English: none.
 			local DESKTOP_TRANSLATIONS_PRELOAD
 			DESKTOP_TRANSLATIONS_PRELOAD=$(_module_desktops_system_lang)
-			local current="" ok=1
+			local current="" ok=1 marker=/etc/armbian/desktop/.switch-install reinstall=0
+			[[ -f "$marker" ]] && reinstall=1
 			[[ -f "/etc/armbian/desktop/${de}.tier" ]] && current=$(< "/etc/armbian/desktop/${de}.tier")
-			if [[ -n "$current" && "$current" != "$tier" ]]; then
-				module_desktops set-tier de="$de" tier="$tier" || ok=0
-			fi
-			# A new desktop, or a switch cut short (an old desktop is still
-			# there): the install runs. At the installed tier, it only does
-			# the setup again.
-			if (( ok )) && [[ -z "$current" || ${#olds[@]} -gt 0 ]]; then
-				module_desktops install de="$de" tier="$tier" ${mode:+mode="$mode"} || ok=0
+			if [[ "$stage" != remove ]]; then
+				mkdir -p /etc/armbian/desktop && touch "$marker" && sync -f "$marker"
+				if [[ -n "$current" && "$current" != "$tier" ]]; then
+					module_desktops set-tier de="$de" tier="$tier" || ok=0
+				fi
+				# A new desktop, or a switch cut short (an old desktop is still
+				# there): the install runs. At the installed tier, it only does
+				# the setup again.
+				if (( ok )) && [[ -z "$current" || ${#olds[@]} -gt 0 ]]; then
+					module_desktops install de="$de" tier="$tier" ${mode:+mode="$mode"} || ok=0
+				fi
+				# An install without fsync that a power loss stopped: its files
+				# can be empty. Install the packages of the desktop again.
+				if (( ok && reinstall )) && [[ -s "/etc/armbian/desktop/${de}.packages" ]]; then
+					local -a again=()
+					# shellcheck disable=SC2016 # a dpkg-query format
+					mapfile -t again < <(awk 'NF { sub(/:.*/, ""); print }' "/etc/armbian/desktop/${de}.packages" \
+						| xargs -r dpkg-query -W -f='${db:Status-Status} ${Package}\n' 2> /dev/null | awk '$1 == "installed" { print $2 }')
+					if [[ ${#again[@]} -gt 0 ]]; then
+						echo "Installing again after a stop: ${#again[@]} packages"
+						APT_CONFIG="$apt_safe" DEBIAN_FRONTEND=noninteractive apt-get -y --reinstall install \
+							-o Dpkg::Options::="--force-confdef" -o Dpkg::Options::="--force-confold" "${again[@]}" || ok=0
+					fi
+				fi
+				if (( ok )); then
+					sync && rm -f "$marker"
+				fi
 			fi
 			if (( ! ok )); then
 				if [[ ${#excluded[@]} -gt 0 ]]; then
@@ -1921,6 +1983,11 @@ function module_desktops() {
 			local -a new_pkgs=()
 			read -r -a new_pkgs <<< "$DESKTOP_PACKAGES"
 			[[ -n "$new_dm" && "$new_dm" != none ]] && new_pkgs+=("$new_dm")
+			if [[ "$stage" == install ]]; then
+				pkg_clean
+				echo "Installed ${de}. Display manager: ${new_dm:-none}"
+				return 0
+			fi
 
 			# check-language-support finds the translations of the system
 			# language at the first login.
@@ -2021,10 +2088,13 @@ function module_desktops() {
 				echo "Error: cannot remove the Rockchip multimedia files" >&2
 				rc=1
 			fi
-			_module_desktops_switch_dm "$new_dm" "$mode" || {
-				echo "Error: display manager ${new_dm} not set up" >&2
-				rc=1
-			}
+			if [[ "$stage" != remove ]]; then
+				_module_desktops_switch_dm "$new_dm" "$mode" || {
+					echo "Error: display manager ${new_dm} not set up" >&2
+					rc=1
+				}
+			fi
+			sync
 			pkg_clean
 			unset _DESKTOPS_INSTALLED_CACHE
 			(( rc == 0 )) && echo "Switched to ${de}."
