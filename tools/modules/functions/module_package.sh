@@ -198,8 +198,15 @@ pkg_install()
 
 	# Dry-run to capture the list of new packages apt will install
 	local dry_run_output
-	dry_run_output=$(apt-get -s -y install "${dry_opts[@]}" "${pkg_names[@]}" 2>&1)
+	local dry_rc=0
+	dry_run_output=$(apt-get -s -y install "${dry_opts[@]}" "${pkg_names[@]}" 2>&1) || dry_rc=$?
 	debug_log "pkg_install: dry-run for ${#pkg_names[@]} packages"
+	# An install that records its packages needs the list: no simulation, no install.
+	if [[ -n "${PKG_INSTALL_PLAN_FILE:-}" && $dry_rc -ne 0 ]]; then
+		echo "Error: apt cannot simulate the install:" >&2
+		grep '^E:' <<< "$dry_run_output" | head -n 5 >&2
+		return 1
+	fi
 	local new_packages=()
 	local capture=false
 	while IFS= read -r line; do
@@ -227,6 +234,11 @@ pkg_install()
 	# PKG_INSTALL_PLAN_FILE: list the new packages before the install. A
 	# power loss during the install then keeps the list. A failed write
 	# keeps the old list.
+	local -A plan_before=()
+	if [[ -n "${PKG_INSTALL_PLAN_FILE:-}" && -f "$PKG_INSTALL_PLAN_FILE" ]]; then
+		local planned
+		while read -r planned; do [[ -n "$planned" ]] && plan_before[$planned]=1; done < "$PKG_INSTALL_PLAN_FILE"
+	fi
 	if [[ -n "${PKG_INSTALL_PLAN_FILE:-}" && ${#new_packages[@]} -gt 0 ]]; then
 		if ! ( [[ ! -e "$PKG_INSTALL_PLAN_FILE" ]] || cat "$PKG_INSTALL_PLAN_FILE" || exit 1; printf '%s\n' "${new_packages[@]}" ) > "${PKG_INSTALL_PLAN_FILE}.tmp" \
 			|| ! sync -f "${PKG_INSTALL_PLAN_FILE}.tmp" || ! mv "${PKG_INSTALL_PLAN_FILE}.tmp" "$PKG_INSTALL_PLAN_FILE"; then
@@ -257,8 +269,9 @@ pkg_install()
 		local -A touched=()
 		local p untouched=()
 		while read -r p; do [[ -n "$p" ]] && touched[$p]=1; done < <(awk '$1 != "not-installed" && $1 != "config-files" && $2 != "" { print $2 }' <<< "$status_out")
+		# The records from before this install stay.
 		for p in "${new_packages[@]}"; do
-			[[ -n "${touched[$p]:-}" ]] || untouched+=("$p")
+			[[ -n "${touched[$p]:-}" || -n "${plan_before[$p]:-}" ]] || untouched+=("$p")
 		done
 		if [[ ${#untouched[@]} -gt 0 ]]; then
 			printf '%s\n' "${untouched[@]}" | awk 'NR == FNR { drop[$1] = 1; next } !($1 in drop)' - "$PKG_INSTALL_PLAN_FILE" \
