@@ -2426,6 +2426,12 @@ _module_desktops_change_tier() {
 		# downgrade: packages in current but not in target,
 		# intersected with the install manifest so user-installed
 		# packages are never touched.
+		# A downgrade that a stop cut short: finish the package operation
+		# first, else its half-installed packages drop out of the lists.
+		if ! _module_desktops_dpkg_heal; then
+			echo "Error: the package system is broken; run 'apt-get --fix-broken install'" >&2
+			return 1
+		fi
 		local manifest_pkgs=()
 		if [[ -f "/etc/armbian/desktop/${de}.packages" ]]; then
 			while IFS= read -r pkg; do
@@ -2453,7 +2459,11 @@ _module_desktops_change_tier() {
 			local -a keep_pkgs=("${target_arr[@]}" language-selector-common)
 			[[ -n "$DESKTOP_DM" && "$DESKTOP_DM" != none ]] && keep_pkgs+=("$DESKTOP_DM")
 			delta=$(mktemp) || return 1
-			printf '%s\n' "${to_remove[@]}" > "$delta"
+			if ! printf '%s\n' "${to_remove[@]}" > "$delta"; then
+				rm -f "$delta"
+				echo "Error: cannot write the downgrade candidates" >&2
+				return 1
+			fi
 			if ! list=$(_module_desktops_switch_unused "$delta" "${keep_pkgs[@]}"); then
 				rm -f "$delta"
 				echo "Error: no safe package list for the downgrade" >&2
