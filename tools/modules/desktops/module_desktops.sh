@@ -1988,17 +1988,9 @@ function module_desktops() {
 					echo "Error: cannot write ${marker}" >&2
 					return 1
 				fi
-				if [[ -n "$current" && "$current" != "$tier" ]]; then
-					module_desktops set-tier de="$de" tier="$tier" || ok=0
-				fi
-				# A new desktop, or a switch cut short (an old desktop is still
-				# there): the install runs. At the installed tier, it only does
-				# the setup again.
-				if (( ok )) && [[ -z "$current" || ${#olds[@]} -gt 0 ]]; then
-					module_desktops install de="$de" tier="$tier" ${mode:+mode="$mode"} || ok=0
-				fi
 				# An install without fsync that a power loss stopped: its files
-				# can be empty. Install the packages of the desktop again.
+				# can be empty. Install the packages of the desktop again, before
+				# the install: its branding changes files of these packages.
 				if (( ok && reinstall )) && [[ -s "/etc/armbian/desktop/${de}.packages" ]]; then
 					local -a again=() again_names=()
 					local again_states="" again_rc=0
@@ -2016,6 +2008,15 @@ function module_desktops() {
 						APT_CONFIG="$apt_safe" DEBIAN_FRONTEND=noninteractive apt-get -y --reinstall install \
 							-o Dpkg::Options::="--force-confdef" -o Dpkg::Options::="--force-confold" "${again[@]}" || ok=0
 					fi
+				fi
+				if [[ -n "$current" && "$current" != "$tier" ]]; then
+					module_desktops set-tier de="$de" tier="$tier" || ok=0
+				fi
+				# A new desktop, or a switch cut short (an old desktop is still
+				# there): the install runs. At the installed tier, it only does
+				# the setup again.
+				if (( ok )) && [[ -z "$current" || ${#olds[@]} -gt 0 ]]; then
+					module_desktops install de="$de" tier="$tier" ${mode:+mode="$mode"} || ok=0
 				fi
 				# A failed sync keeps the marker: the retry installs again.
 				if (( ok )) && { ! sync || ! rm -f "$marker"; }; then
