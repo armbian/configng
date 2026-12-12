@@ -2529,9 +2529,15 @@ _module_desktops_change_tier() {
 			rm -f "$delta"
 			# A downgrade that a stop cut short leaves packages with their
 			# configuration files only: the purge below finishes them.
+			# dpkg-query exits 1 for unknown packages. A higher status stops the downgrade.
+			local cf_states="" cf_rc=0
 			# shellcheck disable=SC2016 # a dpkg-query format
-			mapfile -t conffiles_left < <(dpkg-query -W -f='${db:Status-Status} ${Package}\n' "${to_remove[@]}" 2> /dev/null \
-				| awk '$1 == "config-files" { print $2 }')
+			cf_states=$(dpkg-query -W -f='${db:Status-Status} ${Package}\n' "${to_remove[@]}" 2> /dev/null) || cf_rc=$?
+			if (( cf_rc > 1 )); then
+				echo "Error: cannot read the package states of ${de}" >&2
+				return 1
+			fi
+			mapfile -t conffiles_left < <(awk '$1 == "config-files" { print $2 }' <<< "$cf_states")
 			mapfile -t to_remove < <(awk 'NF' <<< "$list")
 		fi
 	fi
