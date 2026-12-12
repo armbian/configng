@@ -645,10 +645,12 @@ function _module_desktops_dpkg_heal() {
 			pH*) DEBIAN_FRONTEND=noninteractive dpkg --purge --force-remove-reinstreq "$pkg" ;;
 		esac
 	done < <(dpkg-query -W -f='${db:Status-Abbrev} ${binary:Package}\n' 2> /dev/null | awk '$1 ~ /^[rp]H/')
-	# The other remove or purge selections of a killed apt: the caller
-	# decides again.
+	# The other remove or purge selections of a killed apt, for the packages
+	# of a desktop: the caller decides again. Other selections stay.
 	dpkg-query -W -f='${db:Status-Abbrev} ${binary:Package}\n' 2> /dev/null \
-		| awk '$1 ~ /^[rp]i/ { print $2, "install" }' | dpkg --set-selections 2> /dev/null || true
+		| awk 'FILENAME != "-" { sub(/:.*/, ""); own[$1] = 1; next }
+			$1 ~ /^[rp]i/ { p = $2; sub(/:.*/, "", p); if (p in own) print $2, "install" }' /etc/armbian/desktop/*.packages - 2> /dev/null \
+		| dpkg --set-selections 2> /dev/null || true
 	if [[ -n "$(ls -A /var/lib/dpkg/updates/ 2> /dev/null)" ]] || dpkg --audit 2> /dev/null | grep -q .; then
 		echo "Finishing an interrupted package operation"
 		DEBIAN_FRONTEND=noninteractive dpkg --force-confdef --force-confold --configure -a || true
@@ -969,6 +971,11 @@ function _module_desktops_switch_dm() {
 	fi
 	_desktop_in_container && return 0
 	systemctl enable --force "${unit}.service" 2> /dev/null || return 1
+	# A greeter without an Install alias (cosmic-greeter): enable makes no link.
+	if [[ "$(readlink -f /etc/systemd/system/display-manager.service)" != */"${unit}.service" ]]; then
+		ln -sf "/usr/lib/systemd/system/${unit}.service" /etc/systemd/system/display-manager.service || return 1
+		systemctl daemon-reload 2> /dev/null || true
+	fi
 	# The boot target changes only after the display manager starts.
 	systemctl restart display-manager 2> /dev/null || return 1
 	systemctl set-default graphical.target 2> /dev/null || true
@@ -1855,6 +1862,10 @@ function module_desktops() {
 					return 1
 				;;
 			esac
+			if [[ ! -f "${desktops_dir}/yaml/${de}.yaml" ]]; then
+				echo "Error: unknown desktop '${de}'" >&2
+				return 1
+			fi
 			case "$stage" in
 				""|download|install|remove) ;;
 				*)
@@ -2049,7 +2060,7 @@ function module_desktops() {
 				# shellcheck disable=SC2016 # a dpkg-query format
 				mapfile -t conffiles < <(awk 'NF { sub(/:.*/, ""); print }' "/etc/armbian/desktop/${old}.packages" \
 					| xargs -r dpkg-query -W -f='${db:Status-Status} ${Package}\n' 2> /dev/null \
-					| awk 'NR == FNR { sub(/:.*/, ""); own[$1] = 1; next } $1 == "config-files" && !($2 in own) { print $2 }' \
+					| awk 'FILENAME == ARGV[1] { sub(/:.*/, ""); own[$1] = 1; next } $1 == "config-files" && !($2 in own) { print $2 }' \
 						"$owned_file" -)
 				[[ ${#conffiles[@]} -gt 0 ]] && mapfile -t conffiles < <(_module_desktops_without_network "${conffiles[@]}")
 				if [[ ${#conffiles[@]} -gt 0 && -n "${conffiles[0]}" ]] && ! dpkg --purge "${conffiles[@]}" > /dev/null; then
@@ -2061,12 +2072,20 @@ function module_desktops() {
 				# desktop now, as after a fresh install: its remove or
 				# downgrade takes them. The old records go only after the new
 				# manifest is on disk.
-				local target="/etc/armbian/desktop/${de}.packages" owned=""
+				local target="/etc/armbian/desktop/${de}.packages" owned="" old_states="" kept_rc=0
+				# dpkg-query exits 1 for the purged packages. A higher status: the
+				# old records stay for a retry.
+				local -a old_names=()
+				mapfile -t old_names < <(awk 'NF { sub(/:.*/, ""); print }' "/etc/armbian/desktop/${old}.packages")
 				# shellcheck disable=SC2016 # a dpkg-query format
+				[[ ${#old_names[@]} -eq 0 ]] || old_states=$(dpkg-query -W -f='${db:Status-Status} ${Package}\n' "${old_names[@]}" 2> /dev/null) || kept_rc=$?
+				if (( kept_rc > 1 )); then
+					echo "Error: cannot read the package states of ${old}" >&2
+					rc=1
+					continue
+				fi
 				if { [[ -e "$target" ]] && ! owned=$(cat "$target"); } \
-					|| ! { printf '%s\n' "$owned"; awk 'NF { sub(/:.*/, ""); print }' "/etc/armbian/desktop/${old}.packages" \
-						| xargs -r dpkg-query -W -f='${db:Status-Status} ${Package}\n' 2> /dev/null \
-						| awk '$1 == "installed" { print $2 }'; } | awk 'NF && !seen[$0]++' > "${target}.tmp" \
+					|| ! { printf '%s\n' "$owned"; awk '$1 == "installed" { print $2 }' <<< "$old_states"; } | awk 'NF && !seen[$0]++' > "${target}.tmp" \
 					|| ! sync -f "${target}.tmp" || ! mv "${target}.tmp" "$target"; then
 					rm -f "${target}.tmp"
 					echo "Error: cannot write ${target}" >&2
@@ -2464,7 +2483,7 @@ _module_desktops_change_tier() {
 			_desktop_hide_apps
 		fi
 		# The Rockchip multimedia setup of an install at this tier.
-		tier="$target" _module_desktops_rockchip_multimedia
+		PKG_INSTALL_PLAN_FILE="/etc/armbian/desktop/${de}.packages" tier="$target" _module_desktops_rockchip_multimedia
 	else
 		if [[ ${#to_remove[@]} -eq 0 ]]; then
 			echo "${de}: nothing to remove for downgrade ${current} -> ${target}"

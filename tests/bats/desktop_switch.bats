@@ -8,6 +8,7 @@
 setup() {
 	declare -gA module_options
 	source "${BATS_TEST_DIRNAME}/../../tools/modules/desktops/module_desktops.sh"
+	desktops_dir="${BATS_TEST_DIRNAME}/../../tools/modules/desktops"
 	INSTALLED="$BATS_TEST_TMPDIR/installed"
 	MANUAL="$BATS_TEST_TMPDIR/manual"
 	DEPS="$BATS_TEST_TMPDIR/deps"
@@ -351,5 +352,13 @@ gnome_then_xfce() {
 	run module_desktops switch de=xfce tier=mid stage=typo
 	[ "$status" -eq 1 ]
 	[[ "$output" == *"invalid stage"* ]]
+	[[ "$output" != *healed* ]]
+}
+
+@test "switch: an unknown desktop stops before the package repair" {
+	_module_desktops_dpkg_heal() { echo healed; }
+	run module_desktops switch de=not-a-desktop tier=mid
+	[ "$status" -eq 1 ]
+	[[ "$output" == *"unknown desktop"* ]]
 	[[ "$output" != *healed* ]]
 }
