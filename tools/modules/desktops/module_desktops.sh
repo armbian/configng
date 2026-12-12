@@ -1559,8 +1559,9 @@ _module_desktops_translation_packages() {
 	local lang="$1" ll=${1%%_*} region=${1#*_} pkgs=() want=() p v
 	region=${region,,}
 	# Ubuntu: check-language-support lists the language packs, fonts and help.
+	# The caller reads stdout as the package list: apt output goes to stderr.
 	if grep -qs '^ID=ubuntu' /etc/os-release; then
-		command -v check-language-support > /dev/null || pkg_install language-selector-common || true
+		command -v check-language-support > /dev/null || pkg_install language-selector-common >&2 || true
 		command -v check-language-support > /dev/null &&
 			read -r -a pkgs <<< "$(check-language-support -l "$ll" 2> /dev/null)"
 	fi
