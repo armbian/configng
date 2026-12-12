@@ -755,8 +755,15 @@ function _module_desktops_switch_unused() {
 	shift
 	local -a cand=() keep=() purged=() collateral=()
 	local -A in_list=()
-	local pkg round size
-	mapfile -t cand < <(awk 'NF { sub(/:.*/, ""); print }' "$manifest" 2> /dev/null)
+	local pkg round size raw
+	# No manifest: nothing to remove. A manifest that cannot be read is
+	# not an empty one.
+	[[ -e "$manifest" ]] || return 0
+	if ! raw=$(cat "$manifest"); then
+		echo "Error: cannot read ${manifest}" >&2
+		return 1
+	fi
+	mapfile -t cand < <(awk 'NF { sub(/:.*/, ""); print }' <<< "$raw")
 	mapfile -t cand < <(_module_desktops_without_network "${cand[@]}")
 	# dpkg-query without names lists all packages.
 	[[ ${#cand[@]} -gt 0 ]] || return 0
@@ -1114,7 +1121,7 @@ function module_desktops() {
 				desktop_packages+=("$pkg")
 			done
 			if ! pkg_install --allow-downgrades -o Dpkg::Options::="--force-confdef" -o Dpkg::Options::="--force-confold" "${apt_extra[@]}" "${desktop_packages[@]}"; then
-				echo "Error: ${de} package install failed; aborting before any system state is changed" >&2
+				echo "Error: ${de} package install failed; the desktop setup stops" >&2
 				return 1
 			fi
 			# apt gets AppStream metadata only when the appstream package is installed.
@@ -1186,6 +1193,10 @@ function module_desktops() {
 					return 1
 				fi
 				debug_log "module_desktops install: wrote ${#ACTUALLY_INSTALLED[@]} packages to /etc/armbian/desktop/${de}.packages"
+			elif [[ ! -f "/etc/armbian/desktop/${de}.packages" ]] && ! : > "/etc/armbian/desktop/${de}.packages"; then
+				# The install added no package: an empty manifest says so.
+				echo "Error: cannot write /etc/armbian/desktop/${de}.packages" >&2
+				return 1
 			fi
 			# The package leaves its display manager disabled. --force takes the
 			# display-manager alias from a different display manager. A failure
@@ -1801,6 +1812,7 @@ function module_desktops() {
 			# languages go away.
 			local lang
 			lang=$(_module_desktops_system_lang)
+			DESKTOP_TRANSLATIONS_FAILED=""
 			if [[ -n "$lang" ]] && ! _module_desktops_translations_preloaded "$lang"; then
 				pkg_update || true
 				_module_desktops_install_translations
@@ -1818,6 +1830,13 @@ function module_desktops() {
 				echo "Error: specify de=name tier=minimal|mid|full" >&2
 				return 1
 			fi
+			case "$tier" in
+				minimal|mid|full) ;;
+				*)
+					echo "Error: invalid tier '${tier}', must be one of minimal|mid|full" >&2
+					return 1
+				;;
+			esac
 			# A switch that a power loss cut short runs again from here.
 			if ! _module_desktops_dpkg_heal; then
 				echo "Error: the package system is broken; run 'apt-get --fix-broken install'" >&2
@@ -1838,10 +1857,34 @@ function module_desktops() {
 				fi
 			done
 
-			if [[ -f "/etc/armbian/desktop/${de}.tier" ]]; then
-				module_desktops set-tier de="$de" tier="$tier" || return 1
-			else
-				module_desktops install de="$de" tier="$tier" ${mode:+mode="$mode"} || return 1
+			# The install removes the excluded packages of the new desktop
+			# (xdg-desktop-portal-gnome for hyprland). dpkg has no rollback:
+			# a failed install puts them back for the old desktop.
+			module_desktop_yamlparse "$de" "$(dpkg --print-architecture)" "$DISTROID" "$tier" || return 1
+			local -a excluded=()
+			if [[ -n "$DESKTOP_PACKAGES_EXCLUDE" ]]; then
+				# shellcheck disable=SC2086,SC2016 # a word list; a dpkg-query format
+				mapfile -t excluded < <(dpkg-query -W -f='${db:Status-Status} ${Package}\n' $DESKTOP_PACKAGES_EXCLUDE 2> /dev/null \
+					| awk '$1 == "installed" { print $2 }')
+			fi
+			local current="" ok=1
+			[[ -f "/etc/armbian/desktop/${de}.tier" ]] && current=$(< "/etc/armbian/desktop/${de}.tier")
+			if [[ -n "$current" && "$current" != "$tier" ]]; then
+				module_desktops set-tier de="$de" tier="$tier" || ok=0
+			fi
+			# A new desktop, or a switch cut short (an old desktop is still
+			# there): the install runs. At the installed tier, it only does
+			# the setup again.
+			if (( ok )) && [[ -z "$current" || ${#olds[@]} -gt 0 ]]; then
+				module_desktops install de="$de" tier="$tier" ${mode:+mode="$mode"} || ok=0
+			fi
+			if (( ! ok )); then
+				if [[ ${#excluded[@]} -gt 0 ]]; then
+					echo "Installing again for the old desktop: ${excluded[*]}"
+					pkg_install --no-install-recommends -o Dpkg::Options::="--force-confdef" -o Dpkg::Options::="--force-confold" "${excluded[@]}" \
+						|| echo "Warning: ${excluded[*]} not installed" >&2
+				fi
+				return 1
 			fi
 
 			# The packages of the new desktop. Read after the install:
@@ -1903,23 +1946,49 @@ function module_desktops() {
 					rc=1
 					continue
 				fi
+				# A purge that a power loss cut short leaves packages with their
+				# configuration files only. Purge them too.
+				local -a conffiles=()
+				# shellcheck disable=SC2016 # a dpkg-query format
+				mapfile -t conffiles < <(awk 'NF { sub(/:.*/, ""); print }' "/etc/armbian/desktop/${old}.packages" \
+					| xargs -r dpkg-query -W -f='${db:Status-Status} ${Package}\n' 2> /dev/null \
+					| awk '$1 == "config-files" { print $2 }')
+				[[ ${#conffiles[@]} -gt 0 ]] && mapfile -t conffiles < <(_module_desktops_without_network "${conffiles[@]}")
+				if [[ ${#conffiles[@]} -gt 0 && -n "${conffiles[0]}" ]] && ! dpkg --purge "${conffiles[@]}" > /dev/null; then
+					echo "Error: cannot purge the configuration files of ${conffiles[*]}" >&2
+					rc=1
+					continue
+				fi
 				# The packages of the old desktop that stay belong to the new
 				# desktop now, as after a fresh install: its remove or
-				# downgrade takes them.
+				# downgrade takes them. The old records go only after the new
+				# manifest is on disk.
+				local target="/etc/armbian/desktop/${de}.packages" owned=""
 				# shellcheck disable=SC2016 # a dpkg-query format
-				awk 'NF { sub(/:.*/, ""); print }' "/etc/armbian/desktop/${old}.packages" \
-					| xargs -r dpkg-query -W -f='${db:Status-Status} ${Package}\n' 2> /dev/null \
-					| awk '$1 == "installed" { print $2 }' >> "/etc/armbian/desktop/${de}.packages"
-				awk '!seen[$0]++' "/etc/armbian/desktop/${de}.packages" > "/etc/armbian/desktop/${de}.packages.tmp" \
-					&& mv "/etc/armbian/desktop/${de}.packages.tmp" "/etc/armbian/desktop/${de}.packages"
-				rm -f "/etc/armbian/desktop/${old}.packages" "/etc/armbian/desktop/${old}.tier"
+				if { [[ -e "$target" ]] && ! owned=$(cat "$target"); } \
+					|| ! { printf '%s\n' "$owned"; awk 'NF { sub(/:.*/, ""); print }' "/etc/armbian/desktop/${old}.packages" \
+						| xargs -r dpkg-query -W -f='${db:Status-Status} ${Package}\n' 2> /dev/null \
+						| awk '$1 == "installed" { print $2 }'; } | awk 'NF && !seen[$0]++' > "${target}.tmp" \
+					|| ! sync -f "${target}.tmp" || ! mv "${target}.tmp" "$target"; then
+					rm -f "${target}.tmp"
+					echo "Error: cannot write ${target}" >&2
+					rc=1
+					continue
+				fi
+				if ! rm -f "/etc/armbian/desktop/${old}.packages" "/etc/armbian/desktop/${old}.tier"; then
+					echo "Error: cannot remove the records of ${old}" >&2
+					rc=1
+					continue
+				fi
 				[[ "$old" =~ ^[a-zA-Z0-9._-]+$ ]] && rm -f "/etc/apt/preferences.d/${old}"
 			done
 
 			# The Rockchip multimedia files of the old desktop, when the new
 			# desktop does not use them. remove deletes them too.
-			if (( rc == 0 )) && ! _module_desktops_uses_rockchip_multimedia "$de" "$tier"; then
-				rm -f /etc/apt/preferences.d/amazingfated-rk3588-rockchip-multimedia-pin /etc/chromium.d/armbian-rk3588-multimedia
+			if (( rc == 0 )) && ! _module_desktops_uses_rockchip_multimedia "$de" "$tier" \
+				&& ! rm -f /etc/apt/preferences.d/amazingfated-rk3588-rockchip-multimedia-pin /etc/chromium.d/armbian-rk3588-multimedia; then
+				echo "Error: cannot remove the Rockchip multimedia files" >&2
+				rc=1
 			fi
 			_module_desktops_switch_dm "$new_dm" "$mode" || {
 				echo "Error: display manager ${new_dm} not set up" >&2
@@ -2004,6 +2073,7 @@ _module_desktops_translated_programs() {
 
 # Install the translations of the system language. DESKTOP_TRANSLATIONS_WANTED:
 # the packages of the system language, for the purge that follows.
+# DESKTOP_TRANSLATIONS_FAILED=yes: the install failed, the purge keeps a retry mark.
 _module_desktops_install_translations() {
 	local lang want=()
 	DESKTOP_TRANSLATIONS_WANTED=""
@@ -2013,8 +2083,10 @@ _module_desktops_install_translations() {
 	DESKTOP_TRANSLATIONS_WANTED="${want[*]}"
 	((${#want[@]})) || return 0
 	echo "Installing translations for ${lang}: ${want[*]}"
-	pkg_install -o Dpkg::Options::="--force-confdef" -o Dpkg::Options::="--force-confold" "${want[@]}" ||
+	if ! pkg_install -o Dpkg::Options::="--force-confdef" -o Dpkg::Options::="--force-confold" "${want[@]}"; then
 		echo "Warning: translations for ${lang} not installed" >&2
+		DESKTOP_TRANSLATIONS_FAILED=yes
+	fi
 	return 0
 }
 
@@ -2023,7 +2095,7 @@ _module_desktops_install_translations() {
 # the programs with translations at this time.
 _module_desktops_preload_translations() {
 	local lang p line
-	local -a want new retry=()
+	local -a want new
 	local -A seen
 	local opts=(-o Dpkg::Options::="--force-confdef" -o Dpkg::Options::="--force-confold")
 	mkdir -p "$(dirname "$DESKTOP_TRANSLATIONS_LIST")"
@@ -2043,7 +2115,6 @@ _module_desktops_preload_translations() {
 		for p in "${new[@]}"; do
 			pkg_install "${opts[@]}" "$p" && continue
 			echo "Warning: translation package $p not preloaded" >&2
-			[[ " ${retry[*]} " == *" $lang "* ]] || retry+=("$lang")
 		done
 	done
 	# Only the packages that are installed now. Keep the entries of an
@@ -2051,8 +2122,14 @@ _module_desktops_preload_translations() {
 	# the missing packages.
 	{
 		echo "@programs $(_module_desktops_translated_programs)"
-		# A language with a failed package: the first login installs it.
-		for lang in "${retry[@]}"; do echo "@retry $lang"; done
+		# A language with a missing package: the first login installs it.
+		# The marks of the languages outside this preload stay.
+		{
+			while read -r lang p; do
+				pkg_installed "$p" || echo "@retry $lang"
+			done < "$DESKTOP_TRANSLATIONS_LIST.tmp"
+			awk -v sel=" ${DESKTOP_TRANSLATIONS_PRELOAD} " '$1 == "@retry" && !index(sel, " " $2 " ")' "$DESKTOP_TRANSLATIONS_LIST" 2> /dev/null
+		} | awk '!seen[$0]++'
 		{
 			cat "$DESKTOP_TRANSLATIONS_LIST.tmp"
 			grep -v '^@' "$DESKTOP_TRANSLATIONS_LIST" 2> /dev/null
@@ -2101,8 +2178,10 @@ _module_desktops_purge_translations() {
 		echo "Removing the translations of other languages: ${purge[*]}"
 		pkg_remove "${purge[@]}" || { echo "Warning: translations of other languages not removed" >&2; return 0; }
 	fi
-	# The list keeps the program line and the system language only.
-	awk -v lang="$lang" '$1 == "@programs" || $1 == lang' "$DESKTOP_TRANSLATIONS_LIST" > "$DESKTOP_TRANSLATIONS_LIST.tmp" \
+	# The list keeps the program line and the system language only. A failed
+	# install keeps a retry mark for the system language.
+	awk -v lang="$lang" -v failed="${DESKTOP_TRANSLATIONS_FAILED:-}" '$1 == "@programs" || $1 == lang
+		END { if (failed == "yes" && lang != "") print "@retry " lang }' "$DESKTOP_TRANSLATIONS_LIST" > "$DESKTOP_TRANSLATIONS_LIST.tmp" \
 		&& mv "$DESKTOP_TRANSLATIONS_LIST.tmp" "$DESKTOP_TRANSLATIONS_LIST"
 	return 0
 }
@@ -2280,6 +2359,8 @@ _module_desktops_change_tier() {
 			# Hide the listed entries that the new packages brought.
 			_desktop_hide_apps
 		fi
+		# The Rockchip multimedia setup of an install at this tier.
+		tier="$target" _module_desktops_rockchip_multimedia
 	else
 		if [[ ${#to_remove[@]} -eq 0 ]]; then
 			echo "${de}: nothing to remove for downgrade ${current} -> ${target}"
@@ -2299,10 +2380,11 @@ _module_desktops_change_tier() {
 						kept+=("$pkg")
 					fi
 				done < "/etc/armbian/desktop/${de}.packages"
+				# An empty manifest stays: the desktop owns no package.
 				if [[ ${#kept[@]} -gt 0 ]]; then
 					printf '%s\n' "${kept[@]}" > "/etc/armbian/desktop/${de}.packages"
 				else
-					rm -f "/etc/armbian/desktop/${de}.packages"
+					: > "/etc/armbian/desktop/${de}.packages"
 				fi
 			fi
 		fi

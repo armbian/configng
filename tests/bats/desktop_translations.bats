@@ -190,3 +190,50 @@ setup() {
 	run _module_desktops_translations_preloaded de_DE
 	[ "$status" -ne 0 ]
 }
+
+@test "preload: a shared package that fails marks each language that needs it" {
+	DESKTOP_TRANSLATIONS_PRELOAD="pt_PT pt_BR"
+	_module_desktops_translation_packages() {
+		case "$1" in
+			pt_PT) echo "libreoffice-l10n-pt hunspell-pt-pt" ;;
+			pt_BR) echo "libreoffice-l10n-pt hunspell-pt-br" ;;
+		esac
+	}
+	pkg_install() {
+		local a
+		for a in "$@"; do [[ "$a" == libreoffice-l10n-pt ]] && return 1; done
+		for a in "$@"; do [[ "$a" == -* || "$a" == Dpkg::* ]] || echo "$a" >>"$INSTALLED"; done
+	}
+	_module_desktops_preload_translations
+	grep -qx "@retry pt_PT" "$DESKTOP_TRANSLATIONS_LIST"
+	grep -qx "@retry pt_BR" "$DESKTOP_TRANSLATIONS_LIST"
+}
+
+@test "preload: a later preload of another language keeps the retry mark" {
+	_module_desktops_translation_packages() {
+		case "$1" in
+			de_DE) echo "hunspell-de-de libreoffice-l10n-de" ;;
+			fr_FR) echo "hunspell-fr" ;;
+		esac
+	}
+	pkg_install() {
+		local a
+		for a in "$@"; do [[ "$a" == libreoffice-l10n-de ]] && return 1; done
+		for a in "$@"; do [[ "$a" == -* || "$a" == Dpkg::* ]] || echo "$a" >>"$INSTALLED"; done
+	}
+	DESKTOP_TRANSLATIONS_PRELOAD="de_DE" _module_desktops_preload_translations
+	DESKTOP_TRANSLATIONS_PRELOAD="fr_FR" _module_desktops_preload_translations
+	grep -qx "@retry de_DE" "$DESKTOP_TRANSLATIONS_LIST"
+	run _module_desktops_translations_preloaded de_DE
+	[ "$status" -ne 0 ]
+}
+
+@test "purge: a failed install of the system language keeps its retry mark" {
+	_module_desktops_system_lang() { echo de_DE; }
+	printf '%s\n' "@programs" "@retry de_DE" "de_DE hunspell-de-de" "fr_FR hunspell-fr" >"$DESKTOP_TRANSLATIONS_LIST"
+	printf '%s\n' hunspell-de-de hunspell-fr >"$INSTALLED"
+	DESKTOP_TRANSLATIONS_FAILED=yes _module_desktops_purge_translations
+	grep -qx "@retry de_DE" "$DESKTOP_TRANSLATIONS_LIST"
+	DESKTOP_TRANSLATIONS_FAILED="" _module_desktops_purge_translations
+	if grep -q "^@retry" "$DESKTOP_TRANSLATIONS_LIST"; then exit 1; fi
+}

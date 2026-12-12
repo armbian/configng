@@ -127,9 +127,19 @@ gnome_then_xfce() {
 @test "unused: the purge of the result takes no other package" {
 	gnome_then_xfce
 	run _module_desktops_switch_unused "$MANIFEST" xfce4 mate-polkit lightdm
+	[ "$status" -eq 0 ]
 	mapfile -t list <<< "$output"
 	apt-get -y purge "${list[@]}"
+	grep -qx gdm3 "$PURGED"
 	for p in base xfce4 mate-polkit lightdm gtk polkit; do grep -qx "$p" "$INSTALLED"; done
+}
+
+@test "unused: a manifest that cannot be read is an error" {
+	gnome_then_xfce
+	mkdir "$BATS_TEST_TMPDIR/dir.packages"
+	run _module_desktops_switch_unused "$BATS_TEST_TMPDIR/dir.packages" xfce4
+	[ "$status" -eq 1 ]
+	[[ "$output" == *"cannot read"* ]]
 }
 
 @test "unused: a package of the manifest that is not installed is skipped" {
@@ -268,9 +278,19 @@ gnome_then_xfce() {
 }
 
 @test "purge: no packages, no apt run" {
+	apt-get() { echo "$*" >>"$BATS_TEST_TMPDIR/apt.log"; }
 	run _module_desktops_purge
 	[ "$status" -eq 0 ]
+	[ ! -e "$BATS_TEST_TMPDIR/apt.log" ]
 	[ ! -s "$PURGED" ]
+}
+
+@test "switch: an invalid tier stops before the package repair" {
+	_module_desktops_dpkg_heal() { echo healed; }
+	run module_desktops switch de=xfce tier=typo
+	[ "$status" -eq 1 ]
+	[[ "$output" == *"invalid tier"* ]]
+	[[ "$output" != *healed* ]]
 }
 
 @test "switch: the command needs de= and tier=" {
