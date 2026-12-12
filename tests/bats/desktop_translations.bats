@@ -86,13 +86,33 @@ setup() {
 	printf '%s\n' "@programs" "fr_FR language-pack-fr" "fr_FR gone-pkg" >"$DESKTOP_TRANSLATIONS_LIST"
 	echo language-pack-fr >"$INSTALLED"
 	DESKTOP_TRANSLATIONS_PRELOAD="de_DE fr_FR"
-	_module_desktops_translation_packages() { [[ "$1" == de_DE ]] && echo "language-pack-de"; }
+	_module_desktops_translation_packages() { [[ "$1" == de_DE ]] && echo "language-pack-de"; return 0; }
 	run _module_desktops_preload_translations
 	[ "$status" -eq 0 ]
 	grep -qx "de_DE language-pack-de" "$DESKTOP_TRANSLATIONS_LIST"
 	grep -qx "fr_FR language-pack-fr" "$DESKTOP_TRANSLATIONS_LIST"
 	! grep -q gone-pkg "$DESKTOP_TRANSLATIONS_LIST"
 	[ "$(grep -c '^@programs' "$DESKTOP_TRANSLATIONS_LIST")" -eq 1 ]
+}
+
+@test "preload: a failed discovery marks the language for a retry" {
+	DESKTOP_TRANSLATIONS_PRELOAD="de_DE fr_FR"
+	_module_desktops_translation_packages() { [[ "$1" == de_DE ]] && { echo "hunspell-de-de"; return 0; }; return 1; }
+	run _module_desktops_preload_translations
+	[ "$status" -eq 0 ]
+	grep -qx "@retry fr_FR" "$DESKTOP_TRANSLATIONS_LIST"
+	! grep -qx "@retry de_DE" "$DESKTOP_TRANSLATIONS_LIST"
+}
+
+@test "install: a failed discovery keeps the retry mark" {
+	DESKTOP_LOCALE=fr_FR.UTF-8
+	printf '%s\n' "@programs" "de_DE hunspell-de-de" >"$DESKTOP_TRANSLATIONS_LIST"
+	_module_desktops_translation_packages() { echo "hunspell-fr"; return 1; }
+	DESKTOP_TRANSLATIONS_FAILED=""
+	_module_desktops_install_translations
+	[ "$DESKTOP_TRANSLATIONS_FAILED" = yes ]
+	_module_desktops_purge_translations
+	grep -qx "@retry fr_FR" "$DESKTOP_TRANSLATIONS_LIST"
 }
 
 @test "preload: installs the packages of each language once and lists them" {

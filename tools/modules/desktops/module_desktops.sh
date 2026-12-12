@@ -655,8 +655,10 @@ function _module_desktops_dpkg_heal() {
 		echo "Finishing an interrupted package operation"
 		DEBIAN_FRONTEND=noninteractive dpkg --force-confdef --force-confold --configure -a || true
 	fi
-	apt-get check > /dev/null 2>&1 && return 0
-	DEBIAN_FRONTEND=noninteractive apt-get -y -o Dpkg::Options::="--force-confdef" -o Dpkg::Options::="--force-confold" --fix-broken install
+	# Done: apt sees no broken dependency and dpkg has no pending work.
+	apt-get check > /dev/null 2>&1 && [[ -z "$(dpkg --audit 2> /dev/null)" ]] && return 0
+	DEBIAN_FRONTEND=noninteractive apt-get -y -o Dpkg::Options::="--force-confdef" -o Dpkg::Options::="--force-confold" --fix-broken install || return 1
+	apt-get check > /dev/null 2>&1 && [[ -z "$(dpkg --audit 2> /dev/null)" ]]
 }
 
 #
@@ -1900,7 +1902,7 @@ function module_desktops() {
 			trap "rm -f '$apt_config' '$apt_safe'; (( $man_was )) && touch '$man_auto'" RETURN
 			# A switch that a power loss cut short runs again from here. The
 			# download stage changes no package.
-			if [[ "$stage" != download ]] && ! _module_desktops_dpkg_heal; then
+			if [[ "$stage" != download ]] && ! APT_CONFIG="$apt_safe" _module_desktops_dpkg_heal; then
 				echo "Error: the package system is broken; run 'apt-get --fix-broken install'" >&2
 				return 1
 			fi
@@ -1965,11 +1967,20 @@ function module_desktops() {
 			local DESKTOP_TRANSLATIONS_PRELOAD
 			DESKTOP_TRANSLATIONS_PRELOAD=$(_module_desktops_system_lang)
 			local current="" ok=1 marker=/etc/armbian/desktop/.switch-install reinstall=0
-			[[ -f "$marker" ]] && reinstall=1
+			if [[ -f "$marker" ]]; then
+				reinstall=1
+				# The install of another desktop stopped: it needs its retry first.
+				local marker_de
+				marker_de=$(< "$marker")
+				if [[ -n "$marker_de" && "$marker_de" != "$de" ]]; then
+					echo "Error: an install of ${marker_de} stopped: switch to ${marker_de} first" >&2
+					return 1
+				fi
+			fi
 			[[ -f "/etc/armbian/desktop/${de}.tier" ]] && current=$(< "/etc/armbian/desktop/${de}.tier")
 			if [[ "$stage" != remove ]]; then
 				# No install without fsync before the marker is on disk.
-				if ! { mkdir -p /etc/armbian/desktop && touch "$marker" && sync -f "$marker"; }; then
+				if ! { mkdir -p /etc/armbian/desktop && echo "$de" > "$marker" && sync -f "$marker"; }; then
 					echo "Error: cannot write ${marker}" >&2
 					return 1
 				fi
@@ -1985,10 +1996,17 @@ function module_desktops() {
 				# An install without fsync that a power loss stopped: its files
 				# can be empty. Install the packages of the desktop again.
 				if (( ok && reinstall )) && [[ -s "/etc/armbian/desktop/${de}.packages" ]]; then
-					local -a again=()
+					local -a again=() again_names=()
+					local again_states="" again_rc=0
+					mapfile -t again_names < <(awk 'NF { sub(/:.*/, ""); print }' "/etc/armbian/desktop/${de}.packages")
+					# dpkg-query exits 1 for unknown packages. A higher status keeps the marker.
 					# shellcheck disable=SC2016 # a dpkg-query format
-					mapfile -t again < <(awk 'NF { sub(/:.*/, ""); print }' "/etc/armbian/desktop/${de}.packages" \
-						| xargs -r dpkg-query -W -f='${db:Status-Status} ${Package}\n' 2> /dev/null | awk '$1 == "installed" { print $2 }')
+					again_states=$(dpkg-query -W -f='${db:Status-Status} ${Package}\n' "${again_names[@]}" 2> /dev/null) || again_rc=$?
+					if (( again_rc > 1 )); then
+						echo "Error: cannot read the package states of ${de}" >&2
+						return 1
+					fi
+					mapfile -t again < <(awk '$1 == "installed" { print $2 }' <<< "$again_states")
 					if [[ ${#again[@]} -gt 0 ]]; then
 						echo "Installing again after a stop: ${#again[@]} packages"
 						APT_CONFIG="$apt_safe" DEBIAN_FRONTEND=noninteractive apt-get -y --reinstall install \
@@ -2179,9 +2197,10 @@ _module_desktops_system_lang() {
 }
 
 # The translation packages of <lang> (sl_SI) that the repositories have, for the
-# installed programs. Needs the package lists.
+# installed programs. Needs the package lists. Returns 1 when the language
+# packs cannot be listed: the list is then not complete.
 _module_desktops_translation_packages() {
-	local lang="$1" ll=${1%%_*} region=${1#*_} pkgs=() want=() p v
+	local lang="$1" ll=${1%%_*} region=${1#*_} pkgs=() want=() p v found=0
 	region=${region,,}
 	# Ubuntu: check-language-support lists the language packs, fonts and help.
 	# The caller reads stdout as the package list: apt output goes to stderr.
@@ -2189,8 +2208,12 @@ _module_desktops_translation_packages() {
 		command -v check-language-support > /dev/null || pkg_install language-selector-common >&2 || true
 		# The full locale: a language alone needs /usr/share/i18n/SUPPORTED
 		# (package locales, missing on a fresh image), and zh gives zh-hant.
-		command -v check-language-support > /dev/null &&
-			read -r -a pkgs <<< "$(check-language-support -l "$lang" 2> /dev/null)"
+		local cls
+		if command -v check-language-support > /dev/null && cls=$(check-language-support -l "$lang" 2> /dev/null); then
+			read -r -a pkgs <<< "$cls"
+		else
+			found=1
+		fi
 	fi
 	# Programs with separate translations. Debian names them *-l10n-*, Ubuntu *-locale-*.
 	for p in libreoffice-core:libreoffice-l10n thunderbird:thunderbird-l10n thunderbird:thunderbird-locale \
@@ -2208,6 +2231,7 @@ _module_desktops_translation_packages() {
 		[[ -n $v && $v != "(none)" && $v != *snap* && " ${want[*]} " != *" $p "* ]] && want+=("$p")
 	done
 	echo "${want[*]}"
+	return $found
 }
 
 # The programs that have separate translations. The preload list records the
@@ -2230,7 +2254,10 @@ _module_desktops_install_translations() {
 	DESKTOP_TRANSLATIONS_WANTED=""
 	lang=$(_module_desktops_system_lang)
 	[[ -n "$lang" ]] || return 0
-	read -r -a want <<< "$(_module_desktops_translation_packages "$lang")"
+	local list
+	# A failed discovery keeps the retry mark: the list can miss packages.
+	list=$(_module_desktops_translation_packages "$lang") || DESKTOP_TRANSLATIONS_FAILED=yes
+	read -r -a want <<< "$list"
 	DESKTOP_TRANSLATIONS_WANTED="${want[*]}"
 	((${#want[@]})) || return 0
 	echo "Installing translations for ${lang}: ${want[*]}"
@@ -2253,8 +2280,12 @@ _module_desktops_preload_translations() {
 	echo "Preloading translations: ${DESKTOP_TRANSLATIONS_PRELOAD}"
 	# One apt run per language. If it fails, install the packages one by one:
 	# a conflict or a broken package then costs that package only.
+	local list
+	local -a missed=()
 	for lang in $DESKTOP_TRANSLATIONS_PRELOAD; do
-		read -r -a want <<< "$(_module_desktops_translation_packages "$lang")"
+		# A failed discovery: the first login lists the packages again.
+		list=$(_module_desktops_translation_packages "$lang") || missed+=("$lang")
+		read -r -a want <<< "$list"
 		new=()
 		for p in "${want[@]}"; do
 			echo "$lang $p" >> "$DESKTOP_TRANSLATIONS_LIST.tmp"
@@ -2278,6 +2309,7 @@ _module_desktops_preload_translations() {
 			while read -r lang p; do
 				pkg_installed "$p" || echo "@retry $lang"
 			done < "$DESKTOP_TRANSLATIONS_LIST.tmp"
+			for lang in "${missed[@]}"; do echo "@retry $lang"; done
 			awk -v sel=" ${DESKTOP_TRANSLATIONS_PRELOAD} " '$1 == "@retry" && !index(sel, " " $2 " ")' "$DESKTOP_TRANSLATIONS_LIST" 2> /dev/null
 		} | awk '!seen[$0]++'
 		{
@@ -2561,7 +2593,7 @@ _module_desktops_change_tier() {
 			fi
 			# rewrite the manifest, removing the just-removed packages
 			if [[ -f "/etc/armbian/desktop/${de}.packages" ]]; then
-				local removed_set=" ${to_remove[*]} "
+				local removed_set=" ${to_remove[*]} ${conffiles_left[*]} "
 				local kept=()
 				while IFS= read -r pkg; do
 					[[ -z "$pkg" ]] && continue
