@@ -1947,12 +1947,16 @@ function module_desktops() {
 					continue
 				fi
 				# A purge that a power loss cut short leaves packages with their
-				# configuration files only. Purge them too.
+				# configuration files only. Purge them too, except the packages
+				# of the new desktop.
 				local -a conffiles=()
+				local owned_file="/etc/armbian/desktop/${de}.packages"
+				[[ -e "$owned_file" ]] || owned_file=/dev/null
 				# shellcheck disable=SC2016 # a dpkg-query format
 				mapfile -t conffiles < <(awk 'NF { sub(/:.*/, ""); print }' "/etc/armbian/desktop/${old}.packages" \
 					| xargs -r dpkg-query -W -f='${db:Status-Status} ${Package}\n' 2> /dev/null \
-					| awk '$1 == "config-files" { print $2 }')
+					| awk 'NR == FNR { sub(/:.*/, ""); own[$1] = 1; next } $1 == "config-files" && !($2 in own) { print $2 }' \
+						"$owned_file" -)
 				[[ ${#conffiles[@]} -gt 0 ]] && mapfile -t conffiles < <(_module_desktops_without_network "${conffiles[@]}")
 				if [[ ${#conffiles[@]} -gt 0 && -n "${conffiles[0]}" ]] && ! dpkg --purge "${conffiles[@]}" > /dev/null; then
 					echo "Error: cannot purge the configuration files of ${conffiles[*]}" >&2
