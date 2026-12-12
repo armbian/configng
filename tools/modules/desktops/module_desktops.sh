@@ -635,6 +635,21 @@ function _module_desktops_without_network() {
 # Finish a package operation that a power loss or a kill cut short: apt
 # refuses every change while dpkg is in that state.
 #
+# Finish the retirement of the desktops that a switch replaced: a stop can
+# leave their records (<de>.retired lists the desktop).
+function _module_desktops_finish_retire() {
+	local f name
+	for f in /etc/armbian/desktop/*.retired; do
+		[[ -f "$f" ]] || continue
+		name="${f##*/}"
+		name="${name%.retired}"
+		[[ "$name" =~ ^[a-zA-Z0-9._-]+$ ]] || continue
+		rm -f "/etc/armbian/desktop/${name}.tier" "/etc/armbian/desktop/${name}.packages" "/etc/apt/preferences.d/${name}" \
+			&& rm -f "$f"
+	done
+	return 0
+}
+
 function _module_desktops_dpkg_heal() {
 	local state pkg
 	# A removal that a kill cut short leaves the package half-installed
@@ -1026,6 +1041,8 @@ function module_desktops() {
 	case "$1" in
 		"${commands[0]}")
 			# install
+			# The old records of a replaced desktop go: a new install starts a new manifest.
+			_module_desktops_finish_retire
 			if [[ -z "$de" ]]; then
 				local available=$(module_desktop_yamlparse_list | cut -f1 | tr '\n' ', ' | sed 's/,$//')
 				echo "Error: specify de=name. Available: ${available}" >&2
@@ -1921,15 +1938,21 @@ function module_desktops() {
 			fi
 			# The manual page index: the next man-db run builds it, not each
 			# package trigger. The off file restores the marker after a stop.
-			local man_auto=/var/lib/man-db/auto-update man_off=/var/lib/man-db/auto-update.armbian-off
+			local man_auto="${DESKTOP_MAN_AUTO:-/var/lib/man-db/auto-update}"
+			local man_off="${man_auto}.armbian-off"
+			# On return, and on exit: armbian-config exits on INT and TERM.
+			local man_back="[[ -e '$man_off' ]] && touch '$man_auto' && rm -f '$man_off'"
 			# shellcheck disable=SC2064 # expand now
-			trap "rm -f '$apt_config' '$apt_safe'; [[ -e '$man_off' ]] && touch '$man_auto' && rm -f '$man_off'; exec ${lock_fd}>&-" RETURN
+			trap "$man_back; rm -f '$apt_config' '$apt_safe'" EXIT
+			# shellcheck disable=SC2064 # expand now
+			trap "rm -f '$apt_config' '$apt_safe'; $man_back; exec ${lock_fd}>&-; trap - EXIT" RETURN
 			# A switch that a power loss cut short runs again from here. The
 			# download stage changes no package.
 			if [[ "$stage" != download ]] && ! APT_CONFIG="$apt_safe" _module_desktops_dpkg_heal; then
 				echo "Error: the package system is broken; run 'apt-get --fix-broken install'" >&2
 				return 1
 			fi
+			[[ "$stage" == download ]] || _module_desktops_finish_retire
 			local m old rc=0
 			local -a olds=()
 			for m in /etc/armbian/desktop/*.tier; do
@@ -2164,13 +2187,19 @@ function module_desktops() {
 					rc=1
 					continue
 				fi
-				# The tier marker first: a manifest without it is no installed desktop.
-				if ! rm -f "/etc/armbian/desktop/${old}.tier" || ! rm -f "/etc/armbian/desktop/${old}.packages"; then
+				# A retirement record first: a stop leaves it, and the next switch
+				# or install removes the rest.
+				if ! { : > "/etc/armbian/desktop/${old}.retired" && sync -f "/etc/armbian/desktop/${old}.retired"; }; then
 					echo "Error: cannot remove the records of ${old}" >&2
 					rc=1
 					continue
 				fi
-				[[ "$old" =~ ^[a-zA-Z0-9._-]+$ ]] && rm -f "/etc/apt/preferences.d/${old}"
+				_module_desktops_finish_retire
+				if [[ -e "/etc/armbian/desktop/${old}.retired" ]]; then
+					echo "Error: cannot remove the records of ${old}" >&2
+					rc=1
+					continue
+				fi
 			done
 
 			# The Rockchip multimedia files of the old desktop, when the new

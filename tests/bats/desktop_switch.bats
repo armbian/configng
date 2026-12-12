@@ -361,6 +361,7 @@ gnome_then_xfce() {
 @test "switch: the download stage repairs no package and uses the desktop sources" {
 	# The switch reads the desktop records of the host first.
 	compgen -G "/etc/armbian/desktop/*.tier" > /dev/null && skip "the host has desktop records"
+	DESKTOP_MAN_AUTO="$BATS_TEST_TMPDIR/auto-update"
 	_module_desktops_dpkg_heal() { echo healed; }
 	_module_desktops_wait_dpkg() { :; }
 	module_desktop_repo() { echo "repo $1"; }
