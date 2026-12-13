@@ -2285,8 +2285,14 @@ _module_desktops_translation_packages() {
 	done
 	# Keep the names that the repositories have: some have a region. Skip the
 	# Ubuntu snap packages: they install snapd.
+	local policy
 	for p in "${pkgs[@]}"; do
-		v=$(LC_ALL=C apt-cache policy "$p" 2> /dev/null | awk '/Candidate:/ { print $2 }')
+		# A failed query is no "no candidate": the list is then not complete.
+		if ! policy=$(LC_ALL=C apt-cache policy "$p" 2> /dev/null); then
+			found=1
+			continue
+		fi
+		v=$(awk '/Candidate:/ { print $2 }' <<< "$policy")
 		[[ -n $v && $v != "(none)" && $v != *snap* && " ${want[*]} " != *" $p "* ]] && want+=("$p")
 	done
 	echo "${want[*]}"

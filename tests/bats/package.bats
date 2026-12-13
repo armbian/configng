@@ -200,3 +200,17 @@ setup() {
 	APT_CONFIG=safe PKG_INSTALL_FAST_APT_CONFIG=fast pkg_install newpkg
 	[ "$(cat "$log")" = safe ]
 }
+
+@test "pkg_install: the simulation keeps --allow-downgrades" {
+	local log="$BATS_TEST_TMPDIR/apt.log"
+	cat > "$STUB/apt-get" <<-STUBEOF
+		#!/usr/bin/env bash
+		echo "\$*" >> "$log"
+	STUBEOF
+	chmod +x "$STUB/apt-get"
+	apt_operation_progress() { :; }
+	debug_log() { :; }
+	DIALOG=read
+	pkg_install --allow-downgrades -o Dpkg::Options::="--force-confold" newpkg
+	grep -q -- "-s -y install --allow-downgrades newpkg" "$log"
+}

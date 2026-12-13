@@ -201,6 +201,19 @@ setup() {
 	[[ " $out " == *" language-pack-de "* ]]
 }
 
+@test "packages: a failed apt-cache query makes the list incomplete" {
+	grep() { [[ "$*" == *ID=ubuntu* ]] && return 0; command grep "$@"; }
+	check-language-support() { echo "language-pack-de hunspell-de-de"; }
+	apt-cache() { [[ "$*" == *hunspell-de-de* ]] && return 100; echo "  Candidate: 1.0"; }
+	run _module_desktops_translation_packages de_DE
+	[ "$status" -eq 1 ]
+	[[ " $output " == *" language-pack-de "* ]]
+	# No candidate is a valid answer.
+	apt-cache() { echo "  Candidate: (none)"; }
+	run _module_desktops_translation_packages de_DE
+	[ "$status" -eq 0 ]
+}
+
 @test "packages: check-language-support gets the full locale" {
 	grep() { [[ "$*" == *os-release* ]] && return 0; command grep "$@"; }
 	check-language-support() { echo "$2" > "$BATS_TEST_TMPDIR/cls"; }

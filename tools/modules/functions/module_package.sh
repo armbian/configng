@@ -190,7 +190,8 @@ pkg_install()
 		if $skip_next; then skip_next=false; continue; fi
 		case "$arg" in
 			-o) skip_next=true; continue ;;
-			--install-recommends|--no-install-recommends) dry_opts+=("$arg"); continue ;;
+			# Options that change the plan: the simulation needs them too.
+			--install-recommends|--no-install-recommends|--allow-downgrades|--allow-change-held-packages) dry_opts+=("$arg"); continue ;;
 			-*) continue ;;
 		esac
 		pkg_names+=("$arg")
