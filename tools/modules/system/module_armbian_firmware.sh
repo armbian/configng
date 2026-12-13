@@ -22,6 +22,7 @@
 #   unhold     - Release held packages, allowing upgrades
 #   repository - Switch between stable and rolling beta repositories
 #   help       - Display usage information
+#   list       - JSON of the installed kernel and the kernels of each branch
 #
 # Kernel Branches:
 #   legacy     - Older stable kernels (LTS 4.x/5.x)
@@ -40,7 +41,7 @@ module_options+=(
 	["module_armbian_firmware,author"]="@igorpecovnik"
 	["module_armbian_firmware,maintainer"]="@igorpecovnik"
 	["module_armbian_firmware,feature"]="module_armbian_firmware"
-	["module_armbian_firmware,example"]="select install show hold unhold repository help"
+	["module_armbian_firmware,example"]="select install show hold unhold repository help list"
 	["module_armbian_firmware,desc"]="Module for Armbian firmware manipulating"
 	["module_armbian_firmware,status"]="Active"
 	["module_armbian_firmware,doc_link"]="https://docs.armbian.com/"
@@ -49,11 +50,59 @@ module_options+=(
 	["module_armbian_firmware,max_versions"]="4"
 )
 
+# Print the kernel image package name of each branch in $1 (comma separated).
+_armbian_firmware_kernel_packages() {
+	local target
+	for target in ${1//,/ }; do
+		# Rockchip RK3588/RK35xx exception: vendor kernel uses rk35xx
+		# suffix, current/edge kernels use rockchip64. The vendor BSP
+		# family is BOARDFAMILY=rockchip-rk3588 on some boards (Rock 5B)
+		# and BOARDFAMILY=rk35xx on others (NanoPi M5), so match both.
+		if [[ "${BOARDFAMILY}" == "rockchip-rk3588" || "${BOARDFAMILY}" == "rk35xx" ]]; then
+			if [[ "${target}" == "vendor" ]]; then
+				echo "linux-image-${target}-rk35xx"
+			elif [[ "${target}" =~ ^(current|edge)$ ]]; then
+				echo "linux-image-${target}-rockchip64"
+			fi
+		else
+			# Standard naming for all other board families
+			echo "linux-image-${target}-${LINUXFAMILY}"
+		fi
+	done
+}
+
+# JSON for graphical frontends: the installed kernel, the hold state and every
+# kernel of each branch in the apt index. Versions are newest first.
+_armbian_firmware_list_json() {
+	local branches="legacy,vendor,current,edge" pkgs installed held=false
+	mapfile -t pkgs < <(_armbian_firmware_kernel_packages "$branches")
+	installed=$(dpkg-query -W -f='${db:Status-Abbrev}\t${Package}\t${Version}\t${Armbian-Kernel-Version}\n' 'linux-image-*' 2> /dev/null \
+		| awk -F '\t' '$1 ~ /^[hi]i/ {print $2 "\t" $3 "\t" $4; exit}')
+	module_armbian_firmware hold status > /dev/null 2>&1 && held=true
+	# apt-cache show also prints the installed package: sort -u removes the copy.
+	apt-cache show "${pkgs[@]}" 2> /dev/null | awk '
+		/^Package: / {p = $2} /^Version: / {v = $2} /^Armbian-Kernel-Version: / {k = $2}
+		/^$/ {if (p != "") print p "\t" v "\t" k; p = v = k = ""}
+		END {if (p != "") print p "\t" v "\t" k}' \
+		| sort -u | sort -t $'\t' -k1,1 -k2,2Vr \
+		| jq -R -s --arg installed "$installed" --arg order "$branches" --argjson held "$held" '
+			($installed | split("\t")) as $i
+			| ($order | split(",")) as $o
+			| [split("\n")[] | select(length > 0) | split("\t")
+				| {package: .[0], branch: (.[0] | split("-")[2]), version: .[1], linux: .[2],
+					installed: (.[0] == $i[0] and .[1] == $i[1])}]
+			| {installed: (if $i[0] then {package: $i[0], branch: ($i[0] | split("-")[2]), version: $i[1], linux: $i[2]} else null end),
+				held: $held,
+				branches: [group_by(.package)[] | {branch: .[0].branch, package: .[0].package,
+					versions: [.[] | {version, linux, installed}]}]
+					| sort_by(.branch as $b | $o | index($b))}'
+}
+
 function module_armbian_firmware() {
 	local title="Armbian FW"
 
 	# Convert the example string to an array of available commands
-	# Commands: select, install, show, hold, unhold, repository, help
+	# Commands: select, install, show, hold, unhold, repository, help, list
 	local commands
 	IFS=' ' read -r -a commands <<< "${module_options["module_armbian_firmware,example"]}"
 
@@ -92,27 +141,8 @@ function module_armbian_firmware() {
 				KERNEL_TEST_TARGET="legacy,vendor,current,edge"
 			fi
 
-			# Build list of kernel package names to search for in repository
-			# Special handling for Rockchip RK3588 boards which use different naming scheme
-			local kernel_test_target=$(\
-				for kernel_test_target in ${KERNEL_TEST_TARGET//,/ }
-				do
-					# Rockchip RK3588/RK35xx exception: vendor kernel uses rk35xx
-					# suffix, current/edge kernels use rockchip64. The vendor BSP
-					# family is BOARDFAMILY=rockchip-rk3588 on some boards (Rock 5B)
-					# and BOARDFAMILY=rk35xx on others (NanoPi M5), so match both.
-					if [[ "${BOARDFAMILY}" == "rockchip-rk3588" || "${BOARDFAMILY}" == "rk35xx" ]]; then
-						if [[ "${kernel_test_target}" == "vendor" ]]; then
-							echo "linux-image-${kernel_test_target}-rk35xx"
-						elif [[ "${kernel_test_target}" =~ ^(current|edge)$ ]]; then
-							echo "linux-image-${kernel_test_target}-rockchip64"
-						fi
-					else
-						# Standard naming for all other board families
-						echo "linux-image-${kernel_test_target}-${LINUXFAMILY}"
-					fi
-				done
-				)
+			# Kernel package names to search for in the repository
+			local kernel_test_target=$(_armbian_firmware_kernel_packages "${KERNEL_TEST_TARGET}")
 
 			# Get currently installed kernel version to hide it from the selection list
 			# This prevents users from "reinstalling" the same kernel they already have
@@ -648,7 +678,17 @@ function module_armbian_firmware() {
 			echo -e "  hold       - Mark $title packages as held back.       switches: [status] returns true or false"
 			echo -e "  unhold     - Unset $title packages set as held back."
 			echo -e "  repository - Selects repository and performs update.   switches: [ stable | rolling ]"
+			echo -e "  list       - JSON of the installed and available $title. switches: [ update ]"
 			echo
+		;;
+
+		# ========================================================================
+		# LIST COMMAND: JSON for graphical frontends
+		# Parameters: $2=update (refresh the package lists first)
+		# ========================================================================
+		"${commands[7]}")
+			[[ "$2" == "update" ]] && pkg_update > /dev/null 2>&1
+			_armbian_firmware_list_json
 		;;
 		*)
 			# Default to help if invalid command is provided
