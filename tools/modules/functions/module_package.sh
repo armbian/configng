@@ -249,10 +249,25 @@ pkg_install()
 		while read -r planned; do [[ -n "$planned" ]] && plan_before[$planned]=1; done < "$PKG_INSTALL_PLAN_FILE"
 	fi
 	if [[ -n "${PKG_INSTALL_PLAN_FILE:-}" && ${#new_packages[@]} -gt 0 ]]; then
-		if ! ( [[ ! -e "$PKG_INSTALL_PLAN_FILE" ]] || cat "$PKG_INSTALL_PLAN_FILE" || exit 1; printf '%s\n' "${new_packages[@]}" ) > "${PKG_INSTALL_PLAN_FILE}.tmp" \
-			|| ! sync -f "${PKG_INSTALL_PLAN_FILE}.tmp" || ! mv "${PKG_INSTALL_PLAN_FILE}.tmp" "$PKG_INSTALL_PLAN_FILE" \
-			|| ! sync -f "$(dirname "$PKG_INSTALL_PLAN_FILE")"; then
-			rm -f "${PKG_INSTALL_PLAN_FILE}.tmp"
+		local plan_dir plan_prev=""
+		plan_dir=$(dirname "$PKG_INSTALL_PLAN_FILE")
+		[[ -e "$PKG_INSTALL_PLAN_FILE" ]] && plan_prev="${PKG_INSTALL_PLAN_FILE}.prev"
+		if { [[ -z "$plan_prev" ]] || cp -p "$PKG_INSTALL_PLAN_FILE" "$plan_prev"; } \
+			&& ( [[ -z "$plan_prev" ]] || cat "$plan_prev" || exit 1; printf '%s\n' "${new_packages[@]}" ) > "${PKG_INSTALL_PLAN_FILE}.tmp" \
+			&& sync -f "${PKG_INSTALL_PLAN_FILE}.tmp" && mv "${PKG_INSTALL_PLAN_FILE}.tmp" "$PKG_INSTALL_PLAN_FILE"; then
+			if ! sync -f "$plan_dir"; then
+				# The old list again: an unsynced list authorizes no purge.
+				if [[ -n "$plan_prev" ]]; then
+					mv "$plan_prev" "$PKG_INSTALL_PLAN_FILE" || echo "Error: ${PKG_INSTALL_PLAN_FILE} is not confirmed" >&2
+				else
+					rm -f "$PKG_INSTALL_PLAN_FILE"
+				fi
+				echo "Error: cannot write ${PKG_INSTALL_PLAN_FILE}" >&2
+				return 1
+			fi
+			rm -f "$plan_prev"
+		else
+			rm -f "${PKG_INSTALL_PLAN_FILE}.tmp" "$plan_prev"
 			echo "Error: cannot write ${PKG_INSTALL_PLAN_FILE}" >&2
 			return 1
 		fi

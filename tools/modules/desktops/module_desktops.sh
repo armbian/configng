@@ -1963,7 +1963,7 @@ function module_desktops() {
 			# shellcheck disable=SC2064 # expand now
 			trap "$man_back; rm -f '$apt_config' '$apt_safe'" EXIT
 			# shellcheck disable=SC2064 # expand now
-			trap "rm -f '$apt_config' '$apt_safe'; $man_back; exec ${lock_fd}>&-; trap - EXIT" RETURN
+			trap "rm -f '$apt_config' '$apt_safe'; $man_back; exec ${lock_fd}>&-; trap - EXIT RETURN" RETURN
 			# A switch that a power loss cut short runs again from here. The
 			# download stage changes no package.
 			if [[ "$stage" != download ]] && ! APT_CONFIG="$apt_safe" _module_desktops_dpkg_heal; then
@@ -1981,8 +1981,9 @@ function module_desktops() {
 				old="${old%.tier}"
 				[[ "$old" == "$de" ]] || olds+=("$old")
 			done
+			# The download stage retires no desktop: no manifest needed.
 			for old in "${olds[@]}"; do
-				if [[ ! -f "/etc/armbian/desktop/${old}.packages" ]]; then
+				if [[ "$stage" != download && ! -f "/etc/armbian/desktop/${old}.packages" ]]; then
 					echo "Error: no install manifest for ${old}: remove it with 'module_desktops remove de=${old}'" >&2
 					return 1
 				fi
@@ -1993,7 +1994,11 @@ function module_desktops() {
 			# a failed install puts them back for the old desktop.
 			module_desktop_yamlparse "$de" "$(dpkg --print-architecture)" "$DISTROID" "$tier" || return 1
 			local -a excluded=()
-			if [[ -n "$DESKTOP_PACKAGES_EXCLUDE" ]]; then
+			# A switch that a stop cut short removed them already: its record.
+			local excl_file=/etc/armbian/desktop/.switch-excluded
+			if [[ -f /etc/armbian/desktop/.switch-install && -f "$excl_file" ]]; then
+				mapfile -t excluded < "$excl_file"
+			elif [[ -n "$DESKTOP_PACKAGES_EXCLUDE" ]]; then
 				# shellcheck disable=SC2086,SC2016 # a word list; a dpkg-query format
 				mapfile -t excluded < <(dpkg-query -W -f='${db:Status-Status} ${Package}\n' $DESKTOP_PACKAGES_EXCLUDE 2> /dev/null \
 					| awk '$1 == "installed" { print $2 }')
@@ -2054,6 +2059,11 @@ function module_desktops() {
 			[[ -f "/etc/armbian/desktop/${de}.tier" ]] && current=$(< "/etc/armbian/desktop/${de}.tier")
 			if [[ "$stage" != remove ]]; then
 				# No install without fsync before the marker is on disk.
+				# The exclusions before the first package change: a retry restores them.
+				if (( ! reinstall )) && ! { mkdir -p /etc/armbian/desktop && printf '%s\n' "${excluded[@]}" > "$excl_file" && sync -f "$excl_file"; }; then
+					echo "Error: cannot write ${excl_file}" >&2
+					return 1
+				fi
 				if ! { mkdir -p /etc/armbian/desktop && echo "$de" > "$marker" && sync -f "$marker"; }; then
 					echo "Error: cannot write ${marker}" >&2
 					return 1
@@ -2112,14 +2122,20 @@ function module_desktops() {
 					echo "Error: cannot sync the install to disk" >&2
 					return 1
 				fi
+				(( ok )) && rm -f "$excl_file"
 			fi
 			# The marker is gone: the next package writes use fsync.
 			PKG_INSTALL_FAST_APT_CONFIG=""
 			if (( ! ok )); then
 				if [[ ${#excluded[@]} -gt 0 ]]; then
 					echo "Installing again for the old desktop: ${excluded[*]}"
-					pkg_install --no-install-recommends -o Dpkg::Options::="--force-confdef" -o Dpkg::Options::="--force-confold" "${excluded[@]}" \
-						|| echo "Warning: ${excluded[*]} not installed" >&2
+					if pkg_install --no-install-recommends -o Dpkg::Options::="--force-confdef" -o Dpkg::Options::="--force-confold" "${excluded[@]}"; then
+						[[ -f "$marker" ]] || rm -f "$excl_file"
+					else
+						echo "Warning: ${excluded[*]} not installed" >&2
+					fi
+				else
+					[[ -f "$marker" ]] || rm -f "$excl_file"
 				fi
 				return 1
 			fi
@@ -2197,11 +2213,13 @@ function module_desktops() {
 				# shellcheck disable=SC2016 # a dpkg-query format
 				local -a cf_names=()
 				local cf_states="" cf_rc=0
-				if ! mapfile -t cf_names < <(awk 'NF { sub(/:.*/, ""); print }' "/etc/armbian/desktop/${old}.packages"); then
+				local cf_list
+				if ! cf_list=$(awk 'NF { sub(/:.*/, ""); print }' "/etc/armbian/desktop/${old}.packages"); then
 					echo "Error: cannot read /etc/armbian/desktop/${old}.packages" >&2
 					rc=1
 					continue
 				fi
+				mapfile -t cf_names < <(awk 'NF' <<< "$cf_list")
 				# dpkg-query exits 1 for the purged packages. A higher status: the
 				# old records stay for a retry.
 				[[ ${#cf_names[@]} -eq 0 ]] || cf_states=$(dpkg-query -W -f='${db:Status-Status} ${Package}\n' "${cf_names[@]}" 2> /dev/null) || cf_rc=$?
@@ -2226,7 +2244,13 @@ function module_desktops() {
 				# dpkg-query exits 1 for the purged packages. A higher status: the
 				# old records stay for a retry.
 				local -a old_names=()
-				mapfile -t old_names < <(awk 'NF { sub(/:.*/, ""); print }' "/etc/armbian/desktop/${old}.packages")
+				local old_list
+				if ! old_list=$(awk 'NF { sub(/:.*/, ""); print }' "/etc/armbian/desktop/${old}.packages"); then
+					echo "Error: cannot read /etc/armbian/desktop/${old}.packages" >&2
+					rc=1
+					continue
+				fi
+				mapfile -t old_names < <(awk 'NF' <<< "$old_list")
 				# shellcheck disable=SC2016 # a dpkg-query format
 				[[ ${#old_names[@]} -eq 0 ]] || old_states=$(dpkg-query -W -f='${db:Status-Status} ${Package}\n' "${old_names[@]}" 2> /dev/null) || kept_rc=$?
 				if (( kept_rc > 1 )); then

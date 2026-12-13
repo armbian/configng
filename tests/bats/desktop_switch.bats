@@ -22,10 +22,11 @@ setup() {
 			sed 's/^/installed /' "$INSTALLED"
 			return 0
 		fi
+		local rc=0
 		for p in "${@:3}"; do
-			grep -qx "$p" "$INSTALLED" && echo "installed $p"
+			if grep -qx "$p" "$INSTALLED"; then echo "installed $p"; else rc=1; fi
 		done
-		return 0
+		return "$rc"
 	}
 	apt-mark() {
 		local cmd="$1" p
