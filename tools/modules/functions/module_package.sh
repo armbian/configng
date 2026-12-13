@@ -250,7 +250,8 @@ pkg_install()
 	fi
 	if [[ -n "${PKG_INSTALL_PLAN_FILE:-}" && ${#new_packages[@]} -gt 0 ]]; then
 		if ! ( [[ ! -e "$PKG_INSTALL_PLAN_FILE" ]] || cat "$PKG_INSTALL_PLAN_FILE" || exit 1; printf '%s\n' "${new_packages[@]}" ) > "${PKG_INSTALL_PLAN_FILE}.tmp" \
-			|| ! sync -f "${PKG_INSTALL_PLAN_FILE}.tmp" || ! mv "${PKG_INSTALL_PLAN_FILE}.tmp" "$PKG_INSTALL_PLAN_FILE"; then
+			|| ! sync -f "${PKG_INSTALL_PLAN_FILE}.tmp" || ! mv "${PKG_INSTALL_PLAN_FILE}.tmp" "$PKG_INSTALL_PLAN_FILE" \
+			|| ! sync -f "$(dirname "$PKG_INSTALL_PLAN_FILE")"; then
 			rm -f "${PKG_INSTALL_PLAN_FILE}.tmp"
 			echo "Error: cannot write ${PKG_INSTALL_PLAN_FILE}" >&2
 			return 1

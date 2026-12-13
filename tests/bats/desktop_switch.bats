@@ -271,6 +271,7 @@ gnome_then_xfce() {
 	_DESKTOPS_SWITCH_REPLACE="$BATS_TEST_TMPDIR/replace"
 	: >"$_DESKTOPS_SWITCH_REPLACE"
 	run _module_desktops_switch_unused "$MANIFEST" update-manager
+	[ "$status" -eq 0 ]
 	[ ! -s "$_DESKTOPS_SWITCH_REPLACE" ]
 }
 
@@ -374,7 +375,7 @@ gnome_then_xfce() {
 	[ "$status" -eq 0 ]
 	[[ "$output" != *healed* ]]
 	[[ "$output" == *"repo xfce"* ]]
-	[[ "$output" == *"-d install --no-install-recommends a b lightdm"* ]]
+	[[ "$output" == *"-d install --allow-downgrades --no-install-recommends a b lightdm"* ]]
 }
 
 @test "switch: an unknown desktop stops before the package repair" {

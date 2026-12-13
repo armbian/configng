@@ -91,7 +91,8 @@ setup() {
 	[ "$status" -eq 0 ]
 	grep -qx "de_DE language-pack-de" "$DESKTOP_TRANSLATIONS_LIST"
 	grep -qx "fr_FR language-pack-fr" "$DESKTOP_TRANSLATIONS_LIST"
-	! grep -q gone-pkg "$DESKTOP_TRANSLATIONS_LIST"
+	run grep -q gone-pkg "$DESKTOP_TRANSLATIONS_LIST"
+	[ "$status" -ne 0 ]
 	[ "$(grep -c '^@programs' "$DESKTOP_TRANSLATIONS_LIST")" -eq 1 ]
 }
 

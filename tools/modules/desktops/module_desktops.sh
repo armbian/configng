@@ -638,7 +638,7 @@ function _module_desktops_without_network() {
 # Finish the retirement of the desktops that a switch replaced: a stop can
 # leave their records (<de>.retired lists the desktop).
 function _module_desktops_finish_retire() {
-	local f name
+	local f name rc=0
 	for f in /etc/armbian/desktop/*.retired; do
 		[[ -f "$f" ]] || continue
 		name="${f##*/}"
@@ -646,8 +646,12 @@ function _module_desktops_finish_retire() {
 		[[ "$name" =~ ^[a-zA-Z0-9._-]+$ ]] || continue
 		rm -f "/etc/armbian/desktop/${name}.tier" "/etc/armbian/desktop/${name}.packages" "/etc/apt/preferences.d/${name}" \
 			&& rm -f "$f"
+		if [[ -e "$f" ]]; then
+			echo "Error: cannot remove the records of ${name}" >&2
+			rc=1
+		fi
 	done
-	return 0
+	return "$rc"
 }
 
 function _module_desktops_dpkg_heal() {
@@ -808,7 +812,13 @@ function _module_desktops_switch_unused() {
 	fi
 	mapfile -t cand < <(awk '$1 == "installed" { print $2 }' <<< "$states")
 	[[ ${#cand[@]} -gt 0 ]] || return 0
-	mapfile -t keep < <(dpkg-query -W -f='${db:Status-Status} ${Package}\n' "$@" 2> /dev/null | awk '$1 == "installed" { print $2 }')
+	local keep_states keep_rc=0
+	keep_states=$(dpkg-query -W -f='${db:Status-Status} ${Package}\n' "$@" 2> /dev/null) || keep_rc=$?
+	if (( keep_rc > 1 )); then
+		echo "Error: cannot read the package states of the new desktop" >&2
+		return 1
+	fi
+	mapfile -t keep < <(awk '$1 == "installed" { print $2 }' <<< "$keep_states")
 	[[ ${#keep[@]} -gt 0 ]] && apt-mark manual "${keep[@]}" > /dev/null
 	for pkg in "${cand[@]}"; do in_list[$pkg]=1; done
 	for pkg in "${keep[@]}"; do unset "in_list[$pkg]"; done
@@ -1042,7 +1052,7 @@ function module_desktops() {
 		"${commands[0]}")
 			# install
 			# The old records of a replaced desktop go: a new install starts a new manifest.
-			_module_desktops_finish_retire
+			_module_desktops_finish_retire || return 1
 			if [[ -z "$de" ]]; then
 				local available=$(module_desktop_yamlparse_list | cut -f1 | tr '\n' ', ' | sed 's/,$//')
 				echo "Error: specify de=name. Available: ${available}" >&2
@@ -1952,7 +1962,9 @@ function module_desktops() {
 				echo "Error: the package system is broken; run 'apt-get --fix-broken install'" >&2
 				return 1
 			fi
-			[[ "$stage" == download ]] || _module_desktops_finish_retire
+			if [[ "$stage" != download ]]; then
+				_module_desktops_finish_retire || return 1
+			fi
 			local m old rc=0
 			local -a olds=()
 			for m in /etc/armbian/desktop/*.tier; do
@@ -1998,7 +2010,7 @@ function module_desktops() {
 				[[ -n "$DESKTOP_DM" && "$DESKTOP_DM" != none ]] && dl+=("$DESKTOP_DM")
 				for pkg in $DESKTOP_PACKAGES_EXCLUDE; do dl_opts+=("${pkg}-"); done
 				echo "Downloading ${de}: ${#dl[@]} packages and their dependencies"
-				DEBIAN_FRONTEND=noninteractive apt-get -y -d install "${dl_opts[@]}" "${dl[@]}"
+				DEBIAN_FRONTEND=noninteractive apt-get -y -d install --allow-downgrades "${dl_opts[@]}" "${dl[@]}"
 				return $?
 			fi
 			# A switch that a stop cut short left the marker off.
@@ -2024,6 +2036,10 @@ function module_desktops() {
 				marker_de=$(< "$marker")
 				if [[ -n "$marker_de" && "$marker_de" != "$de" ]]; then
 					echo "Error: an install of ${marker_de} stopped: switch to ${marker_de} first" >&2
+					return 1
+				fi
+				if [[ "$stage" == remove ]]; then
+					echo "Error: the install of ${de} stopped: run stage=install first" >&2
 					return 1
 				fi
 			fi
@@ -2052,21 +2068,29 @@ function module_desktops() {
 					mapfile -t again < <(awk '$1 == "installed" { print $2 }' <<< "$again_states")
 					if [[ ${#again[@]} -gt 0 ]]; then
 						echo "Installing again after a stop: ${#again[@]} packages"
-						APT_CONFIG="$apt_safe" DEBIAN_FRONTEND=noninteractive apt-get -y --reinstall install \
-							-o Dpkg::Options::="--force-confdef" -o Dpkg::Options::="--force-confold" "${again[@]}" || ok=0
+						# apt skips a package without an archive and exits 0.
+						local again_out
+						again_out=$(APT_CONFIG="$apt_safe" LC_ALL=C DEBIAN_FRONTEND=noninteractive apt-get -y --reinstall install \
+							-o Dpkg::Options::="--force-confdef" -o Dpkg::Options::="--force-confold" "${again[@]}" 2>&1) || ok=0
+						printf '%s\n' "$again_out"
+						if grep -q "^Reinstallation of .* is not possible" <<< "$again_out"; then
+							echo "Error: cannot install all packages of ${de} again" >&2
+							return 1
+						fi
 					fi
 				fi
 				if [[ -n "$current" && "$current" != "$tier" ]]; then
 					module_desktops set-tier de="$de" tier="$tier" || ok=0
 				fi
 				# A new desktop, or a switch cut short (an old desktop is still
-				# there): the install runs. At the installed tier, it only does
-				# the setup again.
-				if (( ok )) && [[ -z "$current" || ${#olds[@]} -gt 0 ]]; then
+				# there, or a marker): the install runs. At the installed tier,
+				# it only does the setup again.
+				if (( ok )) && [[ -z "$current" || ${#olds[@]} -gt 0 || $reinstall -eq 1 ]]; then
 					module_desktops install de="$de" tier="$tier" ${mode:+mode="$mode"} || ok=0
 				fi
 				# A failed sync keeps the marker: the retry installs again.
-				if (( ok )) && { ! sync || ! rm -f "$marker"; }; then
+				# sync -f reports write errors; a plain sync does not.
+				if (( ok )) && { ! sync -f / /etc /usr /var || ! rm -f "$marker"; }; then
 					echo "Error: cannot sync the install to disk" >&2
 					return 1
 				fi
@@ -2153,10 +2177,23 @@ function module_desktops() {
 				local owned_file="/etc/armbian/desktop/${de}.packages"
 				[[ -e "$owned_file" ]] || owned_file=/dev/null
 				# shellcheck disable=SC2016 # a dpkg-query format
-				mapfile -t conffiles < <(awk 'NF { sub(/:.*/, ""); print }' "/etc/armbian/desktop/${old}.packages" \
-					| xargs -r dpkg-query -W -f='${db:Status-Status} ${Package}\n' 2> /dev/null \
-					| awk 'FILENAME == ARGV[1] { sub(/:.*/, ""); own[$1] = 1; next } $1 == "config-files" && !($2 in own) { print $2 }' \
-						"$owned_file" -)
+				local -a cf_names=()
+				local cf_states="" cf_rc=0
+				if ! mapfile -t cf_names < <(awk 'NF { sub(/:.*/, ""); print }' "/etc/armbian/desktop/${old}.packages"); then
+					echo "Error: cannot read /etc/armbian/desktop/${old}.packages" >&2
+					rc=1
+					continue
+				fi
+				# dpkg-query exits 1 for the purged packages. A higher status: the
+				# old records stay for a retry.
+				[[ ${#cf_names[@]} -eq 0 ]] || cf_states=$(dpkg-query -W -f='${db:Status-Status} ${Package}\n' "${cf_names[@]}" 2> /dev/null) || cf_rc=$?
+				if (( cf_rc > 1 )); then
+					echo "Error: cannot read the package states of ${old}" >&2
+					rc=1
+					continue
+				fi
+				mapfile -t conffiles < <(awk 'FILENAME == ARGV[1] { sub(/:.*/, ""); own[$1] = 1; next } $1 == "config-files" && !($2 in own) { print $2 }' \
+					"$owned_file" - <<< "$cf_states")
 				[[ ${#conffiles[@]} -gt 0 ]] && mapfile -t conffiles < <(_module_desktops_without_network "${conffiles[@]}")
 				if [[ ${#conffiles[@]} -gt 0 && -n "${conffiles[0]}" ]] && ! dpkg --purge "${conffiles[@]}" > /dev/null; then
 					echo "Error: cannot purge the configuration files of ${conffiles[*]}" >&2
@@ -2194,9 +2231,7 @@ function module_desktops() {
 					rc=1
 					continue
 				fi
-				_module_desktops_finish_retire
-				if [[ -e "/etc/armbian/desktop/${old}.retired" ]]; then
-					echo "Error: cannot remove the records of ${old}" >&2
+				if ! _module_desktops_finish_retire; then
 					rc=1
 					continue
 				fi
