@@ -1,0 +1,15 @@
+Package: armbian-config
+Version: 26.8.0-trunk.426.1213.080401
+Architecture: all
+Replaces: armbian-configng
+Maintainer: Igor Pecovnik <igor@armbian.com>
+Depends: bash, jq, whiptail, sudo, procps, systemd, lsb-release, iproute2, debconf, libtext-iconv-perl, gpg, xz-utils, pv, python3-yaml, expect-dev, rsync, parted, dosfstools, e2fsprogs, btrfs-progs, f2fs-tools, ntfs-3g
+Priority: optional
+Section: default
+Filename: pool/main/a/armbian-config/armbian-config_26.8.0-trunk.426.1213.080401_all.deb
+Size: 1431116
+SHA256: 2dbb4ba59f781c30dc7f3776ed0718b5a6f5c7609f1bdda44b6d0bd1795226b8
+SHA1: 8a06eef511c19951ec908f5814ec440db3594013
+MD5sum: 38230279abdd521c511866399958fe5f
+Description: Armbian config: The Next Generation
+
