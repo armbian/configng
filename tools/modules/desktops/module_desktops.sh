@@ -1890,6 +1890,8 @@ function module_desktops() {
 				apt_operation_progress update --error-on=any || rc=1
 				_module_desktops_install_translations || rc=1
 			fi
+			# A failed lookup also gets a retry.
+			[[ "$DESKTOP_TRANSLATIONS_FAILED" == yes ]] && rc=1
 			_module_desktops_purge_translations
 			return $rc
 		;;

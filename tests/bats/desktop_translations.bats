@@ -181,6 +181,20 @@ setup() {
 	grep -qx hunspell-sl "$INSTALLED"
 }
 
+@test "translations: a failed lookup returns 1, so the service runs again" {
+	_module_desktops_system_lang() { echo fr_FR; }
+	_module_desktops_translations_preloaded() { return 1; }
+	apt_operation_progress() { return 0; }
+	_module_desktops_translation_packages() { echo "hunspell-fr"; return 1; }
+	_module_desktops_purge_translations() { :; }
+	run module_desktops translations
+	[ "$status" -eq 1 ]
+	grep -qx hunspell-fr "$INSTALLED"
+	_module_desktops_translation_packages() { echo "hunspell-fr"; }
+	run module_desktops translations
+	[ "$status" -eq 0 ]
+}
+
 @test "packages: the apt output of the language-selector-common install stays out of the list" {
 	grep() { [[ "$*" == *ID=ubuntu* ]] && return 0; command grep "$@"; }
 	# Hide a check-language-support of the host until pkg_install provides the stub.
