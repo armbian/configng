@@ -675,9 +675,17 @@ function _module_desktops_dpkg_heal() {
 		DEBIAN_FRONTEND=noninteractive dpkg --force-confdef --force-confold --configure -a || true
 	fi
 	# Done: apt sees no broken dependency and dpkg has no pending work.
-	apt-get check > /dev/null 2>&1 && [[ -z "$(dpkg --audit 2> /dev/null)" ]] && return 0
+	_module_desktops_pkg_clean && return 0
 	DEBIAN_FRONTEND=noninteractive apt-get -y -o Dpkg::Options::="--force-confdef" -o Dpkg::Options::="--force-confold" --fix-broken install || return 1
-	apt-get check > /dev/null 2>&1 && [[ -z "$(dpkg --audit 2> /dev/null)" ]]
+	_module_desktops_pkg_clean
+}
+
+# True when apt sees no broken dependency and dpkg reports no pending work.
+function _module_desktops_pkg_clean() {
+	local audit
+	apt-get check > /dev/null 2>&1 || return 1
+	audit=$(dpkg --audit 2> /dev/null) || return 1
+	[[ -z "$audit" ]]
 }
 
 #
