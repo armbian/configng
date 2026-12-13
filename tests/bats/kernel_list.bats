@@ -11,12 +11,20 @@ setup() {
 	update_kernel_env() { :; }
 	apt-mark() { :; }
 	dpkg() { :; }
-	# Print the stanzas of the asked packages, and the installed one again, as apt-cache does.
+	# show: the stanzas of the asked packages, and the installed one again, as apt-cache does.
+	# madison: only the versions of the fixture, which the repositories publish.
+	INSTALLED=$'Package: linux-image-current-x86\nVersion: 26.11.4\nArmbian-Kernel-Version: 6.18.65\n\n'
 	apt-cache() {
+		local cmd=$1 p
 		shift
-		local p
-		for p; do awk -v RS= -v ORS='\n\n' -v p="$p" '$0 ~ "^Package: " p "\n"' "$FIXTURE"; done
-		printf 'Package: linux-image-current-x86\nVersion: 26.11.4\nArmbian-Kernel-Version: 6.18.65\n\n'
+		for p; do
+			if [[ $cmd == madison ]]; then
+				awk -v RS= -v p="$p" '$0 ~ "^Package: " p "\n" {split($0, f, "\n"); sub("Version: ", "", f[2]); print p " | " f[2] " | http://repo main amd64 Packages"}' "$FIXTURE"
+			else
+				awk -v RS= -v ORS='\n\n' -v p="$p" '$0 ~ "^Package: " p "\n"' "$FIXTURE"
+			fi
+		done
+		[[ $cmd == show ]] && printf '%s' "$INSTALLED"
 	}
 	dpkg-query() { printf 'ii \tlinux-image-current-x86\t26.11.4\t6.18.65\n'; }
 }
@@ -53,4 +61,20 @@ setup() {
 	apt-mark() { [[ "$1" == showhold ]] && echo linux-image-current-x86; }
 	run module_armbian_firmware list
 	[ "$(jq -r .held <<<"$output")" = "true" ]
+}
+
+@test "list: an installed version that no repository publishes is not offered" {
+	INSTALLED=$'Package: linux-image-current-x86\nVersion: 26.11.9\nArmbian-Kernel-Version: 6.18.70\n\n'
+	dpkg-query() { printf 'ii \tlinux-image-current-x86\t26.11.9\t6.18.70\n'; }
+	run module_armbian_firmware list
+	[ "$(jq -r .installed.version <<<"$output")" = "26.11.9" ]
+	[ "$(jq -c '[.branches[1].versions[].version]' <<<"$output")" = '["26.11.6","26.11.4","26.8.14"]' ]
+	[ "$(jq -c '[.branches[].versions[] | select(.installed)]' <<<"$output")" = '[]' ]
+}
+
+@test "list update: a failed refresh returns 1 and no JSON" {
+	pkg_update() { return 1; }
+	run module_armbian_firmware list update
+	[ "$status" -eq 1 ]
+	[ -z "$(jq -c . <<<"$output" 2>/dev/null)" ]
 }
