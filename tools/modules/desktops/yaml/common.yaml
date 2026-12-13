@@ -46,6 +46,9 @@ tiers:
       # Graphical first-run wizard (armbian/external). Runs only while
       # /root/.not_logged_in_yet exists. Not on bookworm, jammy, armhf, loong64.
       - armbian-firstrun-gui
+      # Switch the desktop from the desktop (armbian/external). Same Rust
+      # and the same builds as armbian-firstrun-gui.
+      - armbian-desktopswitch-gui
       # Networking stack. Armbian minimal images ship with netplan
       # driving systemd-networkd; a desktop install flips the netplan
       # renderer to NetworkManager (see _module_desktops_configure_networking
@@ -297,9 +300,11 @@ releases:
   bookworm:
     packages_remove:
       - armbian-firstrun-gui
+      - armbian-desktopswitch-gui
   jammy:
     packages_remove:
       - armbian-firstrun-gui
+      - armbian-desktopswitch-gui
       # No nala build for jammy.
       - nala
 
@@ -321,8 +326,8 @@ tier_overrides:
       riscv64: { packages: [armbian-netbird] }
       # armbian-firstrun-gui: no armhf and loong64 builds.
       # nala: no armhf and loong64 builds. The release's nala is the Python one.
-      armhf: { packages_remove: [armbian-firstrun-gui, nala] }
-      loong64: { packages_remove: [armbian-firstrun-gui, nala] }
+      armhf: { packages_remove: [armbian-firstrun-gui, armbian-desktopswitch-gui, nala] }
+      loong64: { packages_remove: [armbian-firstrun-gui, armbian-desktopswitch-gui, nala] }
     releases:
       # software-properties-gtk imports UbuntuDrivers on Ubuntu. Without
       # ubuntu-drivers-common, Software & Updates and Additional Drivers
@@ -340,7 +345,7 @@ tier_overrides:
         architectures:
           amd64:    { packages: [intel-lpmd, ubuntu-drivers-common] }
           arm64:    { packages: [ubuntu-drivers-common] }
-          riscv64:  { packages_remove: [armbian-firstrun-gui, nala, armbian-netbird] }
+          riscv64:  { packages_remove: [armbian-firstrun-gui, armbian-desktopswitch-gui, nala, armbian-netbird] }
       bookworm:
         # fonts-ubuntu is an Ubuntu-only package; Debian doesn't
         # ship it. Strip it on every Debian release. The Ubuntu

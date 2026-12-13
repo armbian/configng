@@ -100,3 +100,117 @@ setup() {
 	[[ "$output" != *"libc6"* ]]
 	[[ "$output" != *"dpkg"* ]]
 }
+
+@test "pkg_install: a failed install drops the planned packages that dpkg did not touch" {
+	local plan="$BATS_TEST_TMPDIR/plan"
+	echo old-pkg > "$plan"
+	# The simulation succeeds. The real install sees the plan, then fails.
+	cat > "$STUB/apt-get" <<-'STUBEOF'
+		#!/usr/bin/env bash
+		if [[ " $* " == *" -s "* ]]; then
+			printf '%s\n' "The following NEW packages will be installed:" "  pkg-a pkg-b"
+			exit 0
+		fi
+		xargs < "$PLAN" > "$SEEN"
+		exit 1
+	STUBEOF
+	export PLAN="$plan" SEEN="$BATS_TEST_TMPDIR/seen"
+	# dpkg unpacked pkg-a; pkg-b is unknown.
+	dpkg-query() { echo "half-configured pkg-a"; return 1; }
+	DIALOG=read
+	PKG_INSTALL_PLAN_FILE="$plan" run pkg_install pkg-a pkg-b
+	[ "$status" -ne 0 ]
+	[ "$(cat "$SEEN")" = "old-pkg pkg-a pkg-b" ]
+	[ "$(xargs < "$plan")" = "old-pkg pkg-a" ]
+}
+
+@test "pkg_install: a failed dpkg-query keeps the plan of a failed install" {
+	local plan="$BATS_TEST_TMPDIR/plan"
+	echo old-pkg > "$plan"
+	cat > "$STUB/apt-get" <<-'STUBEOF'
+		#!/usr/bin/env bash
+		[[ " $* " == *" -s "* ]] && printf '%s\n' "The following NEW packages will be installed:" "  pkg-a pkg-b" && exit 0
+		exit 1
+	STUBEOF
+	dpkg-query() { return 2; }
+	DIALOG=read
+	PKG_INSTALL_PLAN_FILE="$plan" run pkg_install pkg-a pkg-b
+	[ "$status" -ne 0 ]
+	[ "$(xargs < "$plan")" = "old-pkg pkg-a pkg-b" ]
+}
+
+@test "pkg_install: a failed simulation stops an install with a plan" {
+	local plan="$BATS_TEST_TMPDIR/plan"
+	echo old-pkg > "$plan"
+	cat > "$STUB/apt-get" <<-'STUBEOF'
+		#!/usr/bin/env bash
+		[[ " $* " == *" -s "* ]] && { echo "E: broken"; exit 100; }
+		echo real >> "$CALLS"
+		exit 0
+	STUBEOF
+	export CALLS="$BATS_TEST_TMPDIR/calls"
+	DIALOG=read
+	PKG_INSTALL_PLAN_FILE="$plan" run pkg_install pkg-a
+	[ "$status" -ne 0 ]
+	[ ! -e "$CALLS" ]
+	[ "$(xargs < "$plan")" = "old-pkg" ]
+}
+
+@test "pkg_install: a failed install keeps the records from before it" {
+	local plan="$BATS_TEST_TMPDIR/plan"
+	printf '%s\n' old-pkg pkg-a > "$plan"
+	cat > "$STUB/apt-get" <<-'STUBEOF'
+		#!/usr/bin/env bash
+		[[ " $* " == *" -s "* ]] && printf '%s\n' "The following NEW packages will be installed:" "  pkg-a pkg-b" && exit 0
+		exit 1
+	STUBEOF
+	# pkg-a: only its configuration files. pkg-b: unknown.
+	dpkg-query() { echo "config-files pkg-a"; return 1; }
+	DIALOG=read
+	PKG_INSTALL_PLAN_FILE="$plan" run pkg_install pkg-a pkg-b
+	[ "$status" -ne 0 ]
+	grep -qx pkg-a "$plan"
+	! grep -qx pkg-b "$plan"
+}
+
+@test "pkg_install: the fast apt configuration only for a recorded plan without upgrades" {
+	local log="$BATS_TEST_TMPDIR/apt-config.log" plan="$BATS_TEST_TMPDIR/plan"
+	cat > "$STUB/apt-get" <<-STUBEOF
+		#!/usr/bin/env bash
+		[[ " \$* " == *" -s "* ]] && { printf '%s\n' "The following NEW packages will be installed:" "  newpkg" "Inst chrome [1.0] (2.0 stable [amd64])" "Inst newpkg (1.0 stable [amd64])"; exit 0; }
+		echo "\${APT_CONFIG:-none}" >> "$log"
+	STUBEOF
+	chmod +x "$STUB/apt-get"
+	apt_operation_progress() { apt-get "$@"; }
+	debug_log() { :; }
+	DIALOG=read
+	# An upgrade: the configuration stays.
+	APT_CONFIG=safe PKG_INSTALL_FAST_APT_CONFIG=fast PKG_INSTALL_PLAN_FILE="$plan" pkg_install chrome newpkg
+	[ "$(cat "$log")" = safe ]
+	cat > "$STUB/apt-get" <<-STUBEOF
+		#!/usr/bin/env bash
+		[[ " \$* " == *" -s "* ]] && { printf '%s\n' "The following NEW packages will be installed:" "  newpkg" "Inst newpkg (1.0 stable [amd64])"; exit 0; }
+		echo "\${APT_CONFIG:-none}" >> "$log"
+	STUBEOF
+	: > "$log"
+	APT_CONFIG=safe PKG_INSTALL_FAST_APT_CONFIG=fast PKG_INSTALL_PLAN_FILE="$plan" pkg_install newpkg
+	[ "$(cat "$log")" = fast ]
+	# No recorded plan: the configuration stays.
+	: > "$log"
+	APT_CONFIG=safe PKG_INSTALL_FAST_APT_CONFIG=fast pkg_install newpkg
+	[ "$(cat "$log")" = safe ]
+}
+
+@test "pkg_install: the simulation keeps --allow-downgrades" {
+	local log="$BATS_TEST_TMPDIR/apt.log"
+	cat > "$STUB/apt-get" <<-STUBEOF
+		#!/usr/bin/env bash
+		echo "\$*" >> "$log"
+	STUBEOF
+	chmod +x "$STUB/apt-get"
+	apt_operation_progress() { :; }
+	debug_log() { :; }
+	DIALOG=read
+	pkg_install --allow-downgrades -o Dpkg::Options::="--force-confold" newpkg
+	grep -q -- "-s -y install --allow-downgrades newpkg" "$log"
+}

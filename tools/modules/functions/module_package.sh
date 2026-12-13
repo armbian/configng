@@ -190,7 +190,8 @@ pkg_install()
 		if $skip_next; then skip_next=false; continue; fi
 		case "$arg" in
 			-o) skip_next=true; continue ;;
-			--install-recommends|--no-install-recommends) dry_opts+=("$arg"); continue ;;
+			# Options that change the plan: the simulation needs them too.
+			--install-recommends|--no-install-recommends|--allow-downgrades|--allow-change-held-packages) dry_opts+=("$arg"); continue ;;
 			-*) continue ;;
 		esac
 		pkg_names+=("$arg")
@@ -198,8 +199,23 @@ pkg_install()
 
 	# Dry-run to capture the list of new packages apt will install
 	local dry_run_output
-	dry_run_output=$(apt-get -s -y install "${dry_opts[@]}" "${pkg_names[@]}" 2>&1)
+	local dry_rc=0
+	# The parser reads the English headings.
+	dry_run_output=$(LC_ALL=C apt-get -s -y install "${dry_opts[@]}" "${pkg_names[@]}" 2>&1) || dry_rc=$?
 	debug_log "pkg_install: dry-run for ${#pkg_names[@]} packages"
+	# An install that records its packages needs the list: no simulation, no install.
+	if [[ -n "${PKG_INSTALL_PLAN_FILE:-}" && $dry_rc -ne 0 ]]; then
+		echo "Error: apt cannot simulate the install:" >&2
+		grep '^E:' <<< "$dry_run_output" | head -n 5 >&2
+		return 1
+	fi
+	# PKG_INSTALL_FAST_APT_CONFIG: the apt configuration without fsync. Only
+	# for a recorded plan that upgrades no installed package: a retry
+	# reinstalls the recorded packages only.
+	if [[ -n "${PKG_INSTALL_FAST_APT_CONFIG:-}" && -n "${PKG_INSTALL_PLAN_FILE:-}" && $dry_rc -eq 0 ]] \
+		&& ! grep -q '^Inst [^ ]* \[' <<< "$dry_run_output"; then
+		local -x APT_CONFIG="$PKG_INSTALL_FAST_APT_CONFIG"
+	fi
 	local new_packages=()
 	local capture=false
 	while IFS= read -r line; do
@@ -224,6 +240,38 @@ pkg_install()
 		fi
 	done <<< "$dry_run_output"
 	debug_log "pkg_install: apt dry-run reports ${#new_packages[@]} new packages"
+	# PKG_INSTALL_PLAN_FILE: list the new packages before the install. A
+	# power loss during the install then keeps the list. A failed write
+	# keeps the old list.
+	local -A plan_before=()
+	if [[ -n "${PKG_INSTALL_PLAN_FILE:-}" && -f "$PKG_INSTALL_PLAN_FILE" ]]; then
+		local planned
+		while read -r planned; do [[ -n "$planned" ]] && plan_before[$planned]=1; done < "$PKG_INSTALL_PLAN_FILE"
+	fi
+	if [[ -n "${PKG_INSTALL_PLAN_FILE:-}" && ${#new_packages[@]} -gt 0 ]]; then
+		local plan_dir plan_prev=""
+		plan_dir=$(dirname "$PKG_INSTALL_PLAN_FILE")
+		[[ -e "$PKG_INSTALL_PLAN_FILE" ]] && plan_prev="${PKG_INSTALL_PLAN_FILE}.prev"
+		if { [[ -z "$plan_prev" ]] || cp -p "$PKG_INSTALL_PLAN_FILE" "$plan_prev"; } \
+			&& ( [[ -z "$plan_prev" ]] || cat "$plan_prev" || exit 1; printf '%s\n' "${new_packages[@]}" ) > "${PKG_INSTALL_PLAN_FILE}.tmp" \
+			&& sync -f "${PKG_INSTALL_PLAN_FILE}.tmp" && mv "${PKG_INSTALL_PLAN_FILE}.tmp" "$PKG_INSTALL_PLAN_FILE"; then
+			if ! sync -f "$plan_dir"; then
+				# The old list again: an unsynced list authorizes no purge.
+				if [[ -n "$plan_prev" ]]; then
+					mv "$plan_prev" "$PKG_INSTALL_PLAN_FILE" || echo "Error: ${PKG_INSTALL_PLAN_FILE} is not confirmed" >&2
+				else
+					rm -f "$PKG_INSTALL_PLAN_FILE"
+				fi
+				echo "Error: cannot write ${PKG_INSTALL_PLAN_FILE}" >&2
+				return 1
+			fi
+			rm -f "$plan_prev"
+		else
+			rm -f "${PKG_INSTALL_PLAN_FILE}.tmp" "$plan_prev"
+			echo "Error: cannot write ${PKG_INSTALL_PLAN_FILE}" >&2
+			return 1
+		fi
+	fi
 
 	local exit_code
 	apt_operation_progress install "$@"
@@ -233,6 +281,30 @@ pkg_install()
 		DEBIAN_FRONTEND=noninteractive dpkg --configure -a
 		apt_operation_progress install "$@"
 		exit_code=$?
+	fi
+
+	# A failed install: the plan drops the packages that dpkg did not touch.
+	# dpkg-query exits 1 for unknown packages; a higher status is a failure,
+	# and the plan stays.
+	local status_out status_rc=0
+	if [[ $exit_code -ne 0 && -n "${PKG_INSTALL_PLAN_FILE:-}" && ${#new_packages[@]} -gt 0 ]]; then
+		status_out=$(dpkg-query -W -f='${db:Status-Status} ${Package}\n' "${new_packages[@]}" 2> /dev/null) || status_rc=$?
+	fi
+	if [[ $exit_code -ne 0 && -n "${PKG_INSTALL_PLAN_FILE:-}" && ${#new_packages[@]} -gt 0 && $status_rc -le 1 ]]; then
+		local -A touched=()
+		local p untouched=()
+		while read -r p; do [[ -n "$p" ]] && touched[$p]=1; done < <(awk '$1 != "not-installed" && $1 != "config-files" && $2 != "" { print $2 }' <<< "$status_out")
+		# The records from before this install stay.
+		for p in "${new_packages[@]}"; do
+			[[ -n "${touched[$p]:-}" || -n "${plan_before[$p]:-}" ]] || untouched+=("$p")
+		done
+		if [[ ${#untouched[@]} -gt 0 ]]; then
+			if ! printf '%s\n' "${untouched[@]}" | awk 'NR == FNR { drop[$1] = 1; next } !($1 in drop)' - "$PKG_INSTALL_PLAN_FILE" \
+				> "${PKG_INSTALL_PLAN_FILE}.tmp" || ! mv "${PKG_INSTALL_PLAN_FILE}.tmp" "$PKG_INSTALL_PLAN_FILE"; then
+				rm -f "${PKG_INSTALL_PLAN_FILE}.tmp"
+				echo "Error: ${PKG_INSTALL_PLAN_FILE} still lists packages that apt did not install: ${untouched[*]}" >&2
+			fi
+		fi
 	fi
 
 	# Track newly installed packages
