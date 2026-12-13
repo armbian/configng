@@ -73,8 +73,16 @@ setup() {
 }
 
 @test "list update: a failed refresh returns 1 and no JSON" {
-	pkg_update() { return 1; }
+	apt_operation_progress() { return 1; }
 	run module_armbian_firmware list update
 	[ "$status" -eq 1 ]
 	[ -z "$(jq -c . <<<"$output" 2>/dev/null)" ]
+}
+
+@test "list update: the refresh fails on any apt error, also offline" {
+	apt_operation_progress() { [[ "$*" == "update --error-on=any" ]] && echo called >"$BATS_TEST_TMPDIR/refresh"; }
+	run module_armbian_firmware list update
+	[ "$status" -eq 0 ]
+	[ "$(cat "$BATS_TEST_TMPDIR/refresh")" = called ]
+	[ "$(jq -r .installed.branch <<<"$output")" != null ]
 }
