@@ -1,0 +1,20 @@
+Package: linux-image-current-x86
+Version: 26.11.4
+Armbian-Kernel-Version: 6.18.65
+
+Package: linux-image-current-x86
+Version: 26.11.6
+Armbian-Kernel-Version: 6.18.67
+
+Package: linux-image-current-x86
+Version: 26.8.14
+Armbian-Kernel-Version: 6.18.60
+
+Package: linux-image-edge-x86
+Version: 26.11.6
+Armbian-Kernel-Version: 7.3.8
+
+Package: linux-image-legacy-x86
+Version: 26.11.6
+Armbian-Kernel-Version: 6.12.121
+
