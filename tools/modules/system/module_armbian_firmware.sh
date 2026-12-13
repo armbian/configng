@@ -692,7 +692,8 @@ function module_armbian_firmware() {
 		# Parameters: $2=update (refresh the package lists first)
 		# ========================================================================
 		"${commands[7]}")
-			if [[ "$2" == "update" ]] && ! pkg_update > /dev/null 2>&1; then
+			# Offline, apt-get update returns 0 without --error-on=any.
+			if [[ "$2" == "update" ]] && ! apt_operation_progress update --error-on=any > /dev/null 2>&1; then
 				echo "Error: the package lists could not be updated." >&2
 				return 1
 			fi
