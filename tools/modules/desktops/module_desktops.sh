@@ -2076,10 +2076,20 @@ function module_desktops() {
 					mapfile -t again < <(awk '$1 == "installed" { print $2 }' <<< "$again_states")
 					if [[ ${#again[@]} -gt 0 ]]; then
 						echo "Installing again after a stop: ${#again[@]} packages"
+						# A configuration file that the stop left empty goes: the
+						# reinstall puts back the missing files (--force-confmiss).
+						local cf_path cf_sum
+						# shellcheck disable=SC2016 # a dpkg-query format
+						while read -r cf_path cf_sum _; do
+							[[ "$cf_path" == /* && -f "$cf_path" && ! -s "$cf_path" ]] || continue
+							[[ "$cf_sum" == d41d8cd98f00b204e9800998ecf8427e ]] && continue
+							rm -f "$cf_path"
+						done < <(dpkg-query -W -f='${Conffiles}\n' "${again[@]}" 2> /dev/null)
 						# apt skips a package without an archive and exits 0.
 						local again_out
 						again_out=$(APT_CONFIG="$apt_safe" LC_ALL=C DEBIAN_FRONTEND=noninteractive apt-get -y --reinstall install \
-							-o Dpkg::Options::="--force-confdef" -o Dpkg::Options::="--force-confold" "${again[@]}" 2>&1) || ok=0
+							-o Dpkg::Options::="--force-confdef" -o Dpkg::Options::="--force-confold" \
+							-o Dpkg::Options::="--force-confmiss" "${again[@]}" 2>&1) || ok=0
 						printf '%s\n' "$again_out"
 						if grep -q "^Reinstallation of .* is not possible" <<< "$again_out"; then
 							echo "Error: cannot install all packages of ${de} again" >&2
