@@ -800,7 +800,7 @@ function module_desktops() {
 			if [[ "$mode" == "build" ]]; then
 				_module_desktops_preload_translations
 			else
-				_module_desktops_install_translations
+				_module_desktops_install_translations || true
 			fi
 
 			# Save the install manifest for uninstall to consume.
@@ -1516,13 +1516,17 @@ function module_desktops() {
 			# armbian-firstlogin on desktop images, or a new system locale.
 			# A preloaded language needs no download. Then the other preloaded
 			# languages go away.
-			local lang
+			# A failed update or install returns 1: the service then runs again at the
+			# next boot.
+			local lang rc=0
 			lang=$(_module_desktops_system_lang)
 			if [[ -n "$lang" ]] && ! _module_desktops_translations_preloaded "$lang"; then
-				pkg_update || true
-				_module_desktops_install_translations
+				# Offline, apt-get update returns 0 without --error-on=any.
+				apt_operation_progress update --error-on=any || rc=1
+				_module_desktops_install_translations || rc=1
 			fi
 			_module_desktops_purge_translations
+			return $rc
 		;;
 
 		*)
@@ -1594,7 +1598,8 @@ _module_desktops_translated_programs() {
 }
 
 # Install the translations of the system language. DESKTOP_TRANSLATIONS_WANTED:
-# the packages of the system language, for the purge that follows.
+# the packages of the system language, for the purge that follows. Returns 1
+# when apt fails, for example without a network.
 _module_desktops_install_translations() {
 	local lang want=()
 	DESKTOP_TRANSLATIONS_WANTED=""
@@ -1604,9 +1609,9 @@ _module_desktops_install_translations() {
 	DESKTOP_TRANSLATIONS_WANTED="${want[*]}"
 	((${#want[@]})) || return 0
 	echo "Installing translations for ${lang}: ${want[*]}"
-	pkg_install -o Dpkg::Options::="--force-confdef" -o Dpkg::Options::="--force-confold" "${want[@]}" ||
-		echo "Warning: translations for ${lang} not installed" >&2
-	return 0
+	pkg_install -o Dpkg::Options::="--force-confdef" -o Dpkg::Options::="--force-confold" "${want[@]}" && return 0
+	echo "Warning: translations for ${lang} not installed" >&2
+	return 1
 }
 
 # At image build: install the translations of DESKTOP_TRANSLATIONS_PRELOAD and
