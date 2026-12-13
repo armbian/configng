@@ -79,11 +79,16 @@ _armbian_firmware_list_json() {
 	installed=$(dpkg-query -W -f='${db:Status-Abbrev}\t${Package}\t${Version}\t${Armbian-Kernel-Version}\n' 'linux-image-*' 2> /dev/null \
 		| awk -F '\t' '$1 ~ /^[hi]i/ {print $2 "\t" $3 "\t" $4; exit}')
 	module_armbian_firmware hold status > /dev/null 2>&1 && held=true
-	# apt-cache show also prints the installed package: sort -u removes the copy.
-	apt-cache show "${pkgs[@]}" 2> /dev/null | awk '
+	# apt-cache show also prints an installed version that no repository publishes:
+	# madison lists only the published ones. sort -u removes the installed copy.
+	local published
+	published=$(apt-cache madison "${pkgs[@]}" 2> /dev/null | awk -F ' *[|] *' '{print $1 "\t" $2}')
+	apt-cache show "${pkgs[@]}" 2> /dev/null | awk -v published="$published" '
+		BEGIN {n = split(published, l, "\n"); for (i = 1; i <= n; i++) ok[l[i]] = 1}
+		function out() {if (p != "" && ((p "\t" v) in ok)) print p "\t" v "\t" k; p = v = k = ""}
 		/^Package: / {p = $2} /^Version: / {v = $2} /^Armbian-Kernel-Version: / {k = $2}
-		/^$/ {if (p != "") print p "\t" v "\t" k; p = v = k = ""}
-		END {if (p != "") print p "\t" v "\t" k}' \
+		/^$/ {out()}
+		END {out()}' \
 		| sort -u | sort -t $'\t' -k1,1 -k2,2Vr \
 		| jq -R -s --arg installed "$installed" --arg order "$branches" --argjson held "$held" '
 			($installed | split("\t")) as $i
@@ -687,7 +692,10 @@ function module_armbian_firmware() {
 		# Parameters: $2=update (refresh the package lists first)
 		# ========================================================================
 		"${commands[7]}")
-			[[ "$2" == "update" ]] && pkg_update > /dev/null 2>&1
+			if [[ "$2" == "update" ]] && ! pkg_update > /dev/null 2>&1; then
+				echo "Error: the package lists could not be updated." >&2
+				return 1
+			fi
 			_armbian_firmware_list_json
 		;;
 		*)
