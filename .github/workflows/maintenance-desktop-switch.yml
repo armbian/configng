@@ -118,6 +118,9 @@ jobs:
 
           ac install de=gnome tier="$TIER" mode=build
           installed > /tmp/before
+          # The switch starts from a verified GNOME install.
+          [ "$(cat /etc/armbian/desktop/gnome.tier)" = "$TIER" ]
+          grep -qx gnome-shell /tmp/before
           sessions > /tmp/sessions-before
           t0=$(date +%s)
           ac switch de="$DE" tier="$TIER" mode=build
