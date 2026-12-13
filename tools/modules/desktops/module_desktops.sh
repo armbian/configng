@@ -2452,7 +2452,8 @@ _module_desktops_skip_unavailable() {
 	# _module_desktops_skip_unavailable <package>
 	# True for a package from the Armbian repository only that apt has no
 	# candidate for: no Armbian source, or the repository does not have it yet.
-	[[ "$1" == update-manager || "$1" == software-properties-gtk ]] || return 1
+	# armbian-desktopswitch-gui: new in armbian/external, not in every repository yet.
+	[[ "$1" == update-manager || "$1" == software-properties-gtk || "$1" == armbian-desktopswitch-gui ]] || return 1
 	apt-cache show "$1" > /dev/null 2>&1 && return 1
 	echo "Warning: ${1} is not in the configured repositories; skipping it" >&2
 }
