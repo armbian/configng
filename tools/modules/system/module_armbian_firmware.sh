@@ -123,6 +123,8 @@ function _armbian_firmware_family() {
 # first boot) can hold it. A command line option applies after all apt
 # configuration files, so no file can set a shorter timeout.
 _ARMBIAN_FIRMWARE_LOCK_WAIT=(-o DPkg::Lock::Timeout=600)
+# The temporary apt pin of a kernel switch. Tests set another path.
+_ARMBIAN_FIRMWARE_POLICY="${_ARMBIAN_FIRMWARE_POLICY:-/etc/apt/preferences.d/armbian-upgrade-policy}"
 
 # Download the packages into the apt cache. A short network outage must not
 # fail it: try 3 times.
@@ -301,12 +303,12 @@ function module_armbian_firmware() {
 			# Create temporary APT pinning policy to force packages from current release
 			# Priority 1001 ensures these packages won't be upgraded to different versions
 			# The trap ensures cleanup even if the script is interrupted
-			cat > "/etc/apt/preferences.d/armbian-upgrade-policy" <<- EOT
+			cat > "${_ARMBIAN_FIRMWARE_POLICY}" <<- EOT
 			Package: armbian-bsp* armbian-firmware* linux-*
 			Pin: release a=${DISTROID}
 			Pin-Priority: 1001
 			EOT
-			trap '{ rm -f -- "/etc/apt/preferences.d/armbian-upgrade-policy"; }' EXIT
+			trap '{ rm -f -- "${_ARMBIAN_FIRMWARE_POLICY}"; }' EXIT
 
 			# Generate the list of packages to install based on branch and version
 			# The "hide" parameter suppresses output since we're using the list programmatically
@@ -367,13 +369,13 @@ function module_armbian_firmware() {
 
 			if [[ ${#hdr_pkgs[@]} -gt 0 ]] \
 				&& ! DEBIAN_FRONTEND=noninteractive apt-get "${_ARMBIAN_FIRMWARE_LOCK_WAIT[@]}" install --allow-downgrades -y "${hdr_pkgs[@]}" > /dev/null 2>&1; then
-				rm -f /etc/apt/preferences.d/armbian-upgrade-policy
+				rm -f "${_ARMBIAN_FIRMWARE_POLICY}"
 				echo "Error: kernel headers install failed — current kernel left in place. Try again later and report to the Armbian forums."
 				return 1
 			fi
 
 			if ! DEBIAN_FRONTEND=noninteractive apt-get "${_ARMBIAN_FIRMWARE_LOCK_WAIT[@]}" install --allow-downgrades -y "${rest_pkgs[@]}" > /dev/null 2>&1; then
-				rm -f /etc/apt/preferences.d/armbian-upgrade-policy
+				rm -f "${_ARMBIAN_FIRMWARE_POLICY}"
 				echo "Error: kernel install failed — current kernel left in place. Try again later and report to the Armbian forums."
 				return 1
 			fi
@@ -385,7 +387,7 @@ function module_armbian_firmware() {
 			# (current kernel untouched) rather than strand the board.
 			local target_image="linux-image-${branch}-${linuxfamily}"
 			if ! dpkg-query -W -f='${db:Status-Status}\n' "$target_image" 2>/dev/null | grep -qx 'installed'; then
-				rm -f /etc/apt/preferences.d/armbian-upgrade-policy
+				rm -f "${_ARMBIAN_FIRMWARE_POLICY}"
 				echo "Error: replacement kernel image ${target_image} is not installed — current kernel left in place."
 				return 1
 			fi
@@ -447,7 +449,7 @@ function module_armbian_firmware() {
 			fi
 
 			# Clean up the temporary APT policy file
-			rm -f /etc/apt/preferences.d/armbian-upgrade-policy
+			rm -f "${_ARMBIAN_FIRMWARE_POLICY}"
 
 			# Final safety net: a bootable kernel MUST remain — an installed
 			# linux-image package AND an actual image in /boot. If neither, something
@@ -737,21 +739,22 @@ function module_armbian_firmware() {
 				return 1
 			fi
 			linuxfamily=$(_armbian_firmware_family "${branch}" "$3")
-			cat > "/etc/apt/preferences.d/armbian-upgrade-policy" <<- EOT
+			cat > "${_ARMBIAN_FIRMWARE_POLICY}" <<- EOT
 			Package: armbian-bsp* armbian-firmware* linux-*
 			Pin: release a=${DISTROID}
 			Pin-Priority: 1001
 			EOT
-			trap '{ rm -f -- "/etc/apt/preferences.d/armbian-upgrade-policy"; }' EXIT
+			trap '{ rm -f -- "${_ARMBIAN_FIRMWARE_POLICY}"; }' EXIT
 			${module_options["module_armbian_firmware,feature"]} ${commands[2]} "${branch}" "" "hide" "" "$linuxfamily"
 			local rc=0
 			if [[ -z "${packages[*]// }" ]]; then
 				echo "Error: no ${branch}-${linuxfamily} kernel packages found in the selected repository."
 				rc=1
 			else
-				_armbian_firmware_fetch ${packages[@]} || rc=1
+				# --reinstall: also the packages of an installed branch go to the cache.
+				_armbian_firmware_fetch --reinstall ${packages[@]} || rc=1
 			fi
-			rm -f -- /etc/apt/preferences.d/armbian-upgrade-policy
+			rm -f -- "${_ARMBIAN_FIRMWARE_POLICY}"
 			return "$rc"
 		;;
 

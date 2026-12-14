@@ -5,6 +5,8 @@
 
 setup() {
 	declare -gA module_options
+	# The apt pin of a kernel switch: not the one of the host.
+	_ARMBIAN_FIRMWARE_POLICY="${BATS_TEST_TMPDIR}/armbian-upgrade-policy"
 	source "${BATS_TEST_DIRNAME}/../../tools/modules/system/module_armbian_firmware.sh"
 	FIXTURE="${BATS_TEST_DIRNAME}/fixtures/kernel-packages.txt"
 	LINUXFAMILY=x86 BRANCH=current KERNELPKG_LINUXFAMILY=x86
@@ -91,7 +93,9 @@ setup() {
 	apt-get() { echo "$*" >> "${BATS_TEST_TMPDIR}/apt-get"; }
 	run module_armbian_firmware download edge
 	[ "$status" -eq 0 ]
-	[ "$(cat "${BATS_TEST_TMPDIR}/apt-get")" = "-o DPkg::Lock::Timeout=600 install --download-only --allow-downgrades -y linux-image-edge-x86" ]
+	[ "$(cat "${BATS_TEST_TMPDIR}/apt-get")" = "-o DPkg::Lock::Timeout=600 install --download-only --allow-downgrades -y --reinstall linux-image-edge-x86" ]
+	# The pin applies during the download, then goes.
+	[ ! -e "${_ARMBIAN_FIRMWARE_POLICY}" ]
 }
 
 @test "download: a failed download tries 3 times, then returns 1" {
