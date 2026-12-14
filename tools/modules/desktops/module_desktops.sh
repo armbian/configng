@@ -808,6 +808,9 @@ function _module_desktops_switch_unused() {
 	fi
 	mapfile -t cand < <(awk 'NF { sub(/:.*/, ""); print }' <<< "$raw")
 	mapfile -t cand < <(_module_desktops_without_network "${cand[@]}")
+	# Fonts stay: every program uses them, also the old session that still
+	# runs during the background remove. Its text turns to boxes without them.
+	mapfile -t cand < <(printf '%s\n' "${cand[@]}" | grep -v '^fonts-')
 	# dpkg-query without names lists all packages.
 	[[ ${#cand[@]} -gt 0 ]] || return 0
 	# Only the installed packages. dpkg-query exits 1 for unknown packages; a
@@ -994,6 +997,42 @@ function _module_desktops_switch_or_replace() {
 			break
 		done
 	done
+}
+
+#
+# switch: session $1 is the default session of every account. GDM and
+# LightDM start the last session of a user: without this, the old desktop,
+# which the background remove takes from under it.
+#
+function _module_desktops_switch_session() {
+	local session="$1" user uid home f tmp
+	[[ -e "/usr/share/wayland-sessions/${session}.desktop" || -e "/usr/share/xsessions/${session}.desktop" ]] || return 0
+	while IFS=: read -r user _ uid _ _ home _; do
+		[[ "$uid" =~ ^[0-9]+$ ]] && (( uid >= 1000 && uid < 60000 )) || continue
+		# AccountsService: Session (new key) and XSession, in section [User].
+		f="/var/lib/AccountsService/users/${user}"
+		if [[ -f "$f" ]]; then
+			tmp=$(awk -v s="$session" '
+				function add() { if (!a) print "Session=" s; if (!b) print "XSession=" s; a = b = 1 }
+				/^\[/ { if (sec == "User") add(); sec = substr($0, 2, length($0) - 2); if (sec == "User") seen = 1; print; next }
+				sec == "User" && /^Session=/ { print "Session=" s; a = 1; next }
+				sec == "User" && /^XSession=/ { print "XSession=" s; b = 1; next }
+				{ print }
+				END { if (sec == "User") add(); else if (!seen) { print "[User]"; add() } }' "$f") &&
+				printf '%s\n' "$tmp" > "$f"
+		elif [[ -d /var/lib/AccountsService/users ]]; then
+			printf '[User]\nSession=%s\nXSession=%s\n' "$session" "$session" > "$f"
+		fi
+		# ~/.dmrc of LightDM. Write into the file: the owner stays.
+		f="${home}/.dmrc"
+		if [[ -f "$f" && ! -L "$f" ]]; then
+			tmp=$(awk -v s="$session" '/^Session=/ { print "Session=" s; d = 1; next } { print } END { if (!d) print "Session=" s }' "$f") &&
+				printf '%s\n' "$tmp" > "$f"
+		fi
+	done < /etc/passwd
+	# A running accounts-daemon keeps the old values in memory.
+	_desktop_in_container || systemctl try-restart accounts-daemon.service 2> /dev/null
+	return 0
 }
 
 #
@@ -2161,12 +2200,14 @@ function module_desktops() {
 			# The packages of the new desktop. Read after the install:
 			# install and set-tier parse other YAML files.
 			module_desktop_yamlparse "$de" "$(dpkg --print-architecture)" "$DISTROID" "$tier" || return 1
-			local new_dm="$DESKTOP_DM"
+			local new_dm="$DESKTOP_DM" new_session="${DESKTOP_SESSION:-$de}"
 			local -a new_pkgs=()
 			read -r -a new_pkgs <<< "$DESKTOP_PACKAGES"
 			[[ -n "$new_dm" && "$new_dm" != none ]] && new_pkgs+=("$new_dm")
 			if [[ "$stage" == install ]]; then
 				pkg_clean
+				# Before the display manager starts: armbian-desktop-switch starts it.
+				_module_desktops_switch_session "$new_session"
 				echo "Installed ${de}. Display manager: ${new_dm:-none}"
 				return 0
 			fi
@@ -2305,6 +2346,7 @@ function module_desktops() {
 				rc=1
 			fi
 			if [[ "$stage" != remove ]]; then
+				_module_desktops_switch_session "$new_session"
 				_module_desktops_switch_dm "$new_dm" "$mode" || {
 					echo "Error: display manager ${new_dm} not set up" >&2
 					rc=1
