@@ -2011,8 +2011,13 @@ install_crypt_security_key() {
 	INSTALL_RECOVERY_KEY="$rk"
 	# Line 2: the LUKS UUID, for a recovery key file on a USB stick (--api recovery-usb).
 	if [[ -n "${CRYPTROOT_RECOVERY_KEY_FILE:-}" ]]; then
-		( umask 077; printf '%s\n%s\n' "$rk" "$(cryptsetup luksUUID "$part")" >"$CRYPTROOT_RECOVERY_KEY_FILE" ) \
-			|| { install_log ERR "crypt: cannot write $CRYPTROOT_RECOVERY_KEY_FILE"; return "$INSTALL_EX_FORMAT"; }
+		# A new private file, renamed over the old one: an existing file keeps
+		# its mode, and mv replaces a link in place of its target.
+		local out
+		out="$(umask 077; mktemp "$CRYPTROOT_RECOVERY_KEY_FILE.XXXXXX")" \
+			&& printf '%s\n%s\n' "$rk" "$(cryptsetup luksUUID "$part")" >"$out" \
+			&& mv -f "$out" "$CRYPTROOT_RECOVERY_KEY_FILE" \
+			|| { rm -f "$out"; install_log ERR "crypt: cannot write $CRYPTROOT_RECOVERY_KEY_FILE"; return "$INSTALL_EX_FORMAT"; }
 	fi
 	install_log INFO "crypt: the security key and a recovery key unlock $part"
 }
@@ -2067,8 +2072,10 @@ install_recovery_usb() {
 		# Root only while the file is written: FAT has no file permissions.
 		mnt="$(mktemp -d)" && mount -o umask=077 "$usb" "$mnt" || rc=3
 		if [[ "$rc" == 0 ]]; then
-			rm -f "$mnt/$name"
-			{ cat "$tmp" >"$mnt/$name" && sync -f "$mnt/$name"; } || rc=3
+			# The new file first: an older one stays until the new one is on the stick.
+			rm -f "$mnt/$name.new"
+			{ cat "$tmp" >"$mnt/$name.new" && sync -f "$mnt/$name.new" && mv -f "$mnt/$name.new" "$mnt/$name" && sync -f "$mnt"; } \
+				|| { rm -f "$mnt/$name.new"; rc=3; }
 			umount "$mnt" || rc=3
 		fi
 		rmdir "$mnt" 2>/dev/null

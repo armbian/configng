@@ -1161,8 +1161,8 @@ partitioner_api() {
 			local ru_luks="" ru_usb=""
 			while [[ $# -gt 0 ]]; do
 				case "$1" in
-					--luks) ru_luks="${2:-}"; shift 2 ;;
-					--usb)  ru_usb="${2:-}";  shift 2 ;;
+					--luks) [[ $# -ge 2 ]] || break; ru_luks="$2"; shift 2 ;;
+					--usb)  [[ $# -ge 2 ]] || break; ru_usb="$2";  shift 2 ;;
 					*) echo "armbian-install: unknown argument '$1'" >&2; return "$INSTALL_EX_USAGE" ;;
 				esac
 			done

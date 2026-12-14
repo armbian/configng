@@ -34,6 +34,8 @@ teardown() {
 	for d in nr/boot nr/media/boot-media cur/boot old cur top; do
 		mountpoint -q "$BATS_TEST_TMPDIR/$d" 2>/dev/null && umount "$BATS_TEST_TMPDIR/$d"
 	done
+	mountpoint -q "$BATS_TEST_TMPDIR/stick" 2>/dev/null && umount "$BATS_TEST_TMPDIR/stick"
+	[[ -n "${BATS_STICK:-}" ]] && losetup -d "$BATS_STICK" 2>/dev/null
 	[[ -n "${LOOP:-}" ]] && losetup -d "$LOOP" 2>/dev/null || true
 }
 
@@ -451,6 +453,8 @@ _crypt_teardown() {
 	CRYPTROOT_AUTOUNLOCK=yes
 	CRYPTROOT_SECURITY_KEY=yes
 	CRYPTROOT_RECOVERY_KEY_FILE="$BATS_TEST_TMPDIR/recovery"
+	# An older file readable by all: the new one must be private all the same.
+	install -m 644 /dev/null "$CRYPTROOT_RECOVERY_KEY_FILE"
 	# No key in the test: the enrollment succeeds without a touch.
 	systemd-cryptenroll() { return 0; }
 	local plan part; plan="$(install_plan_layout uefi ext4 1 $((8*1024*1024*1024)) 512 0 "" 1)"
@@ -488,12 +492,14 @@ _crypt_teardown() {
 	truncate -s 64M "$BATS_TEST_TMPDIR/stick.img"
 	mkfs.vfat "$BATS_TEST_TMPDIR/stick.img" >/dev/null
 	stick="$(losetup -f --show "$BATS_TEST_TMPDIR/stick.img")"
+	# teardown detaches it also when an assertion fails.
+	BATS_STICK="$stick"
 	install_recovery_usb_list() { printf '%s\tSTICK\t1\n' "$stick"; }
 	CRYPTROOT_RECOVERY_KEY="11111-22222" run install_recovery_usb "$part" "$stick"
 	local name="armbian-recovery-$(cryptsetup luksUUID "$part" | cut -c1-8).key" opens=0 mnt
-	mnt="$(mktemp -d)"; mount -o ro "$stick" "$mnt"
+	mnt="$BATS_TEST_TMPDIR/stick"; mkdir -p "$mnt"; mount -o ro "$stick" "$mnt"
 	cryptsetup open --test-passphrase --key-file "$mnt/$name" "$part" && opens=1
-	umount "$mnt"; rmdir "$mnt"; losetup -d "$stick"
+	umount "$mnt"
 	_crypt_teardown
 	[ "$status" -eq 0 ]
 	[ "$output" = "$name" ]
