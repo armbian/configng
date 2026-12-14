@@ -41,7 +41,7 @@ module_options+=(
 	["module_armbian_firmware,author"]="@igorpecovnik"
 	["module_armbian_firmware,maintainer"]="@igorpecovnik"
 	["module_armbian_firmware,feature"]="module_armbian_firmware"
-	["module_armbian_firmware,example"]="select install show hold unhold repository help list"
+	["module_armbian_firmware,example"]="select install show hold unhold repository help list download"
 	["module_armbian_firmware,desc"]="Module for Armbian firmware manipulating"
 	["module_armbian_firmware,status"]="Active"
 	["module_armbian_firmware,doc_link"]="https://docs.armbian.com/"
@@ -103,11 +103,55 @@ _armbian_firmware_list_json() {
 					| sort_by(.branch as $b | $o | index($b))}'
 }
 
+# The kernel package family of a branch: the running kernel's family, or $2.
+# Rockchip RK3588 ships vendor/legacy as the BSP -rk35xx kernels but
+# current/edge as mainline -rockchip64. The vendor BSP family is
+# BOARDFAMILY=rockchip-rk3588 on some boards (Rock 5B) and BOARDFAMILY=rk35xx
+# on others (NanoPi M5), so match both.
+function _armbian_firmware_family() {
+	local branch="$1" linuxfamily="${2:-${KERNELPKG_LINUXFAMILY}}"
+	if [[ "${BOARDFAMILY}" == "rockchip-rk3588" || "${BOARDFAMILY}" == "rk35xx" ]]; then
+		case "${branch}" in
+			vendor|legacy) linuxfamily="rk35xx" ;;
+			current|edge)  linuxfamily="rockchip64" ;;
+		esac
+	fi
+	echo "${linuxfamily}"
+}
+
+# An apt configuration that waits for the dpkg lock. Another package job
+# (e.g. at the first boot) can hold it. Prints the file name.
+function _armbian_firmware_apt_config() {
+	local apt_config
+	apt_config=$(mktemp) || return 1
+	{
+		[[ -f /etc/apt/apt.conf ]] && echo '#include "/etc/apt/apt.conf";'
+		echo 'DPkg::Lock::Timeout "600";'
+	} > "$apt_config"
+	echo "$apt_config"
+}
+
+# Download the packages into the apt cache. A short network outage must not
+# fail it: try 3 times.
+function _armbian_firmware_fetch() {
+	local try apt_err
+	for try in 1 2 3; do
+		apt_err=$(apt-get install --download-only --allow-downgrades -y "$@" 2>&1 > /dev/null) && return 0
+		if (( try == 3 )); then
+			echo "Error: could not download kernel packages ($*) — network / repository problem. Current kernel left untouched; try again later and report to Armbian forums."
+			[[ -n "$apt_err" ]] && echo "${apt_err}" | tail -n 3
+			return 1
+		fi
+		echo "Download failed, try ${try} of 3. Next try in 15 seconds."
+		sleep 15
+	done
+}
+
 function module_armbian_firmware() {
 	local title="Armbian FW"
 
 	# Convert the example string to an array of available commands
-	# Commands: select, install, show, hold, unhold, repository, help, list
+	# Commands: select, install, show, hold, unhold, repository, help, list, download
 	local commands
 	IFS=' ' read -r -a commands <<< "${module_options["module_armbian_firmware,example"]}"
 
@@ -244,20 +288,8 @@ function module_armbian_firmware() {
 			# ($5 empty -- e.g. an --api call or the autotests harness that wants us
 			# to decide), default to the running kernel's family. Then apply the
 			# per-board exceptions where the family DEPENDS ON THE BRANCH, so a
-			# manual/API branch switch targets the right package. Rockchip RK3588
-			# ships vendor/legacy as the BSP -rk35xx kernels but current/edge as
-			# mainline -rockchip64; without this remap, switching vendor -> current
-			# would look for the nonexistent linux-image-current-rk35xx. The vendor
-			# BSP family is BOARDFAMILY=rockchip-rk3588 on some boards (Rock 5B) and
-			# BOARDFAMILY=rk35xx on others (NanoPi M5), so match both. This mirrors
-			# the naming logic already used by the interactive selector.
-			[[ -z "${linuxfamily}" ]] && linuxfamily="${KERNELPKG_LINUXFAMILY}"
-			if [[ "${BOARDFAMILY}" == "rockchip-rk3588" || "${BOARDFAMILY}" == "rk35xx" ]]; then
-				case "${branch}" in
-					vendor|legacy) linuxfamily="rk35xx" ;;
-					current|edge)  linuxfamily="rockchip64" ;;
-				esac
-			fi
+			# manual/API branch switch targets the right package.
+			linuxfamily=$(_armbian_firmware_family "${branch}" "${linuxfamily}")
 
 			# Idempotency check: don't reinstall if exact version is already present
 			# This prevents unnecessary reboots and saves time
@@ -272,11 +304,7 @@ function module_armbian_firmware() {
 			# Another package job (e.g. at the first boot) can hold the dpkg lock.
 			# Each apt call waits for it, as in the desktop switch.
 			local apt_config
-			apt_config=$(mktemp) || return 1
-			{
-				[[ -f /etc/apt/apt.conf ]] && echo '#include "/etc/apt/apt.conf";'
-				echo 'DPkg::Lock::Timeout "600";'
-			} > "$apt_config"
+			apt_config=$(_armbian_firmware_apt_config) || return 1
 			local -x APT_CONFIG="$apt_config"
 
 			# Update package lists to ensure we have latest repository information
@@ -314,18 +342,7 @@ function module_armbian_firmware() {
 			# Actually download every target package (NOT --simulate) into apt's
 			# cache. If any can't be located or fetched, apt returns non-zero and we
 			# bail out here, BEFORE anything is removed.
-			# A short network outage must not fail the switch: try 3 times.
-			local try apt_err
-			for try in 1 2 3; do
-				apt_err=$(apt-get install --download-only --allow-downgrades -y ${packages[@]} 2>&1 > /dev/null) && break
-				if (( try == 3 )); then
-					echo "Error: could not download kernel packages (${packages[*]}) — network / repository problem. Current kernel left untouched; try again later and report to Armbian forums."
-					[[ -n "$apt_err" ]] && echo "${apt_err}" | tail -n 3
-					return 1
-				fi
-				echo "Download failed, try ${try} of 3. Next try in 15 seconds."
-				sleep 15
-			done
+			_armbian_firmware_fetch ${packages[@]} || return 1
 
 			# Downloads succeeded and are cached. Install the NEW kernel FIRST (before
 			# pruning anything), served from that cache. Two reasons this order
@@ -702,6 +719,7 @@ function module_armbian_firmware() {
 			echo -e "  unhold     - Unset $title packages set as held back."
 			echo -e "  repository - Selects repository and performs update.   switches: [ stable | rolling ]"
 			echo -e "  list       - JSON of the installed and available $title. switches: [ update ]"
+			echo -e "  download   - Download $title packages, no install.    switches: [ \$branch ]"
 			echo
 		;;
 
@@ -717,6 +735,42 @@ function module_armbian_firmware() {
 			fi
 			_armbian_firmware_list_json
 		;;
+
+		# ========================================================================
+		# DOWNLOAD COMMAND: Download the kernel packages of a branch into the
+		# apt cache. No install, no package list update: a later install uses
+		# the same lists, then needs no network. The live ISO install wizard
+		# uses it: the install copies the apt cache to the installed system.
+		# Parameters: $2=branch, $3=linuxfamily
+		# ========================================================================
+		"${commands[8]}")
+			local branch="$2" linuxfamily
+			if [[ ! "${branch}" =~ ^[a-z0-9]+$ ]]; then
+				echo "Error: no kernel branch given" >&2
+				return 1
+			fi
+			linuxfamily=$(_armbian_firmware_family "${branch}" "$3")
+			local apt_config
+			apt_config=$(_armbian_firmware_apt_config) || return 1
+			local -x APT_CONFIG="$apt_config"
+			cat > "/etc/apt/preferences.d/armbian-upgrade-policy" <<- EOT
+			Package: armbian-bsp* armbian-firmware* linux-*
+			Pin: release a=${DISTROID}
+			Pin-Priority: 1001
+			EOT
+			trap "rm -f -- /etc/apt/preferences.d/armbian-upgrade-policy '${apt_config}'" EXIT
+			${module_options["module_armbian_firmware,feature"]} ${commands[2]} "${branch}" "" "hide" "" "$linuxfamily"
+			local rc=0
+			if [[ -z "${packages[*]// }" ]]; then
+				echo "Error: no ${branch}-${linuxfamily} kernel packages found in the selected repository."
+				rc=1
+			else
+				_armbian_firmware_fetch ${packages[@]} || rc=1
+			fi
+			rm -f -- /etc/apt/preferences.d/armbian-upgrade-policy "${apt_config}"
+			return "$rc"
+		;;
+
 		*)
 			# Default to help if invalid command is provided
 			${module_options["module_armbian_firmware,feature"]} ${commands[6]}
