@@ -91,7 +91,7 @@ setup() {
 	apt-get() { echo "$*" >> "${BATS_TEST_TMPDIR}/apt-get"; }
 	run module_armbian_firmware download edge
 	[ "$status" -eq 0 ]
-	[ "$(cat "${BATS_TEST_TMPDIR}/apt-get")" = "install --download-only --allow-downgrades -y linux-image-edge-x86" ]
+	[ "$(cat "${BATS_TEST_TMPDIR}/apt-get")" = "-o DPkg::Lock::Timeout=600 install --download-only --allow-downgrades -y linux-image-edge-x86" ]
 }
 
 @test "download: a failed download tries 3 times, then returns 1" {

@@ -119,24 +119,17 @@ function _armbian_firmware_family() {
 	echo "${linuxfamily}"
 }
 
-# An apt configuration that waits for the dpkg lock. Another package job
-# (e.g. at the first boot) can hold it. Prints the file name.
-function _armbian_firmware_apt_config() {
-	local apt_config
-	apt_config=$(mktemp) || return 1
-	{
-		[[ -f /etc/apt/apt.conf ]] && echo '#include "/etc/apt/apt.conf";'
-		echo 'DPkg::Lock::Timeout "600";'
-	} > "$apt_config"
-	echo "$apt_config"
-}
+# Each apt call waits for the dpkg lock: another package job (e.g. at the
+# first boot) can hold it. A command line option applies after all apt
+# configuration files, so no file can set a shorter timeout.
+_ARMBIAN_FIRMWARE_LOCK_WAIT=(-o DPkg::Lock::Timeout=600)
 
 # Download the packages into the apt cache. A short network outage must not
 # fail it: try 3 times.
 function _armbian_firmware_fetch() {
 	local try apt_err
 	for try in 1 2 3; do
-		apt_err=$(apt-get install --download-only --allow-downgrades -y "$@" 2>&1 > /dev/null) && return 0
+		apt_err=$(apt-get "${_ARMBIAN_FIRMWARE_LOCK_WAIT[@]}" install --download-only --allow-downgrades -y "$@" 2>&1 > /dev/null) && return 0
 		if (( try == 3 )); then
 			echo "Error: could not download kernel packages ($*) — network / repository problem. Current kernel left untouched; try again later and report to Armbian forums."
 			[[ -n "$apt_err" ]] && echo "${apt_err}" | tail -n 3
@@ -301,15 +294,9 @@ function module_armbian_firmware() {
 				fi
 			fi
 
-			# Another package job (e.g. at the first boot) can hold the dpkg lock.
-			# Each apt call waits for it, as in the desktop switch.
-			local apt_config
-			apt_config=$(_armbian_firmware_apt_config) || return 1
-			local -x APT_CONFIG="$apt_config"
-
 			# Update package lists to ensure we have latest repository information
 			# This is critical for beta repositories which are updated frequently
-			pkg_update
+			apt_operation_progress update "${_ARMBIAN_FIRMWARE_LOCK_WAIT[@]}"
 
 			# Create temporary APT pinning policy to force packages from current release
 			# Priority 1001 ensures these packages won't be upgraded to different versions
@@ -319,7 +306,7 @@ function module_armbian_firmware() {
 			Pin: release a=${DISTROID}
 			Pin-Priority: 1001
 			EOT
-			trap "rm -f -- /etc/apt/preferences.d/armbian-upgrade-policy '${apt_config}'" EXIT
+			trap '{ rm -f -- "/etc/apt/preferences.d/armbian-upgrade-policy"; }' EXIT
 
 			# Generate the list of packages to install based on branch and version
 			# The "hide" parameter suppresses output since we're using the list programmatically
@@ -379,13 +366,13 @@ function module_armbian_firmware() {
 			done
 
 			if [[ ${#hdr_pkgs[@]} -gt 0 ]] \
-				&& ! DEBIAN_FRONTEND=noninteractive apt-get install --allow-downgrades -y "${hdr_pkgs[@]}" > /dev/null 2>&1; then
+				&& ! DEBIAN_FRONTEND=noninteractive apt-get "${_ARMBIAN_FIRMWARE_LOCK_WAIT[@]}" install --allow-downgrades -y "${hdr_pkgs[@]}" > /dev/null 2>&1; then
 				rm -f /etc/apt/preferences.d/armbian-upgrade-policy
 				echo "Error: kernel headers install failed — current kernel left in place. Try again later and report to the Armbian forums."
 				return 1
 			fi
 
-			if ! DEBIAN_FRONTEND=noninteractive apt-get install --allow-downgrades -y "${rest_pkgs[@]}" > /dev/null 2>&1; then
+			if ! DEBIAN_FRONTEND=noninteractive apt-get "${_ARMBIAN_FIRMWARE_LOCK_WAIT[@]}" install --allow-downgrades -y "${rest_pkgs[@]}" > /dev/null 2>&1; then
 				rm -f /etc/apt/preferences.d/armbian-upgrade-policy
 				echo "Error: kernel install failed — current kernel left in place. Try again later and report to the Armbian forums."
 				return 1
@@ -426,7 +413,7 @@ function module_armbian_firmware() {
 				# once after fixing any half-configured state, and report clearly
 				# what could not be removed. The new kernel is already installed and
 				# verified above, so a leftover old one is a warning, not fatal.
-				DEBIAN_FRONTEND=noninteractive apt-get purge -y "${stale[@]}" > /dev/null 2>&1 || true
+				DEBIAN_FRONTEND=noninteractive apt-get "${_ARMBIAN_FIRMWARE_LOCK_WAIT[@]}" purge -y "${stale[@]}" > /dev/null 2>&1 || true
 				# Any state other than 'not-installed' means the purge did not
 				# finish. A postrm that fails leaves half-installed / unpacked /
 				# half-configured, and a purge that degrades to a plain remove
@@ -444,7 +431,7 @@ function module_armbian_firmware() {
 					# a transient dpkg lock or a half-configured package can clear
 					# on a second pass
 					DEBIAN_FRONTEND=noninteractive dpkg --configure -a > /dev/null 2>&1 || true
-					DEBIAN_FRONTEND=noninteractive apt-get purge -y "${leftover[@]}" > /dev/null 2>&1 || true
+					DEBIAN_FRONTEND=noninteractive apt-get "${_ARMBIAN_FIRMWARE_LOCK_WAIT[@]}" purge -y "${leftover[@]}" > /dev/null 2>&1 || true
 					local still=()
 					for spkg in "${leftover[@]}"; do
 						spkg_state="$(dpkg-query -W -f='${db:Status-Status}\n' "$spkg" 2>/dev/null)" || continue
@@ -750,15 +737,12 @@ function module_armbian_firmware() {
 				return 1
 			fi
 			linuxfamily=$(_armbian_firmware_family "${branch}" "$3")
-			local apt_config
-			apt_config=$(_armbian_firmware_apt_config) || return 1
-			local -x APT_CONFIG="$apt_config"
 			cat > "/etc/apt/preferences.d/armbian-upgrade-policy" <<- EOT
 			Package: armbian-bsp* armbian-firmware* linux-*
 			Pin: release a=${DISTROID}
 			Pin-Priority: 1001
 			EOT
-			trap "rm -f -- /etc/apt/preferences.d/armbian-upgrade-policy '${apt_config}'" EXIT
+			trap '{ rm -f -- "/etc/apt/preferences.d/armbian-upgrade-policy"; }' EXIT
 			${module_options["module_armbian_firmware,feature"]} ${commands[2]} "${branch}" "" "hide" "" "$linuxfamily"
 			local rc=0
 			if [[ -z "${packages[*]// }" ]]; then
@@ -767,7 +751,7 @@ function module_armbian_firmware() {
 			else
 				_armbian_firmware_fetch ${packages[@]} || rc=1
 			fi
-			rm -f -- /etc/apt/preferences.d/armbian-upgrade-policy "${apt_config}"
+			rm -f -- /etc/apt/preferences.d/armbian-upgrade-policy
 			return "$rc"
 		;;
 
