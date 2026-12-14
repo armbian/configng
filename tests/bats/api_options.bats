@@ -193,3 +193,9 @@ setup() {
 	[ "$status" -ne 0 ]
 	[[ "$output" == *"not a FAT or exFAT partition"* ]]
 }
+
+@test "recovery USB: a trailing --luks or --usb gives the usage" {
+	run partitioner_api recovery-usb --usb /dev/sda1 --luks
+	[ "$status" -ne 0 ]
+	[[ "$output" == *"usage: armbian-install --api recovery-usb"* ]]
+}
