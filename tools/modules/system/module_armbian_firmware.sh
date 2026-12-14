@@ -269,6 +269,16 @@ function module_armbian_firmware() {
 				fi
 			fi
 
+			# Another package job (e.g. at the first boot) can hold the dpkg lock.
+			# Each apt call waits for it, as in the desktop switch.
+			local apt_config
+			apt_config=$(mktemp) || return 1
+			{
+				[[ -f /etc/apt/apt.conf ]] && echo '#include "/etc/apt/apt.conf";'
+				echo 'DPkg::Lock::Timeout "600";'
+			} > "$apt_config"
+			local -x APT_CONFIG="$apt_config"
+
 			# Update package lists to ensure we have latest repository information
 			# This is critical for beta repositories which are updated frequently
 			pkg_update
@@ -281,7 +291,7 @@ function module_armbian_firmware() {
 			Pin: release a=${DISTROID}
 			Pin-Priority: 1001
 			EOT
-			trap '{ rm -f -- "/etc/apt/preferences.d/armbian-upgrade-policy"; }' EXIT
+			trap "rm -f -- /etc/apt/preferences.d/armbian-upgrade-policy '${apt_config}'" EXIT
 
 			# Generate the list of packages to install based on branch and version
 			# The "hide" parameter suppresses output since we're using the list programmatically
@@ -304,10 +314,18 @@ function module_armbian_firmware() {
 			# Actually download every target package (NOT --simulate) into apt's
 			# cache. If any can't be located or fetched, apt returns non-zero and we
 			# bail out here, BEFORE anything is removed.
-			if ! apt-get install --download-only --allow-downgrades -y ${packages[@]} > /dev/null 2>&1; then
-				echo "Error: could not download kernel packages (${packages[*]}) — network / repository problem. Current kernel left untouched; try again later and report to Armbian forums."
-				return 1
-			fi
+			# A short network outage must not fail the switch: try 3 times.
+			local try apt_err
+			for try in 1 2 3; do
+				apt_err=$(apt-get install --download-only --allow-downgrades -y ${packages[@]} 2>&1 > /dev/null) && break
+				if (( try == 3 )); then
+					echo "Error: could not download kernel packages (${packages[*]}) — network / repository problem. Current kernel left untouched; try again later and report to Armbian forums."
+					[[ -n "$apt_err" ]] && echo "${apt_err}" | tail -n 3
+					return 1
+				fi
+				echo "Download failed, try ${try} of 3. Next try in 15 seconds."
+				sleep 15
+			done
 
 			# Downloads succeeded and are cached. Install the NEW kernel FIRST (before
 			# pruning anything), served from that cache. Two reasons this order
