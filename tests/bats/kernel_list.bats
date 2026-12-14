@@ -86,3 +86,28 @@ setup() {
 	[ "$(cat "$BATS_TEST_TMPDIR/refresh")" = called ]
 	[ "$(jq -r .installed.branch <<<"$output")" != null ]
 }
+
+@test "download: the packages of the branch go to the apt cache, no install" {
+	apt-get() { echo "$*" >> "${BATS_TEST_TMPDIR}/apt-get"; }
+	run module_armbian_firmware download edge
+	[ "$status" -eq 0 ]
+	[ "$(cat "${BATS_TEST_TMPDIR}/apt-get")" = "install --download-only --allow-downgrades -y linux-image-edge-x86" ]
+}
+
+@test "download: a failed download tries 3 times, then returns 1" {
+	apt-get() { echo x >> "${BATS_TEST_TMPDIR}/apt-get"; echo "E: no network" >&2; return 100; }
+	sleep() { :; }
+	run module_armbian_firmware download edge
+	[ "$status" -eq 1 ]
+	[ "$(wc -l < "${BATS_TEST_TMPDIR}/apt-get")" -eq 3 ]
+	[[ "$output" == *"E: no network"* ]]
+}
+
+@test "download: no branch or a branch without packages returns 1" {
+	apt-get() { echo x >> "${BATS_TEST_TMPDIR}/apt-get"; }
+	run module_armbian_firmware download
+	[ "$status" -eq 1 ]
+	run module_armbian_firmware download vendor
+	[ "$status" -eq 1 ]
+	[ ! -e "${BATS_TEST_TMPDIR}/apt-get" ]
+}
