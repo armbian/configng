@@ -446,6 +446,60 @@ _crypt_teardown() {
 	grep -qx 'UMASK=0077' "$ROOTFS/etc/initramfs-tools/conf.d/key-umask.conf"
 }
 
+@test "loopback crypt: security key - a recovery key replaces the keyfile, crypttab asks" {
+	_crypt_setup
+	CRYPTROOT_AUTOUNLOCK=yes
+	CRYPTROOT_SECURITY_KEY=yes
+	CRYPTROOT_RECOVERY_KEY_FILE="$BATS_TEST_TMPDIR/recovery"
+	# No key in the test: the enrollment succeeds without a touch.
+	systemd-cryptenroll() { return 0; }
+	local plan part; plan="$(install_plan_layout uefi ext4 1 $((8*1024*1024*1024)) 512 0 "" 1)"
+	install_apply_partitions "$LOOP" "$plan" >/dev/null
+	part="${LOOP}p3"
+	run install_crypt_format "$part" "$BATS_TEST_TMPDIR/key"
+	[ "$status" -eq 0 ] || { _crypt_teardown; false; }
+	run install_crypt_configure_target "$ROOTFS" "$part" "$BATS_TEST_TMPDIR/key"
+	# Line 1 the recovery key, line 2 the LUKS UUID.
+	local rk ruuid; { read -r rk; read -r ruuid; } <"$BATS_TEST_TMPDIR/recovery"
+	local opens_rk=0 opens_key=0
+	printf '%s' "$rk" | cryptsetup open --test-passphrase --key-file - "$part" && opens_rk=1
+	cryptsetup open --test-passphrase --key-file "$BATS_TEST_TMPDIR/key" "$part" 2>/dev/null && opens_key=1
+	_crypt_teardown
+	[ "$status" -eq 0 ]
+	[[ "$rk" =~ ^[0-9]{5}(-[0-9]{5}){7}$ ]]
+	[ "$ruuid" = "$(blkid -s UUID -o value "$part")" ]
+	[ "$(stat -c %a "$BATS_TEST_TMPDIR/recovery")" = 600 ]
+	[ "$opens_rk" = 1 ]
+	[ "$opens_key" = 0 ]
+	[ ! -e "$ROOTFS/etc/rootfs.key" ]
+	grep -qx "$CRYPTROOT_MAPPER UUID=$(blkid -s UUID -o value "$part") none luks,initramfs" "$ROOTFS/etc/crypttab"
+	[ -f "$ROOTFS/etc/armbian/luks-own-volume-key" ]
+}
+
+@test "loopback crypt: recovery USB - a key file on the stick opens the root" {
+	_crypt_setup
+	command -v mkfs.vfat >/dev/null || skip "mkfs.vfat not available"
+	CRYPTROOT_PASSPHRASE="11111-22222"
+	local plan part stick; plan="$(install_plan_layout uefi ext4 1 $((8*1024*1024*1024)) 512 0 "" 1)"
+	install_apply_partitions "$LOOP" "$plan" >/dev/null
+	part="${LOOP}p3"
+	run install_crypt_format "$part" "$BATS_TEST_TMPDIR/key"
+	cryptsetup close "$INSTALL_CRYPT_OPEN"
+	truncate -s 64M "$BATS_TEST_TMPDIR/stick.img"
+	mkfs.vfat "$BATS_TEST_TMPDIR/stick.img" >/dev/null
+	stick="$(losetup -f --show "$BATS_TEST_TMPDIR/stick.img")"
+	install_recovery_usb_list() { printf '%s\tSTICK\t1\n' "$stick"; }
+	CRYPTROOT_RECOVERY_KEY="11111-22222" run install_recovery_usb "$part" "$stick"
+	local name="armbian-recovery-$(cryptsetup luksUUID "$part" | cut -c1-8).key" opens=0 mnt
+	mnt="$(mktemp -d)"; mount -o ro "$stick" "$mnt"
+	cryptsetup open --test-passphrase --key-file "$mnt/$name" "$part" && opens=1
+	umount "$mnt"; rmdir "$mnt"; losetup -d "$stick"
+	_crypt_teardown
+	[ "$status" -eq 0 ]
+	[ "$output" = "$name" ]
+	[ "$opens" = 1 ]
+}
+
 @test "crypt target: a copy of an encrypted system loses its crypt entries and image key" {
 	ROOTFS="$BATS_TEST_TMPDIR/rootfs"
 	mkdir -p "$ROOTFS/etc/cryptsetup-initramfs" "$ROOTFS/etc/systemd/system/multi-user.target.wants"

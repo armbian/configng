@@ -1882,6 +1882,12 @@ install_crypt_check() {
 		install_log ERR "crypt: set a passphrase or the autounlock"
 		return "$INSTALL_EX_USAGE"
 	fi
+	if install_crypt_security_key_enabled; then
+		install_security_key_supported \
+			|| { install_log ERR "crypt: this system cannot unlock with a security key (armbian-fido2 hook, systemd-cryptenroll, libfido2)"; return "$INSTALL_EX_TOOL"; }
+		install_security_key_present \
+			|| { install_log ERR "crypt: no security key found: insert it"; return "$INSTALL_EX_USAGE"; }
+	fi
 	if [[ "$CRYPTROOT_SSH_UNLOCK" == yes ]]; then
 		[[ "$CRYPTROOT_SSH_UNLOCK_PORT" =~ ^[0-9]+$ ]] \
 			|| { install_log ERR "crypt: bad SSH unlock port '$CRYPTROOT_SSH_UNLOCK_PORT'"; return "$INSTALL_EX_USAGE"; }
@@ -1926,6 +1932,155 @@ install_crypt_format() {
 	[[ -b "/dev/mapper/$INSTALL_CRYPT_OPEN" ]] \
 		|| { install_log ERR "crypt: /dev/mapper/$INSTALL_CRYPT_OPEN missing after open"; return "$INSTALL_EX_FORMAT"; }
 	install_log INFO "crypt: $part is LUKS, open at /dev/mapper/$INSTALL_CRYPT_OPEN"
+	if install_crypt_security_key_enabled; then
+		install_crypt_security_key "$part" "$keyfile" || { install_crypt_close; return "$INSTALL_EX_FORMAT"; }
+	fi
+}
+
+# ---- security key (FIDO2) ---------------------------------------------------
+#
+#   CRYPTROOT_SECURITY_KEY=yes      a FIDO2 security key unlocks the root at
+#                                   boot, with a touch. A recovery key unlocks
+#                                   without it. No keyfile stays in the initramfs.
+#   CRYPTROOT_RECOVERY_KEY_FILE     where to write the recovery key (mode 600).
+#                                   Unset: the CLI prints it at the end.
+# The target needs the armbian-fido2 initramfs hook (armbian-bsp-cli). The
+# install makes a new volume key, so the key slot protects this disk only.
+
+install_crypt_security_key_enabled() { [[ "${CRYPTROOT_SECURITY_KEY:-no}" == yes ]]; }
+
+install_security_key_supported() {
+	# True when the running system, and so its copy, can unlock with a key.
+	[[ -f /usr/share/initramfs-tools/hooks/armbian-fido2 ]] \
+		&& command -v systemd-cryptenroll >/dev/null 2>&1 \
+		&& compgen -G '/usr/lib/*/cryptsetup/libcryptsetup-token-systemd-fido2.so' >/dev/null \
+		&& compgen -G '/usr/lib/*/libfido2.so.1' >/dev/null
+}
+
+install_security_key_present() {
+	# True when a FIDO2 device is plugged in: a hidraw node with the FIDO usage page 0xF1D0.
+	local d
+	for d in /sys/class/hidraw/hidraw*; do
+		[[ -r "$d/device/report_descriptor" ]] || continue
+		[[ "$(od -An -tx1 -v "$d/device/report_descriptor" | tr -d ' \n')" == *06d0f1* ]] && return 0
+	done
+	return 1
+}
+
+install_recovery_code() {
+	# 8 groups of 5 digits, about 133 bits, as armbian-security-key. Digits:
+	# the same keys on most keyboard layouts.
+	local d="" i code=""
+	while (( ${#d} < 40 )); do d+="$(head -c 1024 /dev/urandom | LC_ALL=C tr -dc 0-9)"; done
+	for (( i = 0; i < 40; i += 5 )); do code+="${d:i:5}-"; done
+	printf '%s' "${code%-}"
+}
+
+install_crypt_security_key() {
+	# install_crypt_security_key <luks_partition> <keyfile>
+	# Enroll the security key and a recovery key. With autounlock, then remove
+	# the keyfile slot: the key replaces it. A passphrase stays valid.
+	local part="$1" keyfile="$2" rk tmp rc=0
+	local -a unlock addkey
+	if [[ "$CRYPTROOT_AUTOUNLOCK" == yes ]]; then
+		unlock=(--unlock-key-file="$keyfile")
+		addkey=(--key-file "$keyfile")
+	else
+		addkey=(--key-file -)
+	fi
+	echo "Touch the security key." >&2
+	install_log INFO "crypt: waiting for a touch of the security key"
+	PASSWORD="${CRYPTROOT_PASSPHRASE:-}" systemd-cryptenroll "${unlock[@]}" --fido2-device=auto \
+		--fido2-with-client-pin=no --fido2-with-user-presence=yes "$part" >>"$INSTALL_LOG" 2>&1 \
+		|| { install_log ERR "crypt: the security key was not enrolled (no touch?)"; return "$INSTALL_EX_FORMAT"; }
+	rk="$(install_recovery_code)"
+	tmp="$(umask 077; mktemp)" || return "$INSTALL_EX_FORMAT"
+	printf '%s' "$rk" >"$tmp" || rc=1
+	# PBKDF2: argon2 can run out of memory in the initramfs of a small board.
+	if [[ "$rc" == 0 && "$CRYPTROOT_AUTOUNLOCK" == yes ]]; then
+		cryptsetup luksAddKey -q --pbkdf pbkdf2 "${addkey[@]}" "$part" "$tmp" >>"$INSTALL_LOG" 2>&1 || rc=1
+	elif [[ "$rc" == 0 ]]; then
+		printf '%s' "$CRYPTROOT_PASSPHRASE" | cryptsetup luksAddKey -q --pbkdf pbkdf2 "${addkey[@]}" "$part" "$tmp" >>"$INSTALL_LOG" 2>&1 || rc=1
+	fi
+	shred -u "$tmp" 2>/dev/null || rm -f "$tmp"
+	[[ "$rc" == 0 ]] || { install_log ERR "crypt: the recovery key was not added"; return "$INSTALL_EX_FORMAT"; }
+	if [[ "$CRYPTROOT_AUTOUNLOCK" == yes ]]; then
+		cryptsetup luksRemoveKey "$part" "$keyfile" >>"$INSTALL_LOG" 2>&1 \
+			|| { install_log ERR "crypt: cannot remove the install keyfile slot"; return "$INSTALL_EX_FORMAT"; }
+	fi
+	INSTALL_RECOVERY_KEY="$rk"
+	# Line 2: the LUKS UUID, for a recovery key file on a USB stick (--api recovery-usb).
+	if [[ -n "${CRYPTROOT_RECOVERY_KEY_FILE:-}" ]]; then
+		( umask 077; printf '%s\n%s\n' "$rk" "$(cryptsetup luksUUID "$part")" >"$CRYPTROOT_RECOVERY_KEY_FILE" ) \
+			|| { install_log ERR "crypt: cannot write $CRYPTROOT_RECOVERY_KEY_FILE"; return "$INSTALL_EX_FORMAT"; }
+	fi
+	install_log INFO "crypt: the security key and a recovery key unlock $part"
+}
+
+_install_recovery_usb_pick() {
+	# Pure: from lsblk -J -l -b -o NAME,PKNAME,PATH,TYPE,TRAN,FSTYPE,LABEL,SIZE,MOUNTPOINTS
+	# (a flat list: PKNAME names the disk of a partition) on stdin, print
+	# "path<TAB>label<TAB>size" of the FAT and exFAT partitions on USB disks
+	# without an ISO (the install media). A desktop mounts a stick under /media
+	# or /run/media: that counts as unmounted. Another mount (a system on USB,
+	# its /boot/efi) excludes the disk.
+	jq -r '[.blockdevices[]] as $all
+		| $all[] | select(.type == "part" and (.fstype == "vfat" or .fstype == "exfat"))
+		| . as $p
+		| ($all[] | select(.type == "disk" and .name == $p.pkname)) as $d
+		| select($d.tran == "usb" and $d.fstype != "iso9660")
+		| select([$all[] | select(.name == $d.name or .pkname == $d.name)
+			| .mountpoints // [] | .[] | select(. != null)
+			| select(startswith("/media/") or startswith("/run/media/") | not)] | length == 0)
+		| select([$all[] | select(.pkname == $d.name and .fstype == "iso9660")] | length == 0)
+		| [$p.path, ($p.label // ""), ($p.size | tostring)] | @tsv'
+}
+
+install_recovery_usb_list() {
+	# The USB stick partitions that can take a recovery key file.
+	lsblk -J -l -b -o NAME,PKNAME,PATH,TYPE,TRAN,FSTYPE,LABEL,SIZE,MOUNTPOINTS 2>/dev/null | _install_recovery_usb_pick
+}
+
+install_recovery_usb() {
+	# install_recovery_usb <luks_device> <usb_partition>
+	# Add a random key file slot to <luks_device>, unlocked with the recovery
+	# key in CRYPTROOT_RECOVERY_KEY, and write the file armbian-recovery-<first
+	# 8 of the LUKS UUID>.key to <usb_partition>. The initramfs (armbian-fido2)
+	# looks for it when the security key is missing. A failure removes the slot.
+	local dev="$1" usb="$2" uuid name tmp mnt rc=0
+	[[ -n "${CRYPTROOT_RECOVERY_KEY:-}" ]] || { echo "armbian-install: CRYPTROOT_RECOVERY_KEY is not set" >&2; return "$INSTALL_EX_USAGE"; }
+	cryptsetup isLuks "$dev" 2>/dev/null || { echo "armbian-install: $dev is not LUKS" >&2; return "$INSTALL_EX_USAGE"; }
+	install_recovery_usb_list | cut -f1 | grep -qxF "$usb" \
+		|| { echo "armbian-install: $usb is not a FAT or exFAT partition on a USB stick" >&2; return "$INSTALL_EX_USAGE"; }
+	# A desktop mount: other users could read the key file. Unmount it first.
+	while findmnt -rno TARGET -S "$usb" >/dev/null 2>&1; do
+		umount "$usb" 2>/dev/null || { echo "armbian-install: $usb is in use: close its files, then try again" >&2; return "$INSTALL_EX_USAGE"; }
+	done
+	uuid="$(cryptsetup luksUUID "$dev")" || return "$INSTALL_EX_USAGE"
+	name="armbian-recovery-${uuid:0:8}.key"
+	tmp="$(umask 077; mktemp)" || return "$INSTALL_EX_FORMAT"
+	head -c 64 /dev/urandom >"$tmp" && [[ "$(stat -c %s "$tmp")" == 64 ]] || rc=1
+	# A random key: the minimum PBKDF2 cost, as armbian-security-key.
+	[[ "$rc" == 0 ]] && { printf '%s' "$CRYPTROOT_RECOVERY_KEY" | cryptsetup luksAddKey -q --pbkdf pbkdf2 --pbkdf-force-iterations 1000 \
+		--key-file - "$dev" "$tmp" >/dev/null 2>&1 || rc=2; }
+	if [[ "$rc" == 0 ]]; then
+		# Root only while the file is written: FAT has no file permissions.
+		mnt="$(mktemp -d)" && mount -o umask=077 "$usb" "$mnt" || rc=3
+		if [[ "$rc" == 0 ]]; then
+			rm -f "$mnt/$name"
+			{ cat "$tmp" >"$mnt/$name" && sync -f "$mnt/$name"; } || rc=3
+			umount "$mnt" || rc=3
+		fi
+		rmdir "$mnt" 2>/dev/null
+		[[ "$rc" == 0 ]] || cryptsetup luksRemoveKey "$dev" "$tmp" >/dev/null 2>&1
+	fi
+	shred -u "$tmp" 2>/dev/null || rm -f "$tmp"
+	case "$rc" in
+		0) echo "$name" ;;
+		1) echo "armbian-install: cannot make a key file" >&2; return "$INSTALL_EX_FORMAT" ;;
+		2) echo "armbian-install: the recovery key does not open $dev" >&2; return "$INSTALL_EX_USAGE" ;;
+		*) echo "armbian-install: cannot write $name to $usb" >&2; return "$INSTALL_EX_TRANSFER" ;;
+	esac
 }
 
 install_crypt_close() {
@@ -1989,7 +2144,10 @@ install_crypt_configure_target() {
 	local uuid keyspec=none
 	uuid="$(blkid -s UUID -o value "$part" 2>/dev/null)"
 	[[ -n "$uuid" ]] || { install_log ERR "crypt: no UUID on $part"; return "$INSTALL_EX_BOOTCFG"; }
-	if [[ "$CRYPTROOT_AUTOUNLOCK" == yes ]]; then
+	# A new LUKS container: armbian-security-key enroll-disk needs this mark.
+	mkdir -p "$rootfs/etc/armbian" && touch "$rootfs/etc/armbian/luks-own-volume-key"
+	# A security key replaces the keyfile: the initramfs asks for the key.
+	if [[ "$CRYPTROOT_AUTOUNLOCK" == yes ]] && ! install_crypt_security_key_enabled; then
 		keyspec=/etc/rootfs.key
 		install -m 600 "$keyfile" "$rootfs/etc/rootfs.key" \
 			|| { install_log ERR "crypt: cannot copy the keyfile"; return "$INSTALL_EX_BOOTCFG"; }

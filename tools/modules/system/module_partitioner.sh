@@ -802,7 +802,8 @@ partitioner_cli_install() {
 			--no-encrypt) CRYPTROOT_ENABLE=no INSTALL_IMAGE_DECRYPT=yes; shift ;;
 			--autounlock) CRYPTROOT_AUTOUNLOCK=yes; shift ;;
 			--ssh-unlock) CRYPTROOT_SSH_UNLOCK=yes; shift ;;
-			--passphrase-file|--ssh-unlock-port|--ssh-unlock-keys|--mapper|--luks-params)
+			--security-key) CRYPTROOT_SECURITY_KEY=yes; shift ;;
+			--passphrase-file|--ssh-unlock-port|--ssh-unlock-keys|--mapper|--luks-params|--recovery-key-file)
 				[[ $# -ge 2 ]] || { echo "armbian-install: $1 requires a value" >&2; return "$INSTALL_EX_USAGE"; }
 				case "$1" in
 					--passphrase-file) pwfile="$2" ;;
@@ -810,6 +811,7 @@ partitioner_cli_install() {
 					--ssh-unlock-keys) CRYPTROOT_SSH_UNLOCK_KEYS="$2" ;;
 					--mapper)          CRYPTROOT_MAPPER="$2" ;;
 					--luks-params)     CRYPTROOT_PARAMETERS="$2" ;;
+					--recovery-key-file) CRYPTROOT_RECOVERY_KEY_FILE="$2" ;;
 				esac
 				shift 2 ;;
 			--progress) info=2; shift ;;
@@ -818,6 +820,10 @@ partitioner_cli_install() {
 		esac
 	done
 
+	if [[ "${CRYPTROOT_SECURITY_KEY:-no}" == yes && "${CRYPTROOT_ENABLE:-no}" != yes ]]; then
+		echo "armbian-install: --security-key needs --encrypt" >&2
+		return "$INSTALL_EX_USAGE"
+	fi
 	[[ -b "$target" ]] || { echo "armbian-install: --target must be a block device" >&2; return "$INSTALL_EX_NODEV"; }
 	# Default: btrfs when the install clones the btrfs root image of a live ISO, else ext4.
 	if [[ -z "$fs" ]]; then
@@ -845,7 +851,7 @@ partitioner_cli_install() {
 				return "$INSTALL_EX_USAGE"
 			fi
 		fi
-		export CRYPTROOT_ENABLE CRYPTROOT_PASSPHRASE CRYPTROOT_AUTOUNLOCK CRYPTROOT_SSH_UNLOCK CRYPTROOT_SSH_UNLOCK_PORT CRYPTROOT_SSH_UNLOCK_KEYS CRYPTROOT_MAPPER CRYPTROOT_PARAMETERS
+		export CRYPTROOT_ENABLE CRYPTROOT_PASSPHRASE CRYPTROOT_AUTOUNLOCK CRYPTROOT_SSH_UNLOCK CRYPTROOT_SSH_UNLOCK_PORT CRYPTROOT_SSH_UNLOCK_KEYS CRYPTROOT_MAPPER CRYPTROOT_PARAMETERS CRYPTROOT_SECURITY_KEY CRYPTROOT_RECOVERY_KEY_FILE
 	fi
 	# The checks and the engine use kernel names, so resolve /dev/disk/by-id
 	# or by-path links.
@@ -943,6 +949,9 @@ partitioner_cli_install() {
 	fi
 	local rc=$?
 	[[ "$rc" == 0 ]] && echo "Done." >&"$info" || echo "Failed (code $rc). See ${INSTALL_LOG:-install log}." >&2
+	if [[ "$rc" == 0 && -n "${INSTALL_RECOVERY_KEY:-}" && -z "${CRYPTROOT_RECOVERY_KEY_FILE:-}" ]]; then
+		echo "Recovery key (it unlocks without the security key, keep it safe): $INSTALL_RECOVERY_KEY" >&2
+	fi
 	return "$rc"
 }
 
@@ -1143,6 +1152,23 @@ partitioner_api() {
 			fi
 			[[ "$boot" == uefi ]] && uefi=1
 			install_plan_layout "$boot" "$fs" "$uefi" "$cap" "$sec" 0 "" "$crypt" ;;
+		recovery-usb-list)
+			# TSV: the USB stick partitions for a recovery key file (path, label, bytes).
+			install_recovery_usb_list ;;
+		recovery-usb)
+			# --luks <device|UUID=x> --usb <partition>, recovery key in CRYPTROOT_RECOVERY_KEY.
+			# Prints the name of the key file.
+			local ru_luks="" ru_usb=""
+			while [[ $# -gt 0 ]]; do
+				case "$1" in
+					--luks) ru_luks="${2:-}"; shift 2 ;;
+					--usb)  ru_usb="${2:-}";  shift 2 ;;
+					*) echo "armbian-install: unknown argument '$1'" >&2; return "$INSTALL_EX_USAGE" ;;
+				esac
+			done
+			[[ -n "$ru_luks" && -n "$ru_usb" ]] || { echo "usage: armbian-install --api recovery-usb --luks <device|UUID=x> --usb <partition>" >&2; return "$INSTALL_EX_USAGE"; }
+			[[ "$ru_luks" == UUID=* ]] && ru_luks="$(blkid -U "${ru_luks#UUID=}")"
+			install_recovery_usb "$ru_luks" "$ru_usb" ;;
 		clone-boot)
 			# Can a clone start from --target on its own: yes, spi (with clone --spi) or no.
 			[[ "${1:-}" == --target && -n "${2:-}" ]] || { echo "usage: armbian-install --api clone-boot --target /dev/X" >&2; return "$INSTALL_EX_USAGE"; }
@@ -1209,11 +1235,15 @@ partitioner_api_options() {
 	[[ -d /sys/firmware/efi ]] && install_disk_has_bitlocker "$target" && bitlocker=true
 	[[ " ${modes[*]} " == *" uefi-dualboot "* ]] && dualboot="$(partitioner_api_dualboot "$target")"
 
+	local security_key=false
+	install_security_key_supported && security_key=true
 	jq -n --arg target "$target" --arg role "$role" --arg error "$error" \
+		--argjson security_key "$security_key" \
 		--argjson size "$(blockdev --getsize64 "$target" 2>/dev/null || echo 0)" \
 		--argjson modes "$modes_json" --argjson bitlocker "$bitlocker" --argjson dualboot "$dualboot" \
 		'{target: $target, role: $role, size: $size, error: $error, modes: $modes,
-			fs: $ARGS.positional, bitlocker: $bitlocker, dualboot: $dualboot}' --args "${fs[@]}"
+			fs: $ARGS.positional, bitlocker: $bitlocker, dualboot: $dualboot,
+			security_key: $security_key}' --args "${fs[@]}"
 }
 
 # The dual-boot facts of a disk with Windows, as JSON. min_new_mib is the
@@ -1305,6 +1335,15 @@ partitioner_help() {
 	    --ssh-unlock-keys <file>  CRYPTROOT_SSH_UNLOCK_KEYS (default /root/.ssh/authorized_keys)
 	    --mapper <name>           CRYPTROOT_MAPPER (default armbian-root)
 	    --luks-params "<opts>"    CRYPTROOT_PARAMETERS (default --pbkdf pbkdf2)
+	    --security-key            CRYPTROOT_SECURITY_KEY=yes: a FIDO2 security key
+	                              (touch) unlocks the root; with --autounlock no
+	                              keyfile stays. Prints a recovery key.
+	    --recovery-key-file <file>  CRYPTROOT_RECOVERY_KEY_FILE: write the
+	                              recovery key there, not to stderr
+
+	Recovery key file on a USB stick (the boot uses it without the security key):
+	  armbian-install --api recovery-usb-list
+	  CRYPTROOT_RECOVERY_KEY=<key> armbian-install --api recovery-usb --luks UUID=<uuid> --usb /dev/sdX1
 
 	Encrypted NVMe install, passphrase asked:
 	  armbian-install --target /dev/nvme0n1 --boot spi --fs ext4 --encrypt --yes

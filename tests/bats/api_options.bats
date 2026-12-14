@@ -31,6 +31,15 @@ setup() {
 	[ "$(jq -r .dualboot <<<"$output")" = "null" ]
 }
 
+@test "options: security_key tells whether a security key can unlock the root" {
+	install_security_key_supported() { return 1; }
+	run partitioner_api_options /dev/nvme0n1
+	[ "$(jq -r .security_key <<<"$output")" = false ]
+	install_security_key_supported() { return 0; }
+	run partitioner_api_options /dev/nvme0n1
+	[ "$(jq -r .security_key <<<"$output")" = true ]
+}
+
 @test "options: a live ISO with a root image offers btrfs first, the default" {
 	install_image_source() { echo /run/live/medium/live/filesystem.btrfs; }
 	install_fs_kernel_supported() { return 0; }
@@ -147,4 +156,40 @@ setup() {
 	partitioner_cli_install --no-encrypt --encrypt --target /nonexistent || true
 	[ "$CRYPTROOT_ENABLE" = yes ]
 	[ "$INSTALL_IMAGE_DECRYPT" = no ]
+}
+
+@test "CLI: --security-key needs --encrypt" {
+	run partitioner_cli_install --security-key --target /nonexistent
+	[ "$status" -ne 0 ]
+	[[ "$output" == *"--security-key needs --encrypt"* ]]
+}
+
+@test "recovery USB: FAT and exFAT partitions of USB sticks, not the ISO stick or a system disk" {
+	# The flat form of lsblk -l: PKNAME names the disk.
+	local json='{"blockdevices":[
+		{"name": "sda", "pkname": null, "path": "/dev/sda", "type": "disk", "tran": "usb", "fstype": null, "label": null, "size": 8000000000, "mountpoints": [null]},
+		{"name": "sda1", "pkname": "sda", "path": "/dev/sda1", "type": "part", "tran": null, "fstype": "vfat", "label": "KEYS", "size": 7999000000, "mountpoints": [null]},
+		{"name": "sdb", "pkname": null, "path": "/dev/sdb", "type": "disk", "tran": "usb", "fstype": "iso9660", "label": "ARMBIAN", "size": 4000000000, "mountpoints": [null]},
+		{"name": "sdb2", "pkname": "sdb", "path": "/dev/sdb2", "type": "part", "tran": null, "fstype": "vfat", "label": "ESP", "size": 5000000, "mountpoints": [null]},
+		{"name": "sdc", "pkname": null, "path": "/dev/sdc", "type": "disk", "tran": "usb", "fstype": null, "label": null, "size": 16000000000, "mountpoints": [null]},
+		{"name": "sdc1", "pkname": "sdc", "path": "/dev/sdc1", "type": "part", "tran": null, "fstype": "exfat", "label": "DATA", "size": 15999000000, "mountpoints": ["/media/data"]},
+		{"name": "sde", "pkname": null, "path": "/dev/sde", "type": "disk", "tran": "usb", "fstype": null, "label": null, "size": 32000000000, "mountpoints": [null]},
+		{"name": "sde1", "pkname": "sde", "path": "/dev/sde1", "type": "part", "tran": null, "fstype": "vfat", "label": null, "size": 500000000, "mountpoints": ["/boot/efi"]},
+		{"name": "sde2", "pkname": "sde", "path": "/dev/sde2", "type": "part", "tran": null, "fstype": "ext4", "label": null, "size": 31000000000, "mountpoints": ["/"]},
+		{"name": "sdd", "pkname": null, "path": "/dev/sdd", "type": "disk", "tran": "usb", "fstype": null, "label": null, "size": 2000000000, "mountpoints": [null]},
+		{"name": "sdd1", "pkname": "sdd", "path": "/dev/sdd1", "type": "part", "tran": null, "fstype": "ext4", "label": null, "size": 1999000000, "mountpoints": [null]},
+		{"name": "sdd2", "pkname": "sdd", "path": "/dev/sdd2", "type": "part", "tran": null, "fstype": "exfat", "label": null, "size": 1000000, "mountpoints": [null]},
+		{"name": "nvme0n1", "pkname": null, "path": "/dev/nvme0n1", "type": "disk", "tran": "nvme", "fstype": null, "label": null, "size": 512000000000, "mountpoints": [null]},
+		{"name": "nvme0n1p1", "pkname": "nvme0n1", "path": "/dev/nvme0n1p1", "type": "part", "tran": null, "fstype": "vfat", "label": null, "size": 500000000, "mountpoints": [null]}]}'
+	run _install_recovery_usb_pick <<<"$json"
+	[ "$status" -eq 0 ]
+	[ "$output" = "$(printf '/dev/sda1\tKEYS\t7999000000\n/dev/sdc1\tDATA\t15999000000\n/dev/sdd2\t\t1000000')" ]
+}
+
+@test "recovery USB: refuses a partition that is not offered" {
+	install_recovery_usb_list() { printf '/dev/sda1\tKEYS\t1\n'; }
+	cryptsetup() { [[ "$1" == isLuks ]]; }
+	CRYPTROOT_RECOVERY_KEY=1 run install_recovery_usb /dev/vda3 /dev/sdb1
+	[ "$status" -ne 0 ]
+	[[ "$output" == *"not a FAT or exFAT partition"* ]]
 }
