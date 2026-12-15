@@ -189,6 +189,18 @@ setup() {
 	[ "$stderr" = "Touch the security key: it makes the disk key."$'\n'"The security key was not enrolled: Specified device /dev/hidraw2 is not a FIDO2 device." ]
 }
 
+@test "security key: a directory at the recovery key path fails, nothing goes into it" {
+	systemd-cryptenroll() { return 0; }
+	cryptsetup() { return 0; }
+	local dir
+	dir="$(mktemp -d)"
+	CRYPTROOT_AUTOUNLOCK=yes CRYPTROOT_RECOVERY_KEY_FILE="$dir"
+	run --separate-stderr install_crypt_security_key /dev/null /dev/null
+	[ "$status" -ne 0 ]
+	[ -z "$(ls -A "$dir")" ]
+	rmdir "$dir"
+}
+
 @test "recovery USB: FAT and exFAT partitions of USB sticks, not the ISO stick or a system disk" {
 	# The flat form of lsblk -l: PKNAME names the disk.
 	local json='{"blockdevices":[
@@ -220,7 +232,12 @@ setup() {
 }
 
 @test "recovery USB: a trailing --luks or --usb gives the usage" {
-	run partitioner_api recovery-usb --usb /dev/sda1 --luks
-	[ "$status" -ne 0 ]
-	[[ "$output" == *"usage: armbian-install --api recovery-usb"* ]]
+	install_recovery_usb() { echo "written"; }
+	local args
+	for args in "--usb /dev/sda1 --luks" "--luks /dev/vda3 --usb /dev/sda1 --luks" "--luks /dev/vda3 --usb /dev/sda1 --usb"; do
+		run partitioner_api recovery-usb $args
+		[ "$status" -ne 0 ]
+		[[ "$output" == *"usage: armbian-install --api recovery-usb"* ]]
+		[[ "$output" != *written* ]]
+	done
 }

@@ -2047,7 +2047,7 @@ install_crypt_security_key() {
 		local out
 		out="$(umask 077; mktemp "$CRYPTROOT_RECOVERY_KEY_FILE.XXXXXX")" \
 			&& printf '%s\n%s\n' "$rk" "$(cryptsetup luksUUID "$part")" >"$out" \
-			&& mv -f "$out" "$CRYPTROOT_RECOVERY_KEY_FILE" \
+			&& mv -fT "$out" "$CRYPTROOT_RECOVERY_KEY_FILE" \
 			|| { rm -f "$out"; install_log ERR "crypt: cannot write $CRYPTROOT_RECOVERY_KEY_FILE"; return "$INSTALL_EX_FORMAT"; }
 	fi
 	install_log INFO "crypt: the security key and a recovery key unlock $part"
@@ -2105,7 +2105,7 @@ install_recovery_usb() {
 		if [[ "$rc" == 0 ]]; then
 			# The new file first: an older one stays until the new one is on the stick.
 			rm -f "$mnt/$name.new"
-			{ cat "$tmp" >"$mnt/$name.new" && sync -f "$mnt/$name.new" && mv -f "$mnt/$name.new" "$mnt/$name" && sync -f "$mnt"; } \
+			{ cat "$tmp" >"$mnt/$name.new" && sync -f "$mnt/$name.new" && mv -fT "$mnt/$name.new" "$mnt/$name" && sync -f "$mnt"; } \
 				|| { rm -f "$mnt/$name.new"; rc=3; }
 			umount "$mnt" || rc=3
 		fi
