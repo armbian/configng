@@ -1232,7 +1232,14 @@ partitioner_api() {
 			done
 			[[ -n "$ru_luks" && -n "$ru_usb" ]] || { echo "$ru_use" >&2; return "$INSTALL_EX_USAGE"; }
 			# The key from stdin, not from the command line: a shell history keeps that.
-			[[ -n "${CRYPTROOT_RECOVERY_KEY:-}" || -t 0 ]] || IFS= read -r CRYPTROOT_RECOVERY_KEY || [[ -n "${CRYPTROOT_RECOVERY_KEY:-}" ]]
+			# On a terminal: ask, without an echo.
+			if [[ -z "${CRYPTROOT_RECOVERY_KEY:-}" ]]; then
+				if [[ -t 0 ]]; then
+					IFS= read -rsp "Recovery key: " CRYPTROOT_RECOVERY_KEY; echo >&2
+				else
+					IFS= read -r CRYPTROOT_RECOVERY_KEY || [[ -n "${CRYPTROOT_RECOVERY_KEY:-}" ]]
+				fi
+			fi
 			[[ "$ru_luks" == UUID=* ]] && ru_luks="$(blkid -U "${ru_luks#UUID=}")"
 			install_recovery_usb "$ru_luks" "$ru_usb" ;;
 		clone-boot)
@@ -1410,8 +1417,9 @@ partitioner_help() {
 
 	Recovery key file on a USB stick (the boot uses it without the security key):
 	  armbian-install --api recovery-usb-list
-	  armbian-install --api recovery-usb --luks UUID=<uuid> --usb /dev/sdX1 <recovery-key-file
-	  (the recovery key on stdin; a new stick revokes the older ones)
+	  armbian-install --api recovery-usb --luks UUID=<uuid> --usb /dev/sdX1
+	  (it asks for the recovery key, or reads it from stdin; a new stick
+	  revokes the older ones)
 	A lost recovery key: systemd-cryptenroll --wipe-slot=recovery <device>
 
 	Encrypted NVMe install, passphrase asked:
