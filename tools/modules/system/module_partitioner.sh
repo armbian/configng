@@ -458,7 +458,7 @@ partitioner_gauge_touch() {
 # After an install with a security key: show the recovery key from <file>
 # (line 1: key, line 2: LUKS UUID), and offer a recovery key file on a USB stick.
 partitioner_recovery_tui() {
-	local title="$1" file="$2" rk uuid dev usb name
+	local title="$1" file="$2" rk uuid dev usb name line
 	local -a menu=()
 	{ IFS= read -r rk; IFS= read -r uuid; } <"$file"
 	[[ -n "$rk" ]] || return 0
@@ -466,7 +466,9 @@ partitioner_recovery_tui() {
 	dev="$(blkid -U "$uuid" 2>/dev/null)" || return 0
 	while :; do
 		menu=()
-		while IFS=$'\t' read -r usb name _; do
+		# Tab is IFS whitespace: read would merge the empty label field.
+		while IFS= read -r line; do
+			usb="${line%%$'\t'*}" name="${line#*$'\t'}" name="${name%%$'\t'*}"
 			[[ -n "$usb" ]] && menu+=("$usb" "${name:-USB stick}")
 		done < <(install_recovery_usb_list)
 		if [[ ${#menu[@]} -eq 0 ]]; then
