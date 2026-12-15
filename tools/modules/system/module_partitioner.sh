@@ -1159,15 +1159,15 @@ partitioner_api() {
 		recovery-usb)
 			# --luks <device|UUID=x> --usb <partition>, recovery key in CRYPTROOT_RECOVERY_KEY.
 			# Prints the name of the key file.
-			local ru_luks="" ru_usb=""
+			local ru_luks="" ru_usb="" ru_use="usage: armbian-install --api recovery-usb --luks <device|UUID=x> --usb <partition>"
 			while [[ $# -gt 0 ]]; do
 				case "$1" in
-					--luks) [[ $# -ge 2 ]] || break; ru_luks="$2"; shift 2 ;;
-					--usb)  [[ $# -ge 2 ]] || break; ru_usb="$2";  shift 2 ;;
+					--luks) [[ $# -ge 2 ]] || { echo "$ru_use" >&2; return "$INSTALL_EX_USAGE"; }; ru_luks="$2"; shift 2 ;;
+					--usb)  [[ $# -ge 2 ]] || { echo "$ru_use" >&2; return "$INSTALL_EX_USAGE"; }; ru_usb="$2";  shift 2 ;;
 					*) echo "armbian-install: unknown argument '$1'" >&2; return "$INSTALL_EX_USAGE" ;;
 				esac
 			done
-			[[ -n "$ru_luks" && -n "$ru_usb" ]] || { echo "usage: armbian-install --api recovery-usb --luks <device|UUID=x> --usb <partition>" >&2; return "$INSTALL_EX_USAGE"; }
+			[[ -n "$ru_luks" && -n "$ru_usb" ]] || { echo "$ru_use" >&2; return "$INSTALL_EX_USAGE"; }
 			[[ "$ru_luks" == UUID=* ]] && ru_luks="$(blkid -U "${ru_luks#UUID=}")"
 			install_recovery_usb "$ru_luks" "$ru_usb" ;;
 		clone-boot)
