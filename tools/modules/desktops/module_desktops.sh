@@ -1000,13 +1000,15 @@ function _module_desktops_switch_or_replace() {
 }
 
 #
-# switch: session $1 is the default session of every account. GDM and
+# switch: session $1 is the default session of every account. GDM, SDDM and
 # LightDM start the last session of a user: without this, the old desktop,
 # which the background remove takes from under it.
 #
 function _module_desktops_switch_session() {
-	local session="$1" user uid home f tmp
-	[[ -e "/usr/share/wayland-sessions/${session}.desktop" || -e "/usr/share/xsessions/${session}.desktop" ]] || return 0
+	local session="$1" user uid home f tmp path
+	path="/usr/share/wayland-sessions/${session}.desktop"
+	[[ -e "$path" ]] || path="/usr/share/xsessions/${session}.desktop"
+	[[ -e "$path" ]] || return 0
 	while IFS=: read -r user _ uid _ _ home _; do
 		[[ "$uid" =~ ^[0-9]+$ ]] && (( uid >= 1000 && uid < 60000 )) || continue
 		# AccountsService: Session (new key) and XSession, in section [User].
@@ -1031,6 +1033,19 @@ function _module_desktops_switch_session() {
 				printf "%s\n" "$tmp" > "$2"' _ "$session" "$f" 2> /dev/null
 		fi
 	done < /etc/passwd
+	# SDDM: one last session for all users, as the path of the session file.
+	f=/var/lib/sddm/state.conf
+	if [[ -f "$f" ]]; then
+		tmp=$(awk -v s="$path" '
+			/^\[/ { if (sec == "Last" && !d) print "Session=" s; sec = substr($0, 2, length($0) - 2); if (sec == "Last") seen = 1; print; next }
+			sec == "Last" && /^Session=/ { print "Session=" s; d = 1; next }
+			{ print }
+			END { if (sec == "Last" && !d) print "Session=" s; else if (!seen) { print "[Last]"; print "Session=" s } }' "$f") &&
+			printf '%s\n' "$tmp" > "$f"
+	elif [[ -d /var/lib/sddm ]]; then
+		printf '[Last]\nSession=%s\n' "$path" > "$f"
+		chown --reference=/var/lib/sddm "$f" 2> /dev/null
+	fi
 	# A running accounts-daemon keeps the old values in memory.
 	_desktop_in_container || systemctl try-restart accounts-daemon.service 2> /dev/null
 	return 0
