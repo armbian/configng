@@ -183,7 +183,6 @@ tiers:
       - fido2-tools
       - fontconfig
       - fonts-ia-writer
-      - fonts-jetbrains-mono-nerd
       - fonts-noto-cjk
       - fonts-noto-color-emoji
       - fwupd
