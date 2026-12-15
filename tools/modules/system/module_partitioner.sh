@@ -393,15 +393,24 @@ partitioner_crypt_tui() {
 		return 0
 	fi
 	INSTALL_IMAGE_DECRYPT=no
-	unlock=$(dialog_menu " $title " "\nHow does the root unlock at boot?" 0 76 4 -- \
-		passphrase "Type the passphrase at the console" \
-		ssh "Type the passphrase at the console or over SSH" \
-		auto "Keyfile in /boot: no protection if the disk is stolen")
+	local -a umenu=(passphrase "Type the passphrase at the console"
+		ssh "Type the passphrase at the console or over SSH")
+	install_security_key_supported && umenu+=(key "Touch a FIDO2 security key, with a recovery key")
+	umenu+=(auto "Keyfile in /boot: no protection if the disk is stolen")
+	unlock=$(dialog_menu " $title " "\nHow does the root unlock at boot?" 0 76 4 -- "${umenu[@]}")
 	[[ -n "$unlock" ]] || return 1
 	CRYPTROOT_ENABLE=yes
 	CRYPTROOT_AUTOUNLOCK=no
 	CRYPTROOT_SSH_UNLOCK=no
-	if [[ "$unlock" == auto ]]; then
+	CRYPTROOT_SECURITY_KEY=no
+	if [[ "$unlock" == key ]]; then
+		# The key replaces the install keyfile: no passphrase.
+		while ! install_security_key_present; do
+			dialog_yesno " $title " "\nInsert the security key." "Retry" "Cancel" 8 50 || return 1
+		done
+		CRYPTROOT_SECURITY_KEY=yes
+		CRYPTROOT_AUTOUNLOCK=yes
+	elif [[ "$unlock" == auto ]]; then
 		CRYPTROOT_AUTOUNLOCK=yes
 	else
 		while :; do
@@ -428,8 +437,50 @@ partitioner_crypt_tui() {
 		dialog_msgbox " $title " "\nThe packages for an encrypted root are not installed."
 		return 1
 	fi
-	export CRYPTROOT_ENABLE CRYPTROOT_PASSPHRASE CRYPTROOT_AUTOUNLOCK CRYPTROOT_SSH_UNLOCK CRYPTROOT_SSH_UNLOCK_PORT CRYPTROOT_SSH_UNLOCK_KEYS CRYPTROOT_MAPPER CRYPTROOT_PARAMETERS
+	export CRYPTROOT_ENABLE CRYPTROOT_PASSPHRASE CRYPTROOT_AUTOUNLOCK CRYPTROOT_SSH_UNLOCK CRYPTROOT_SSH_UNLOCK_PORT CRYPTROOT_SSH_UNLOCK_KEYS CRYPTROOT_MAPPER CRYPTROOT_PARAMETERS CRYPTROOT_SECURITY_KEY
 	return 0
+}
+
+# Gauge input filter: "touch <step>" lines of the engine become gauge text.
+# <prompt> is the normal text. Percentages pass.
+partitioner_gauge_touch() {
+	local prompt="$1" pct=0 l
+	while IFS= read -r l; do
+		case "$l" in
+			"touch create") printf 'XXX\n%s\n\nTouch the security key: it makes the disk key.\nXXX\n' "$pct" ;;
+			"touch confirm") printf 'XXX\n%s\n\nTouch the security key again: it confirms the disk key.\nXXX\n' "$pct" ;;
+			"touch done") printf 'XXX\n%s\n%s\nXXX\n' "$pct" "$prompt" ;;
+			*) [[ "$l" =~ ^[0-9]+$ ]] && pct="$l"; printf '%s\n' "$l" ;;
+		esac
+	done
+}
+
+# After an install with a security key: show the recovery key from <file>
+# (line 1: key, line 2: LUKS UUID), and offer a recovery key file on a USB stick.
+partitioner_recovery_tui() {
+	local title="$1" file="$2" rk uuid dev usb name
+	local -a menu=()
+	{ IFS= read -r rk; IFS= read -r uuid; } <"$file"
+	[[ -n "$rk" ]] || return 0
+	dialog_msgbox " $title " "\nWrite down this recovery key. It unlocks the disk without the security key:\n\n  \Zb$rk\Zn\n\nAt boot, press Enter instead of a touch to type it." 13 72
+	dev="$(blkid -U "$uuid" 2>/dev/null)" || return 0
+	while :; do
+		menu=()
+		while IFS=$'\t' read -r usb name _; do
+			[[ -n "$usb" ]] && menu+=("$usb" "${name:-USB stick}")
+		done < <(install_recovery_usb_list)
+		if [[ ${#menu[@]} -eq 0 ]]; then
+			dialog_yesno " $title " "\nA USB stick with a recovery key file unlocks the disk without typing.\n\nInsert a FAT or exFAT USB stick, or skip." "Retry" "Skip" 11 64 || return 0
+			continue
+		fi
+		usb=$(dialog_menu " $title " "\nWrite a recovery key file to a USB stick? It unlocks the disk without the security key." 0 76 6 -- "${menu[@]}") || return 0
+		[[ -n "$usb" ]] || return 0
+		if name=$(CRYPTROOT_RECOVERY_KEY="$rk" install_recovery_usb "$dev" "$usb" 2>&1); then
+			dialog_msgbox " $title " "\n$usb has the recovery key file $name.\n\nKeep the stick safe: it unlocks the disk." 10 64
+			return 0
+		fi
+		dialog_yesno " $title " "\n$name" "Retry" "Skip" 10 64 || return 0
+	done
 }
 
 # ---- interactive TUI --------------------------------------------------------
@@ -589,6 +640,11 @@ partitioner_tui() {
 
 	# 5) run - pipe the transfer percentage into a gauge, capture the real rc.
 	local rc_file; rc_file="$(mktemp)"
+	local gauge_text="\nInstalling to /dev/$disk - please wait..." rk_file=""
+	if [[ "${CRYPTROOT_SECURITY_KEY:-no}" == yes ]]; then
+		rk_file="$(umask 077; mktemp)"
+		export CRYPTROOT_RECOVERY_KEY_FILE="$rk_file" INSTALL_KEY_EVENTS=1
+	fi
 	{
 		if [[ "$boot" == uefi-dualboot ]]; then
 			install_run_dualboot "/dev/$disk" "$fs" "$INSTALL_EXCLUDE" "$want_bytes" "$replace_part"
@@ -601,8 +657,13 @@ partitioner_tui() {
 			install_run_scenario "$boot" "/dev/$disk" "$fs" "$INSTALL_EXCLUDE"
 		fi
 		echo "$?" >"$rc_file"
-	} 2>>"$INSTALL_LOG" | dialog_gauge " $title " "\nInstalling to /dev/$disk - please wait..." 10 74
+	} 2>>"$INSTALL_LOG" | partitioner_gauge_touch "$gauge_text" | dialog_gauge " $title " "$gauge_text" 10 74
 	local rc; rc="$(cat "$rc_file")"; rm -f "$rc_file"
+	if [[ -n "$rk_file" ]]; then
+		[[ "$rc" == 0 ]] && partitioner_recovery_tui "$title" "$rk_file"
+		shred -u "$rk_file" 2>/dev/null || rm -f "$rk_file"
+		unset CRYPTROOT_RECOVERY_KEY_FILE INSTALL_KEY_EVENTS
+	fi
 
 	if [[ "$rc" == "0" && "$boot" == standalone ]]; then
 		dialog_msgbox " $title " "\nInstallation to /dev/$disk finished successfully.\n\nKeep the current boot media in place: ${BOOTLOADER_NAME:-u-boot} stays there and loads the system from /dev/$disk. Reboot when ready."
