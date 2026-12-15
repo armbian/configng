@@ -39,6 +39,9 @@ tiers:
       - profile-sync-daemon
       # System summary. armbian-bsp-cli shows the Armbian penguin in it.
       - fastfetch
+      # Nerd Font icons for fastfetch and terminal prompts. Arch all,
+      # from armbian/external.
+      - fonts-jetbrains-mono-nerd
       # APT frontend with parallel downloads. Rust build from armbian/external:
       # one binary, no Python. No armhf, loong64 and jammy builds.
       - nala
