@@ -150,6 +150,34 @@ setup() {
 	[ "$output" = decrypt ]
 }
 
+@test "TUI: the security key unlock needs no passphrase and is offered only when supported" {
+	dialog_yesno() { return 0; }
+	install_crypt_defaults() { :; }
+	partitioner_ensure_crypt_tools() { return 0; }
+	install_security_key_present() { return 0; }
+	install_security_key_supported() { return 1; }
+	dialog_menu() { [[ " $* " != *" key "* ]] && echo auto; }
+	partitioner_crypt_tui title vda
+	[ "$CRYPTROOT_SECURITY_KEY" = no ]
+	install_security_key_supported() { return 0; }
+	dialog_menu() { [[ " $* " == *" key "* ]] && echo key; }
+	partitioner_crypt_tui title vda
+	[ "$CRYPTROOT_ENABLE" = yes ]
+	[ "$CRYPTROOT_SECURITY_KEY" = yes ]
+	[ "$CRYPTROOT_AUTOUNLOCK" = yes ]
+}
+
+@test "TUI: the gauge shows each security key touch, then the install text" {
+	run partitioner_gauge_touch "Installing" <<<$'5\ntouch create\ntouch confirm\ntouch done\n60'
+	[ "${lines[0]}" = 5 ]
+	[ "${lines[1]}" = XXX ]
+	[ "${lines[2]}" = 5 ]
+	[[ "$output" == *"Touch the security key: it makes the disk key."* ]]
+	[[ "$output" == *"Touch the security key again: it confirms the disk key."* ]]
+	[ "${lines[-3]}" = Installing ]
+	[ "${lines[-1]}" = 60 ]
+}
+
 @test "CLI: the last of --encrypt and --no-encrypt wins over the environment" {
 	CRYPTROOT_ENABLE=yes
 	partitioner_cli_install --no-encrypt --target /nonexistent || true
