@@ -281,3 +281,29 @@ setup() {
 		[[ "$output" != *written* ]]
 	done
 }
+
+@test "recovery USB: the recovery key comes from stdin, not the command line" {
+	install_recovery_usb() { echo "key=$CRYPTROOT_RECOVERY_KEY dev=$1 usb=$2"; }
+	unset CRYPTROOT_RECOVERY_KEY
+	run partitioner_api recovery-usb --luks /dev/vda3 --usb /dev/sda1 <<<"11111-22222"
+	[ "$status" -eq 0 ]
+	[ "$output" = "key=11111-22222 dev=/dev/vda3 usb=/dev/sda1" ]
+}
+
+@test "recovery USB: a second mount of the stick stops the write and drops the new slot" {
+	install_recovery_usb_list() { printf '/dev/sda1\tKEYS\t1\n'; }
+	local calls="$BATS_TEST_TMPDIR/calls"
+	cryptsetup() { echo "cryptsetup $1" >>"$calls"; case "$1" in isLuks|luksAddKey|luksRemoveKey) return 0 ;; luksUUID) echo 12345678-aaaa ;; esac; }
+	# Not mounted before; after our mount, a desktop mounts it too, under /media.
+	mount() { : >"$BATS_TEST_TMPDIR/mounted"; }
+	umount() { echo "umount $*" >>"$calls"; rm -f "$BATS_TEST_TMPDIR/mounted"; }
+	findmnt() {
+		[[ -e "$BATS_TEST_TMPDIR/mounted" ]] || return 1
+		case "$*" in *"-S /dev/sda1"*) printf '/tmp/x\n/media/user/KEYS\n' ;; *OPTIONS*) echo rw,fmask=0077,dmask=0077 ;; esac
+	}
+	CRYPTROOT_RECOVERY_KEY=1 run install_recovery_usb /dev/vda3 /dev/sda1
+	[ "$status" -ne 0 ]
+	[[ "$output" == *"was mounted elsewhere"* ]]
+	grep -qx "cryptsetup luksRemoveKey" "$calls"
+	! grep -q "token import" "$calls"
+}
