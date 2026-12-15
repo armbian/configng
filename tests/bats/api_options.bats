@@ -3,6 +3,8 @@
 # Unit tests for "armbian-install --api options": the JSON that graphical
 # frontends read to offer the same choices as the TUI.
 
+bats_require_minimum_version 1.5.0
+
 setup() {
 	declare -A module_options
 	source "${BATS_TEST_DIRNAME}/../../tools/modules/functions/module_install_engine.sh"
@@ -162,6 +164,29 @@ setup() {
 	run partitioner_cli_install --security-key --target /nonexistent
 	[ "$status" -ne 0 ]
 	[[ "$output" == *"--security-key needs --encrypt"* ]]
+}
+
+@test "security key: --progress names each touch on stdout" {
+	systemd-cryptenroll() {
+		echo "Initializing FIDO2 credential on security token."
+		echo "In order to allow secret key generation, please confirm presence on security token."
+		return 1
+	}
+	INSTALL_KEY_EVENTS=1
+	run --separate-stderr install_crypt_security_key /dev/null /dev/null
+	[ "$status" -ne 0 ]
+	[ "$output" = $'touch create\ntouch confirm\ntouch done' ]
+}
+
+@test "security key: a failed enroll names the cause, not the touch" {
+	systemd-cryptenroll() {
+		echo "Initializing FIDO2 credential on security token."
+		echo "Specified device /dev/hidraw2 is not a FIDO2 device."
+		return 1
+	}
+	run --separate-stderr install_crypt_security_key /dev/null /dev/null
+	[ "$status" -ne 0 ]
+	[ "$stderr" = "Touch the security key: it makes the disk key."$'\n'"The security key was not enrolled: Specified device /dev/hidraw2 is not a FIDO2 device." ]
 }
 
 @test "recovery USB: FAT and exFAT partitions of USB sticks, not the ISO stick or a system disk" {
