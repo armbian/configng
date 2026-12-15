@@ -1356,13 +1356,29 @@ function module_desktops() {
 				# would otherwise pin to graphical.target with a broken
 				# DM and the user gets a black screen.
 				if ! _desktop_in_container; then
+					# Auto-login for the first desktop, or when another desktop
+					# has it. Manual login on another desktop stays manual.
+					local auto_login=1 t o
+					for t in /etc/armbian/desktop/*.tier; do
+						[[ -f "$t" ]] || continue
+						o=$(basename "$t" .tier)
+						[[ "$o" != "$de" ]] || continue
+						# A subshell: login parses other YAML files.
+						if (module_desktops login de="$o" > /dev/null 2>&1); then
+							auto_login=1
+							break
+						fi
+						auto_login=0
+					done
 					for dm in gdm3 lightdm sddm; do
 						systemctl is-active --quiet "$dm" 2>/dev/null && systemctl stop "$dm" 2>/dev/null
 					done
 					if systemctl start display-manager 2>/dev/null \
 						|| systemctl start "$DESKTOP_DM" 2>/dev/null; then
 						systemctl set-default graphical.target 2>/dev/null || true
-						module_desktops auto de="$de"
+						if (( auto_login )); then
+							module_desktops auto de="$de"
+						fi
 					else
 						echo "Warning: ${DESKTOP_DM} did not start; leaving default.target unchanged" >&2
 					fi
