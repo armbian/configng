@@ -1034,17 +1034,21 @@ function _module_desktops_switch_session() {
 		fi
 	done < /etc/passwd
 	# SDDM: one last session for all users, as the path of the session file.
-	f=/var/lib/sddm/state.conf
-	if [[ -f "$f" ]]; then
-		tmp=$(awk -v s="$path" '
+	# As the user sddm, which owns the directory: root does not follow a link
+	# there. A new file replaces state.conf, also when root owns it.
+	if [[ -d /var/lib/sddm ]] && id -u sddm > /dev/null 2>&1; then
+		runuser -u sddm -- sh -c '
+			f="$3/state.conf"
+			[ ! -e "$f" ] || [ -r "$f" ] || exit 0
+			t=$(mktemp "$3/.state.XXXXXX") || exit 0
+			if { [ ! -e "$f" ] || cat "$f"; } | awk -v s="$1" "$2" > "$t" && chmod 644 "$t" && mv -f "$t" "$f"; then
+				exit 0
+			fi
+			rm -f "$t"' _ "$path" '
 			/^\[/ { if (sec == "Last" && !d) print "Session=" s; sec = substr($0, 2, length($0) - 2); if (sec == "Last") seen = 1; print; next }
 			sec == "Last" && /^Session=/ { print "Session=" s; d = 1; next }
 			{ print }
-			END { if (sec == "Last" && !d) print "Session=" s; else if (!seen) { print "[Last]"; print "Session=" s } }' "$f") &&
-			printf '%s\n' "$tmp" > "$f"
-	elif [[ -d /var/lib/sddm ]]; then
-		printf '[Last]\nSession=%s\n' "$path" > "$f"
-		chown --reference=/var/lib/sddm "$f" 2> /dev/null
+			END { if (sec == "Last" && !d) print "Session=" s; else if (!seen) { print "[Last]"; print "Session=" s } }' /var/lib/sddm 2> /dev/null
 	fi
 	# A running accounts-daemon keeps the old values in memory.
 	_desktop_in_container || systemctl try-restart accounts-daemon.service 2> /dev/null
