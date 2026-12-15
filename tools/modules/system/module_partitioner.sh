@@ -1220,7 +1220,7 @@ partitioner_api() {
 			# TSV: the USB stick partitions for a recovery key file (path, label, bytes).
 			install_recovery_usb_list ;;
 		recovery-usb)
-			# --luks <device|UUID=x> --usb <partition>, recovery key in CRYPTROOT_RECOVERY_KEY.
+			# --luks <device|UUID=x> --usb <partition>, recovery key on stdin or in CRYPTROOT_RECOVERY_KEY.
 			# Prints the name of the key file.
 			local ru_luks="" ru_usb="" ru_use="usage: armbian-install --api recovery-usb --luks <device|UUID=x> --usb <partition>"
 			while [[ $# -gt 0 ]]; do
@@ -1231,6 +1231,8 @@ partitioner_api() {
 				esac
 			done
 			[[ -n "$ru_luks" && -n "$ru_usb" ]] || { echo "$ru_use" >&2; return "$INSTALL_EX_USAGE"; }
+			# The key from stdin, not from the command line: a shell history keeps that.
+			[[ -n "${CRYPTROOT_RECOVERY_KEY:-}" || -t 0 ]] || IFS= read -r CRYPTROOT_RECOVERY_KEY || [[ -n "${CRYPTROOT_RECOVERY_KEY:-}" ]]
 			[[ "$ru_luks" == UUID=* ]] && ru_luks="$(blkid -U "${ru_luks#UUID=}")"
 			install_recovery_usb "$ru_luks" "$ru_usb" ;;
 		clone-boot)
@@ -1408,7 +1410,9 @@ partitioner_help() {
 
 	Recovery key file on a USB stick (the boot uses it without the security key):
 	  armbian-install --api recovery-usb-list
-	  CRYPTROOT_RECOVERY_KEY=<key> armbian-install --api recovery-usb --luks UUID=<uuid> --usb /dev/sdX1
+	  armbian-install --api recovery-usb --luks UUID=<uuid> --usb /dev/sdX1 <recovery-key-file
+	  (the recovery key on stdin; a new stick revokes the older ones)
+	A lost recovery key: systemd-cryptenroll --wipe-slot=recovery <device>
 
 	Encrypted NVMe install, passphrase asked:
 	  armbian-install --target /dev/nvme0n1 --boot spi --fs ext4 --encrypt --yes

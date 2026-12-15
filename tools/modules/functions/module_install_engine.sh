@@ -2033,6 +2033,10 @@ install_crypt_security_key() {
 	elif [[ "$rc" == 0 ]]; then
 		printf '%s' "$CRYPTROOT_PASSPHRASE" | cryptsetup luksAddKey -q --pbkdf pbkdf2 "${addkey[@]}" "$part" "$tmp" >>"$INSTALL_LOG" 2>&1 || rc=1
 	fi
+	# A systemd-recovery token names the slot: systemd-cryptenroll
+	# --wipe-slot=recovery revokes a lost recovery key.
+	[[ "$rc" == 0 ]] && { install_luks_tag_slot "$part" "$tmp" systemd-recovery \
+		|| install_log WARN "crypt: the recovery key slot has no token: it cannot be revoked by type"; }
 	shred -u "$tmp" 2>/dev/null || rm -f "$tmp"
 	[[ "$rc" == 0 ]] || { install_log ERR "crypt: the recovery key was not added"; return "$INSTALL_EX_FORMAT"; }
 	if [[ "$CRYPTROOT_AUTOUNLOCK" == yes ]]; then
@@ -2051,6 +2055,27 @@ install_crypt_security_key() {
 			|| { rm -f "$out"; install_log ERR "crypt: cannot write $CRYPTROOT_RECOVERY_KEY_FILE"; return "$INSTALL_EX_FORMAT"; }
 	fi
 	install_log INFO "crypt: the security key and a recovery key unlock $part"
+}
+
+install_luks_slot_of() {
+	# install_luks_slot_of <luks_device> <keyfile> - the key slot that <keyfile> opens.
+	LC_ALL=C cryptsetup open --test-passphrase -v --key-file "$2" "$1" 2>&1 \
+		| sed -n 's/^Key slot \([0-9]*\) unlocked.*/\1/p'
+}
+
+install_luks_tag_slot() {
+	# install_luks_tag_slot <luks_device> <keyfile> <type> - a LUKS2 token of
+	# <type> on the slot of <keyfile>: a later tool finds the slot by type.
+	local slot
+	slot="$(install_luks_slot_of "$1" "$2")"
+	[[ "$slot" =~ ^[0-9]+$ ]] || return 1
+	printf '{"type":"%s","keyslots":["%s"]}' "$3" "$slot" | cryptsetup token import "$1" >>"$INSTALL_LOG" 2>&1
+}
+
+install_luks_slots_of_type() {
+	# install_luks_slots_of_type <luks_device> <type> - "token_id slot" lines.
+	cryptsetup luksDump --dump-json-metadata "$1" 2>/dev/null \
+		| jq -r --arg t "$2" '.tokens | to_entries[] | select(.value.type == $t) | "\(.key) \(.value.keyslots[])"'
 }
 
 _install_recovery_usb_pick() {
@@ -2102,6 +2127,14 @@ install_recovery_usb() {
 	if [[ "$rc" == 0 ]]; then
 		# Root only while the file is written: FAT has no file permissions.
 		mnt="$(mktemp -d)" && mount -o umask=077 "$usb" "$mnt" || rc=3
+		# Only this private mount, as enroll-disk --usb: a desktop that
+		# mounted the stick meanwhile would show the file to other users.
+		if [[ "$rc" == 0 ]] && ! [[ "$(findmnt -rno TARGET -S "$usb" | wc -l)" == 1 \
+			&& ",$(findmnt -rno OPTIONS "$mnt")," == *,fmask=0077,* ]]; then
+			echo "armbian-install: $usb was mounted elsewhere: unmount it, then try again" >&2
+			umount "$mnt" 2>/dev/null
+			rc=4
+		fi
 		if [[ "$rc" == 0 ]]; then
 			# The new file first: an older one stays until the new one is on the stick.
 			rm -f "$mnt/$name.new"
@@ -2112,11 +2145,26 @@ install_recovery_usb() {
 		rmdir "$mnt" 2>/dev/null
 		[[ "$rc" == 0 ]] || cryptsetup luksRemoveKey "$dev" "$tmp" >/dev/null 2>&1
 	fi
+	# The new stick replaces the older ones: their slots go, so a lost stick
+	# stops opening the disk. Only after the new file is on the stick.
+	if [[ "$rc" == 0 ]]; then
+		local new_slot id slot
+		new_slot="$(install_luks_slot_of "$dev" "$tmp")"
+		while read -r id slot; do
+			[[ -n "$id" && "$slot" != "$new_slot" ]] || continue
+			cryptsetup luksKillSlot -q --key-file "$tmp" "$dev" "$slot" >/dev/null 2>&1 \
+				&& cryptsetup token remove --token-id "$id" "$dev" >/dev/null 2>&1 \
+				|| echo "armbian-install: cannot revoke the older recovery stick (key slot $slot)" >&2
+		done < <(install_luks_slots_of_type "$dev" armbian-recovery-usb)
+		install_luks_tag_slot "$dev" "$tmp" armbian-recovery-usb \
+			|| echo "armbian-install: the key slot of $name has no token: a new stick will not replace it" >&2
+	fi
 	shred -u "$tmp" 2>/dev/null || rm -f "$tmp"
 	case "$rc" in
 		0) echo "$name" ;;
 		1) echo "armbian-install: cannot make a key file" >&2; return "$INSTALL_EX_FORMAT" ;;
 		2) echo "armbian-install: the recovery key does not open $dev" >&2; return "$INSTALL_EX_USAGE" ;;
+		4) return "$INSTALL_EX_USAGE" ;;
 		*) echo "armbian-install: cannot write $name to $usb" >&2; return "$INSTALL_EX_TRANSFER" ;;
 	esac
 }
