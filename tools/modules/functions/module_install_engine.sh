@@ -1976,6 +1976,20 @@ install_recovery_code() {
 	printf '%s' "${code%-}"
 }
 
+install_key_touch() {
+	# install_key_touch create|confirm|done
+	# The wizard shows why the key blinks. --progress: a "touch <step>" line on
+	# stdout. Else a note on stderr.
+	if [[ "${INSTALL_KEY_EVENTS:-0}" == 1 ]]; then
+		echo "touch $1"
+	else
+		case "$1" in
+			create) echo "Touch the security key: it makes the disk key." >&2 ;;
+			confirm) echo "Touch the security key again: it confirms the disk key." >&2 ;;
+		esac
+	fi
+}
+
 install_crypt_security_key() {
 	# install_crypt_security_key <luks_partition> <keyfile>
 	# Enroll the security key and a recovery key. With autounlock, then remove
@@ -1988,11 +2002,28 @@ install_crypt_security_key() {
 	else
 		addkey=(--key-file -)
 	fi
-	echo "Touch the security key." >&2
 	install_log INFO "crypt: waiting for a touch of the security key"
+	install_key_touch create
+	local out
+	out="$(mktemp)" || return "$INSTALL_EX_FORMAT"
+	# The second touch: systemd-cryptenroll asks the key for the disk secret.
 	PASSWORD="${CRYPTROOT_PASSPHRASE:-}" systemd-cryptenroll "${unlock[@]}" --fido2-device=auto \
-		--fido2-with-client-pin=no --fido2-with-user-presence=yes "$part" >>"$INSTALL_LOG" 2>&1 \
-		|| { install_log ERR "crypt: the security key was not enrolled (no touch?)"; return "$INSTALL_EX_FORMAT"; }
+		--fido2-with-client-pin=no --fido2-with-user-presence=yes "$part" 2>&1 \
+		| while IFS= read -r l; do
+			printf '%s\n' "$l" >>"$out"
+			[[ "$l" == *"secret key generation"* ]] && install_key_touch confirm
+		done
+	rc="${PIPESTATUS[0]}"
+	install_key_touch done
+	cat "$out" >>"$INSTALL_LOG"
+	if [[ "$rc" != 0 ]]; then
+		# The cause for the user: the last message of systemd-cryptenroll.
+		echo "The security key was not enrolled: $(grep -v '^(Hint\|^Please\|^Initializing\|^Generating\|^In order' "$out" | tail -n 1)" >&2
+		rm -f "$out"
+		install_log ERR "crypt: the security key was not enrolled"
+		return "$INSTALL_EX_FORMAT"
+	fi
+	rm -f "$out"
 	rk="$(install_recovery_code)"
 	tmp="$(umask 077; mktemp)" || return "$INSTALL_EX_FORMAT"
 	printf '%s' "$rk" >"$tmp" || rc=1

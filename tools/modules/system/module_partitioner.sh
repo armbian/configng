@@ -788,7 +788,8 @@ partitioner_cli_install() {
 	# The crypt flags set the build framework's CRYPTROOT_* switches; those
 	# can also come from the environment.
 	# --progress: stdout carries only the percentages, one per line, as clone
-	# --progress. The other messages go to stderr.
+	# --progress. With --security-key, also "touch create|confirm|done" lines.
+	# The other messages go to stderr.
 	local target="" boot="" fs="" assume_yes=0 size_gib=0 pwfile="" replace="" info=1
 	INSTALL_LOG="/var/log/armbian-install.log"
 	while [[ $# -gt 0 ]]; do
@@ -814,7 +815,7 @@ partitioner_cli_install() {
 					--recovery-key-file) CRYPTROOT_RECOVERY_KEY_FILE="$2" ;;
 				esac
 				shift 2 ;;
-			--progress) info=2; shift ;;
+			--progress) info=2; INSTALL_KEY_EVENTS=1; shift ;;
 			--yes|-y) assume_yes=1; shift ;;
 			*) echo "armbian-install: unknown argument '$1'" >&2; return "$INSTALL_EX_USAGE" ;;
 		esac
@@ -1319,7 +1320,8 @@ partitioner_help() {
 	             uefi-dualboot only: install in place of these adjacent
 	             partitions of another Linux install (erased); Windows is
 	             not changed
-	    --progress  only the percentages on stdout, one per line;
+	    --progress  only the percentages on stdout, one per line, and with
+	                --security-key "touch create|confirm|done" lines;
 	                the other messages go to stderr
 	    --yes    required to actually modify the target
 
