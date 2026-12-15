@@ -1428,6 +1428,8 @@ function module_desktops() {
 					for dm in gdm3 lightdm sddm; do
 						systemctl is-active --quiet "$dm" 2>/dev/null && systemctl stop "$dm" 2>/dev/null
 					done
+					# The new desktop is the default session before the greeter starts.
+					_module_desktops_switch_session "${DESKTOP_SESSION:-$de}"
 					if systemctl start display-manager 2>/dev/null \
 						|| systemctl start "$DESKTOP_DM" 2>/dev/null; then
 						systemctl set-default graphical.target 2>/dev/null || true
