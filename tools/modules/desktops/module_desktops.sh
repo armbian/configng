@@ -1023,11 +1023,12 @@ function _module_desktops_switch_session() {
 		elif [[ -d /var/lib/AccountsService/users ]]; then
 			printf '[User]\nSession=%s\nXSession=%s\n' "$session" "$session" > "$f"
 		fi
-		# ~/.dmrc of LightDM. Write into the file: the owner stays.
+		# ~/.dmrc of LightDM, as the user: the home belongs to the user, who
+		# can swap the file for a link between a check and a write by root.
 		f="${home}/.dmrc"
-		if [[ -f "$f" && ! -L "$f" ]]; then
-			tmp=$(awk -v s="$session" '/^Session=/ { print "Session=" s; d = 1; next } { print } END { if (!d) print "Session=" s }' "$f") &&
-				printf '%s\n' "$tmp" > "$f"
+		if [[ -f "$f" ]]; then
+			runuser -u "$user" -- sh -c 'tmp=$(awk -v s="$1" "/^Session=/ { print \"Session=\" s; d = 1; next } { print } END { if (!d) print \"Session=\" s }" "$2") &&
+				printf "%s\n" "$tmp" > "$2"' _ "$session" "$f" 2> /dev/null
 		fi
 	done < /etc/passwd
 	# A running accounts-daemon keeps the old values in memory.
@@ -2204,10 +2205,12 @@ function module_desktops() {
 			local -a new_pkgs=()
 			read -r -a new_pkgs <<< "$DESKTOP_PACKAGES"
 			[[ -n "$new_dm" && "$new_dm" != none ]] && new_pkgs+=("$new_dm")
+			# The session of the new desktop, before the old one goes: its file
+			# exists only after the install. With stage=install, also before
+			# armbian-desktop-switch starts the display manager.
+			[[ "$stage" == remove ]] || _module_desktops_switch_session "$new_session"
 			if [[ "$stage" == install ]]; then
 				pkg_clean
-				# Before the display manager starts: armbian-desktop-switch starts it.
-				_module_desktops_switch_session "$new_session"
 				echo "Installed ${de}. Display manager: ${new_dm:-none}"
 				return 0
 			fi
@@ -2346,7 +2349,6 @@ function module_desktops() {
 				rc=1
 			fi
 			if [[ "$stage" != remove ]]; then
-				_module_desktops_switch_session "$new_session"
 				_module_desktops_switch_dm "$new_dm" "$mode" || {
 					echo "Error: display manager ${new_dm} not set up" >&2
 					rc=1
