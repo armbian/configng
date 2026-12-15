@@ -178,6 +178,18 @@ setup() {
 	[ "${lines[-1]}" = 60 ]
 }
 
+@test "TUI: a USB stick without a label shows as USB stick" {
+	local f; f="$(mktemp)"
+	printf '%s\n%s\n' 11111-22222 3f2a91c0-0000 >"$f"
+	dialog_msgbox() { :; }
+	blkid() { echo /dev/vda2; }
+	install_recovery_usb_list() { printf '/dev/sdd2\t\t1000000\n/dev/sde1\tKEYS\t2000000\n'; }
+	dialog_menu() { printf '%s|' "$@" >"$BATS_TEST_TMPDIR/menu"; }
+	partitioner_recovery_tui title "$f"
+	[[ "$(cat "$BATS_TEST_TMPDIR/menu")" == *"|/dev/sdd2|USB stick|/dev/sde1|KEYS|" ]]
+	rm -f "$f"
+}
+
 @test "CLI: the last of --encrypt and --no-encrypt wins over the environment" {
 	CRYPTROOT_ENABLE=yes
 	partitioner_cli_install --no-encrypt --target /nonexistent || true
