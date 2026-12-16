@@ -91,6 +91,9 @@ tiers:
       - packagekit
       - appstream
       - gnome-software-plugin-flatpak
+      # AI coding agents in the top bar: limits and sign-in. With the
+      # agent CLIs of the mid tier (opencode). GNOME 46 or newer.
+      - gnome-shell-extension-armbian-agents
 
   full:
     packages:
@@ -111,6 +114,8 @@ releases:
     packages_remove:
       - papers
       - gnome-snapshot
+      # GNOME 43: the agents panel needs GNOME 46.
+      - gnome-shell-extension-armbian-agents
     packages:
       # No terminal of its own in this release: Terminator.
       - terminator
@@ -194,6 +199,8 @@ releases:
       - network-manager-gnome
       - pulseaudio
       - pulseaudio-module-bluetooth
+      # armbian/external does not build for sid.
+      - gnome-shell-extension-armbian-agents
 
   # ── Ubuntu 22.04 LTS / 25.10 / 26.04 ──────────────────────────────
 
@@ -227,6 +234,8 @@ releases:
       # papers and gnome-snapshot are not in jammy.
       - papers
       - gnome-snapshot
+      # GNOME 42: the agents panel needs GNOME 46.
+      - gnome-shell-extension-armbian-agents
     packages_uninstall:
       - ubuntu-session
 

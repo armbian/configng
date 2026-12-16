@@ -57,6 +57,8 @@ done
 
 # Tray icons. Debian and Ubuntu use different UUIDs. GNOME skips a missing one.
 extensions="'appindicatorsupport@rgcjonas.gmail.com', 'ubuntu-appindicators@ubuntu.com'"
+# AI agents panel (mid and full tiers). GNOME skips it when not installed.
+extensions="${extensions}, 'armbian-agents@armbian.com'"
 
 # Tiling Shell replaces Ubuntu Tiling Assistant. Debian and Ubuntu do not
 # package it, so get the build for this GNOME version from
