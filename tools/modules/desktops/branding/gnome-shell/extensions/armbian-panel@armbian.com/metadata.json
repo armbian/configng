@@ -1,0 +1,13 @@
+{
+    "uuid": "armbian-panel@armbian.com",
+    "name": "Armbian panel buttons",
+    "description": "Show Apps and workspace buttons in the top bar.",
+    "shell-version": [
+        "45",
+        "46",
+        "47",
+        "48",
+        "49",
+        "50"
+    ]
+}

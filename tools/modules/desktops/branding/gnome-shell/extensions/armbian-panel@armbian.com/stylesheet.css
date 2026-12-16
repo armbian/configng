@@ -1,0 +1,5 @@
+/* Narrow workspace buttons: one digit each. */
+.panel-button.armbian-workspace {
+    -natural-hpadding: 8px;
+    -minimum-hpadding: 4px;
+}

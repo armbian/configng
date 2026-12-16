@@ -89,6 +89,10 @@ else
 	echo "Warning: Tiling Shell install failed, image has no tiling extension" >&2
 fi
 
+# Top bar: Show Apps and workspace buttons. The branding module installs it.
+[[ -f /usr/share/gnome-shell/extensions/armbian-panel@armbian.com/metadata.json ]] &&
+	extensions="${extensions}, 'armbian-panel@armbian.com'"
+
 cat >> "$keys" <<- EOF
 
 	[org/gnome/shell]
@@ -100,6 +104,14 @@ cat >> "$keys" <<- EOF
 	# tiles on each side, two equal columns in the center.
 	[org/gnome/shell/extensions/tilingshell]
 	layouts-json='[{"id":"Layout 1","tiles":[{"x":0,"y":0,"width":0.22,"height":0.5,"groups":[1,2]},{"x":0,"y":0.5,"width":0.22,"height":0.5,"groups":[1,2]},{"x":0.22,"y":0,"width":0.28,"height":1,"groups":[2,5]},{"x":0.5,"y":0,"width":0.28,"height":1,"groups":[5,3]},{"x":0.78,"y":0,"width":0.22,"height":0.5,"groups":[3,4]},{"x":0.78,"y":0.5,"width":0.22,"height":0.5,"groups":[3,4]}]},{"id":"Layout 2","tiles":[{"x":0,"y":0,"width":0.22,"height":1,"groups":[1]},{"x":0.22,"y":0,"width":0.56,"height":1,"groups":[1,2]},{"x":0.78,"y":0,"width":0.22,"height":1,"groups":[2]}]},{"id":"Layout 3","tiles":[{"x":0,"y":0,"width":0.33,"height":1,"groups":[1]},{"x":0.33,"y":0,"width":0.67,"height":1,"groups":[1]}]},{"id":"Layout 4","tiles":[{"x":0,"y":0,"width":0.67,"height":1,"groups":[1]},{"x":0.67,"y":0,"width":0.33,"height":1,"groups":[1]}]}]'
+
+	# Four fixed workspaces: the top bar has a button for each.
+	# Ubuntu turns on dynamic workspaces in its schema override.
+	[org/gnome/mutter]
+	dynamic-workspaces=false
+
+	[org/gnome/desktop/wm/preferences]
+	num-workspaces=4
 
 	[org/gnome/settings-daemon/plugins/power]
 	sleep-inactive-ac-timeout='0'
