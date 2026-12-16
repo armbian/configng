@@ -190,6 +190,12 @@ function module_desktop_branding() {
 				install -m 644 "$desktop_dir/branding/gdm/95-armbian-login" /usr/share/gdm/dconf/95-armbian-login
 			fi
 
+			# GNOME top bar: Show Apps and workspace buttons. postinst/gnome.sh enables it.
+			if [[ "$de" == gnome && -d "$desktop_dir/branding/gnome-shell" ]] && (( shell_major >= 45 )); then
+				mkdir -p /usr/share/gnome-shell/extensions
+				cp -R "$desktop_dir/branding/gnome-shell/extensions/." /usr/share/gnome-shell/extensions/
+			fi
+
 			_desktop_hide_apps
 
 			# DE-specific postinst script. Runs unconditionally — including
