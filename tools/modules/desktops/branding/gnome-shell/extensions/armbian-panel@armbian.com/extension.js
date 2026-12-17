@@ -46,6 +46,7 @@ export default class ArmbianPanel extends Extension {
         this._wm = global.workspace_manager;
         this._wsButtons = [];
         this._wsSignals = [];
+        this._winSignals = new Map();
 
         const icon = new St.Icon({icon_name: 'view-app-grid-symbolic', style_class: 'system-status-icon'});
         this._appsButton = new ActionButton(shellText('Show Apps'), icon, () => {
@@ -76,6 +77,8 @@ export default class ArmbianPanel extends Extension {
     _clearWorkspaces() {
         this._wsSignals.forEach(([ws, id]) => ws.disconnect(id));
         this._wsSignals = [];
+        this._winSignals.forEach((id, w) => w.disconnect(id));
+        this._winSignals.clear();
         this._wsButtons.forEach(b => b.destroy());
         this._wsButtons = [];
     }
@@ -100,7 +103,23 @@ export default class ArmbianPanel extends Extension {
         this._update();
     }
 
+    // A window can change skip-taskbar without a workspace signal.
+    _trackWindows() {
+        const windows = new Set(this._wsButtons.flatMap(b => b._workspace.list_windows()));
+        for (const [w, id] of this._winSignals) {
+            if (!windows.has(w)) {
+                w.disconnect(id);
+                this._winSignals.delete(w);
+            }
+        }
+        for (const w of windows) {
+            if (!this._winSignals.has(w))
+                this._winSignals.set(w, w.connect('notify::skip-taskbar', () => this._update()));
+        }
+    }
+
     _update() {
+        this._trackWindows();
         const active = this._wm.get_active_workspace();
         for (const button of this._wsButtons) {
             const ws = button._workspace;
