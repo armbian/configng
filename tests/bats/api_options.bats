@@ -34,10 +34,10 @@ setup() {
 }
 
 @test "options: security_key tells whether a security key can unlock the root" {
-	install_security_key_supported() { return 1; }
+	install_security_key_offered() { return 1; }
 	run partitioner_api_options /dev/nvme0n1
 	[ "$(jq -r .security_key <<<"$output")" = false ]
-	install_security_key_supported() { return 0; }
+	install_security_key_offered() { return 0; }
 	run partitioner_api_options /dev/nvme0n1
 	[ "$(jq -r .security_key <<<"$output")" = true ]
 }
@@ -155,16 +155,35 @@ setup() {
 	install_crypt_defaults() { :; }
 	partitioner_ensure_crypt_tools() { return 0; }
 	install_security_key_present() { return 0; }
-	install_security_key_supported() { return 1; }
+	install_security_key_offered() { return 1; }
 	dialog_menu() { [[ " $* " != *" key "* ]] && echo auto; }
 	partitioner_crypt_tui title vda
 	[ "$CRYPTROOT_SECURITY_KEY" = no ]
-	install_security_key_supported() { return 0; }
+	install_security_key_offered() { return 0; }
 	dialog_menu() { [[ " $* " == *" key "* ]] && echo key; }
 	partitioner_crypt_tui title vda
 	[ "$CRYPTROOT_ENABLE" = yes ]
 	[ "$CRYPTROOT_SECURITY_KEY" = yes ]
 	[ "$CRYPTROOT_AUTOUNLOCK" = yes ]
+}
+
+@test "crypt packages: the security key adds its missing packages" {
+	dpkg() { echo 'Status: install ok installed'; }
+	install_security_key_packages() { echo systemd-cryptsetup; }
+	CRYPTROOT_SECURITY_KEY=no
+	[ "$(install_crypt_packages)" = "" ]
+	CRYPTROOT_SECURITY_KEY=yes
+	[ "$(install_crypt_packages)" = systemd-cryptsetup ]
+}
+
+@test "security key: offered when the archive has the missing packages" {
+	install_security_key_supported() { return 1; }
+	install_security_key_packages() { echo systemd-cryptsetup; }
+	[[ -f /usr/share/initramfs-tools/hooks/armbian-fido2 ]] || skip "no armbian-fido2 hook here"
+	apt-cache() { printf 'systemd-cryptsetup:\n  Installed: (none)\n  Candidate: 259-1\n'; }
+	install_security_key_offered
+	apt-cache() { printf 'systemd-cryptsetup:\n  Installed: (none)\n  Candidate: (none)\n'; }
+	! install_security_key_offered
 }
 
 @test "TUI: the gauge shows each security key touch, then the install text" {

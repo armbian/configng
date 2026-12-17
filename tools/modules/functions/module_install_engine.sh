@@ -1854,6 +1854,7 @@ install_crypt_packages() {
 	for p in cryptsetup cryptsetup-initramfs; do
 		dpkg -s "$p" 2>/dev/null | grep -q '^Status: install ok installed' || echo "$p"
 	done
+	install_crypt_security_key_enabled && install_security_key_packages
 	if [[ "${CRYPTROOT_SSH_UNLOCK:-no}" == yes ]]; then
 		dpkg -s dropbear-initramfs 2>/dev/null | grep -q '^Status: install ok installed' || echo dropbear-initramfs
 	fi
@@ -1955,6 +1956,28 @@ install_security_key_supported() {
 		&& command -v systemd-cryptenroll >/dev/null 2>&1 \
 		&& compgen -G '/usr/lib/*/cryptsetup/libcryptsetup-token-systemd-fido2.so' >/dev/null \
 		&& compgen -G '/usr/lib/*/libfido2.so.1' >/dev/null
+}
+
+install_security_key_packages() {
+	# Echo the packages that the security key unlock still needs. Releases
+	# before systemd 256 (bookworm, noble) have the token plugin in systemd.
+	compgen -G '/usr/lib/*/libfido2.so.1' >/dev/null || echo libfido2-1
+	if ! command -v systemd-cryptenroll >/dev/null 2>&1 \
+		|| ! compgen -G '/usr/lib/*/cryptsetup/libcryptsetup-token-systemd-fido2.so' >/dev/null; then
+		echo systemd-cryptsetup
+	fi
+	return 0
+}
+
+install_security_key_offered() {
+	# True when the security key unlock works now, or after an install of
+	# packages that the archive has. Board images lack systemd-cryptsetup.
+	install_security_key_supported && return 0
+	[[ -f /usr/share/initramfs-tools/hooks/armbian-fido2 ]] || return 1
+	local p
+	for p in $(install_security_key_packages); do
+		LC_ALL=C apt-cache policy "$p" 2>/dev/null | grep -q '^  Candidate: [^(]' || return 1
+	done
 }
 
 install_security_key_present() {
