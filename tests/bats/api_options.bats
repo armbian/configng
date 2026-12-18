@@ -193,7 +193,28 @@ setup() {
 	apt-cache() { printf 'systemd-cryptsetup:\n  Candidate: 259-1\n'; }
 	install_image_source() { echo /srv/armbian.img; }
 	install_image_is_live_root() { return 1; }
+	install_image_key_ok() { return 1; }
 	! install_security_key_offered
+}
+
+@test "security key: a non-live image decides, also when the host can unlock" {
+	install_security_key_supported() { return 0; }
+	install_image_source() { echo /srv/armbian.img; }
+	install_image_is_live_root() { return 1; }
+	install_image_key_ok() { return 1; }
+	! install_security_key_offered
+	install_image_key_ok() { return 0; }
+	install_security_key_offered
+}
+
+@test "security key: the live root image needs no image check" {
+	install_image_is_live_root() { return 0; }
+	install_image_is_luks() { return 1; }
+	mount() { return 1; }
+	install_image_key_ok /run/live/medium/live/filesystem.btrfs
+	install_image_is_live_root() { return 1; }
+	install_image_is_luks() { return 0; }
+	! install_image_key_ok /srv/armbian.img
 }
 
 @test "security key: the target must have the FIDO2 unlock" {

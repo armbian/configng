@@ -662,6 +662,24 @@ _root_part() {
 	cryptsetup close "$INSTALL_CRYPT_OPEN"
 }
 
+@test "loopback image: the security key check reads the image, before the wipe" {
+	command -v btrfstune >/dev/null || skip "btrfs-progs not available"
+	local img="$BATS_TEST_TMPDIR/filesystem.btrfs" top="$BATS_TEST_TMPDIR/top" lib
+	_mkimage "$img"
+	install_image_is_live_root() { return 1; }
+	! install_image_key_ok "$img"
+	mkdir -p "$top"
+	mount -o loop "$img" "$top"
+	lib="$top/usr/lib/x86_64-linux-gnu"
+	mkdir -p "$top/usr/share/initramfs-tools/hooks" "$lib/cryptsetup"
+	touch "$top/usr/share/initramfs-tools/hooks/armbian-fido2" "$lib/libfido2.so.1" \
+		"$lib/cryptsetup/libcryptsetup-token-systemd-fido2.so"
+	umount "$top"
+	install_image_key_ok "$img"
+	# The check leaves no mount behind.
+	! grep -q " $BATS_TEST_TMPDIR/" /proc/mounts
+}
+
 @test "loopback image: --encrypt clones a plain image into a new LUKS with a new key" {
 	command -v btrfstune >/dev/null || skip "btrfs-progs not available"
 	local img="$BATS_TEST_TMPDIR/filesystem.btrfs" part out="$BATS_TEST_TMPDIR/out.key"

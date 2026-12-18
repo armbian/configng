@@ -1972,11 +1972,14 @@ install_security_key_packages() {
 install_security_key_offered() {
 	# True when the security key unlock works now, or after an install of
 	# packages that the archive has. Board images lack systemd-cryptsetup.
+	# A copy of a non-live image does not get host packages: the image itself
+	# must unlock with the key. Only a live session carries them (the overlay).
+	local img p
+	if img="$(install_image_source)" && ! install_image_is_live_root "$img"; then
+		install_image_key_ok "$img" || return 1
+	fi
 	install_security_key_supported && return 0
 	[[ -f /usr/share/initramfs-tools/hooks/armbian-fido2 ]] || return 1
-	# Only a live session carries new packages to the target (the overlay).
-	local img p
-	img="$(install_image_source)" && ! install_image_is_live_root "$img" && return 1
 	for p in $(install_security_key_packages); do
 		LC_ALL=C apt-cache policy "$p" 2>/dev/null | grep -q '^  Candidate: [^(]' || return 1
 	done
@@ -1989,6 +1992,21 @@ install_security_key_target_ok() {
 	[[ -f "$root/usr/share/initramfs-tools/hooks/armbian-fido2" ]] \
 		&& compgen -G "$root/usr/lib/*/cryptsetup/libcryptsetup-token-systemd-fido2.so" >/dev/null \
 		&& compgen -G "$root/usr/lib/*/libfido2.so.1" >/dev/null
+}
+
+install_image_key_ok() {
+	# install_image_key_ok <image> - a copy of <image> can unlock with the key.
+	# The live root gets the host packages. A LUKS image cannot be read here.
+	local img="$1" mnt rc=1
+	install_image_is_live_root "$img" && return 0
+	install_image_is_luks "$img" && return 1
+	mnt="$(mktemp -d)" || return 1
+	if mount -o ro,loop "$img" "$mnt" 2>>"${INSTALL_LOG:-/dev/null}"; then
+		install_security_key_target_ok "$mnt" && rc=0
+		umount "$mnt" 2>/dev/null
+	fi
+	rmdir "$mnt" 2>/dev/null
+	return "$rc"
 }
 
 install_security_key_present() {
@@ -2736,6 +2754,11 @@ install_run_scenario() {
 		fi
 	else
 		img=""
+	fi
+	# A copy of the image does not get host packages: check it before the wipe.
+	if [[ -n "$img" ]] && install_crypt_security_key_enabled && ! install_image_key_ok "$img"; then
+		install_log ERR "crypt: image $img has no FIDO2 unlock - refusing to modify $disk"
+		return "$INSTALL_EX_TOOL"
 	fi
 	local crypt=0
 	if install_crypt_enabled; then
