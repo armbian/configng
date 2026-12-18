@@ -1996,16 +1996,25 @@ install_security_key_target_ok() {
 
 install_image_key_ok() {
 	# install_image_key_ok <image> - a copy of <image> can unlock with the key.
-	# The live root gets the host packages. A LUKS image cannot be read here.
-	local img="$1" mnt rc=1
+	# The live root gets the host packages. A LUKS image opens with
+	# INSTALL_IMAGE_KEY, as for the clone.
+	local img="$1" key="${INSTALL_IMAGE_KEY:-/etc/rootfs.key}" map="armbian-image-key"
+	local log="${INSTALL_LOG:-/dev/null}" mnt dev="$1" opened=0 busy=0 rc=1
 	install_image_is_live_root "$img" && return 0
-	install_image_is_luks "$img" && return 1
 	mnt="$(mktemp -d)" || return 1
-	if mount -o ro,loop "$img" "$mnt" 2>>"${INSTALL_LOG:-/dev/null}"; then
-		install_security_key_target_ok "$mnt" && rc=0
-		umount "$mnt" 2>/dev/null
+	if install_image_is_luks "$img"; then
+		cryptsetup open --readonly --key-file "$key" "$img" "$map" >>"$log" 2>&1 && opened=1 && dev="/dev/mapper/$map"
 	fi
-	rmdir "$mnt" 2>/dev/null
+	if mount -o ro "$dev" "$mnt" 2>>"$log"; then
+		install_security_key_target_ok "$mnt" && rc=0
+		umount "$mnt" 2>>"$log" || busy=1
+	fi
+	if [[ "$opened" == 1 && "$busy" == 0 ]]; then
+		cryptsetup close "$map" >>"$log" 2>&1 || busy=1
+	fi
+	# A mount or a mapping that stays would keep the image in use.
+	[[ "$busy" == 0 ]] || { install_log ERR "image: cannot release the key check of $img (mount $mnt, mapping $map)"; return 1; }
+	rmdir "$mnt"
 	return "$rc"
 }
 

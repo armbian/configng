@@ -593,6 +593,7 @@ _crypt_teardown() {
 
 # A btrfs root image as the ISO has it: one metadata copy, the root in @.
 # $1: image path. With $2 (a key file), the image is a LUKS2 container.
+# With $3 = fido, the root has the files of the FIDO2 unlock.
 _mkimage() {
 	local img="$1" key="${2:-}" plain="$BATS_TEST_TMPDIR/plain.btrfs" top="$BATS_TEST_TMPDIR/imgtop"
 	truncate -s 512M "$plain"
@@ -602,6 +603,12 @@ _mkimage() {
 	btrfs subvolume create "$top/@" >/dev/null
 	btrfs subvolume set-default "$top/@"
 	echo image >"$top/@/marker"
+	if [[ "${3:-}" == fido ]]; then
+		local lib="$top/@/usr/lib/x86_64-linux-gnu"
+		mkdir -p "$top/@/usr/share/initramfs-tools/hooks" "$lib/cryptsetup"
+		touch "$top/@/usr/share/initramfs-tools/hooks/armbian-fido2" "$lib/libfido2.so.1" \
+			"$lib/cryptsetup/libcryptsetup-token-systemd-fido2.so"
+	fi
 	umount "$top"
 	if [[ -z "$key" ]]; then
 		mv "$plain" "$img"
@@ -664,20 +671,23 @@ _root_part() {
 
 @test "loopback image: the security key check reads the image, before the wipe" {
 	command -v btrfstune >/dev/null || skip "btrfs-progs not available"
-	local img="$BATS_TEST_TMPDIR/filesystem.btrfs" top="$BATS_TEST_TMPDIR/top" lib
-	_mkimage "$img"
+	local d="$BATS_TEST_TMPDIR" key="$BATS_TEST_TMPDIR/image.key"
 	install_image_is_live_root() { return 1; }
-	! install_image_key_ok "$img"
-	mkdir -p "$top"
-	mount -o loop "$img" "$top"
-	lib="$top/usr/lib/x86_64-linux-gnu"
-	mkdir -p "$top/usr/share/initramfs-tools/hooks" "$lib/cryptsetup"
-	touch "$top/usr/share/initramfs-tools/hooks/armbian-fido2" "$lib/libfido2.so.1" \
-		"$lib/cryptsetup/libcryptsetup-token-systemd-fido2.so"
-	umount "$top"
-	install_image_key_ok "$img"
-	# The check leaves no mount behind.
-	! grep -q " $BATS_TEST_TMPDIR/" /proc/mounts
+	_mkimage "$d/plain.img"
+	run install_image_key_ok "$d/plain.img"
+	[ "$status" -ne 0 ]
+	_mkimage "$d/fido.img" "" fido
+	install_image_key_ok "$d/fido.img"
+	# A LUKS image opens with the image key, as for the clone.
+	head -c 64 /dev/urandom >"$key"
+	_mkimage "$d/luks.img" "$key" fido
+	INSTALL_IMAGE_KEY="$d/missing.key" run install_image_key_ok "$d/luks.img"
+	[ "$status" -ne 0 ]
+	INSTALL_IMAGE_KEY="$key" install_image_key_ok "$d/luks.img"
+	# The check leaves no mount and no mapping behind.
+	run grep -q " $d/" /proc/mounts
+	[ "$status" -ne 0 ]
+	[ ! -e /dev/mapper/armbian-image-key ]
 }
 
 @test "loopback image: --encrypt clones a plain image into a new LUKS with a new key" {

@@ -202,7 +202,8 @@ setup() {
 	install_image_source() { echo /srv/armbian.img; }
 	install_image_is_live_root() { return 1; }
 	install_image_key_ok() { return 1; }
-	! install_security_key_offered
+	run install_security_key_offered
+	[ "$status" -ne 0 ]
 	install_image_key_ok() { return 0; }
 	install_security_key_offered
 }
@@ -214,6 +215,7 @@ setup() {
 	install_image_key_ok /run/live/medium/live/filesystem.btrfs
 	install_image_is_live_root() { return 1; }
 	install_image_is_luks() { return 0; }
+	cryptsetup() { return 1; }
 	! install_image_key_ok /srv/armbian.img
 }
 
@@ -221,7 +223,8 @@ setup() {
 	local root="$BATS_TEST_TMPDIR/root"
 	mkdir -p "$root/usr/share/initramfs-tools/hooks" "$root/usr/lib/x86_64-linux-gnu/cryptsetup"
 	touch "$root/usr/share/initramfs-tools/hooks/armbian-fido2" "$root/usr/lib/x86_64-linux-gnu/libfido2.so.1"
-	! install_security_key_target_ok "$root"
+	run install_security_key_target_ok "$root"
+	[ "$status" -ne 0 ]
 	touch "$root/usr/lib/x86_64-linux-gnu/cryptsetup/libcryptsetup-token-systemd-fido2.so"
 	install_security_key_target_ok "$root"
 	CRYPTROOT_ENABLE=yes CRYPTROOT_SECURITY_KEY=yes
