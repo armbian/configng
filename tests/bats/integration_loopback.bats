@@ -457,6 +457,7 @@ _crypt_teardown() {
 	install -m 644 /dev/null "$CRYPTROOT_RECOVERY_KEY_FILE"
 	# No key in the test: the enrollment succeeds without a touch.
 	systemd-cryptenroll() { return 0; }
+	install_security_key_target_ok() { return 0; }
 	local plan part; plan="$(install_plan_layout uefi ext4 1 $((8*1024*1024*1024)) 512 0 "" 1)"
 	install_apply_partitions "$LOOP" "$plan" >/dev/null
 	part="${LOOP}p3"

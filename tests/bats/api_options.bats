@@ -186,6 +186,29 @@ setup() {
 	! install_security_key_offered
 }
 
+@test "security key: not offered for a non-live image that lacks the packages" {
+	install_security_key_supported() { return 1; }
+	install_security_key_packages() { echo systemd-cryptsetup; }
+	[[ -f /usr/share/initramfs-tools/hooks/armbian-fido2 ]] || skip "no armbian-fido2 hook here"
+	apt-cache() { printf 'systemd-cryptsetup:\n  Candidate: 259-1\n'; }
+	install_image_source() { echo /srv/armbian.img; }
+	install_image_is_live_root() { return 1; }
+	! install_security_key_offered
+}
+
+@test "security key: the target must have the FIDO2 unlock" {
+	local root="$BATS_TEST_TMPDIR/root"
+	mkdir -p "$root/usr/share/initramfs-tools/hooks" "$root/usr/lib/x86_64-linux-gnu/cryptsetup"
+	touch "$root/usr/share/initramfs-tools/hooks/armbian-fido2" "$root/usr/lib/x86_64-linux-gnu/libfido2.so.1"
+	! install_security_key_target_ok "$root"
+	touch "$root/usr/lib/x86_64-linux-gnu/cryptsetup/libcryptsetup-token-systemd-fido2.so"
+	install_security_key_target_ok "$root"
+	CRYPTROOT_ENABLE=yes CRYPTROOT_SECURITY_KEY=yes
+	rm "$root/usr/lib/x86_64-linux-gnu/libfido2.so.1"
+	run install_crypt_configure_target "$root" /dev/null ""
+	[ "$status" -ne 0 ]
+}
+
 @test "TUI: the gauge shows each security key touch, then the install text" {
 	run partitioner_gauge_touch "Installing" <<<$'5\ntouch create\ntouch confirm\ntouch done\n60'
 	[ "${lines[0]}" = 5 ]

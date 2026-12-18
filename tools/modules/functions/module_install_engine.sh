@@ -1974,10 +1974,21 @@ install_security_key_offered() {
 	# packages that the archive has. Board images lack systemd-cryptsetup.
 	install_security_key_supported && return 0
 	[[ -f /usr/share/initramfs-tools/hooks/armbian-fido2 ]] || return 1
-	local p
+	# Only a live session carries new packages to the target (the overlay).
+	local img p
+	img="$(install_image_source)" && ! install_image_is_live_root "$img" && return 1
 	for p in $(install_security_key_packages); do
 		LC_ALL=C apt-cache policy "$p" 2>/dev/null | grep -q '^  Candidate: [^(]' || return 1
 	done
+}
+
+install_security_key_target_ok() {
+	# install_security_key_target_ok <target_root> - the target initramfs can
+	# unlock with the key. A copy of an image does not get host packages.
+	local root="$1"
+	[[ -f "$root/usr/share/initramfs-tools/hooks/armbian-fido2" ]] \
+		&& compgen -G "$root/usr/lib/*/cryptsetup/libcryptsetup-token-systemd-fido2.so" >/dev/null \
+		&& compgen -G "$root/usr/lib/*/libfido2.so.1" >/dev/null
 }
 
 install_security_key_present() {
@@ -2250,6 +2261,10 @@ install_crypt_configure_target() {
 	[[ -f "$hook" ]] && sed -i '/^KEYFILE_PATTERN=\/etc\/rootfs\.key$/d' "$hook"
 
 	install_crypt_enabled || return 0
+	if install_crypt_security_key_enabled && ! install_security_key_target_ok "$rootfs"; then
+		install_log ERR "crypt: the target has no FIDO2 unlock (armbian-fido2 hook, systemd-cryptsetup, libfido2-1)"
+		return "$INSTALL_EX_BOOTCFG"
+	fi
 	local uuid keyspec=none
 	uuid="$(blkid -s UUID -o value "$part" 2>/dev/null)"
 	[[ -n "$uuid" ]] || { install_log ERR "crypt: no UUID on $part"; return "$INSTALL_EX_BOOTCFG"; }
