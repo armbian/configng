@@ -34,10 +34,10 @@ setup() {
 }
 
 @test "options: security_key tells whether a security key can unlock the root" {
-	install_security_key_supported() { return 1; }
+	install_security_key_offered() { return 1; }
 	run partitioner_api_options /dev/nvme0n1
 	[ "$(jq -r .security_key <<<"$output")" = false ]
-	install_security_key_supported() { return 0; }
+	install_security_key_offered() { return 0; }
 	run partitioner_api_options /dev/nvme0n1
 	[ "$(jq -r .security_key <<<"$output")" = true ]
 }
@@ -155,16 +155,82 @@ setup() {
 	install_crypt_defaults() { :; }
 	partitioner_ensure_crypt_tools() { return 0; }
 	install_security_key_present() { return 0; }
-	install_security_key_supported() { return 1; }
+	install_security_key_offered() { return 1; }
 	dialog_menu() { [[ " $* " != *" key "* ]] && echo auto; }
 	partitioner_crypt_tui title vda
 	[ "$CRYPTROOT_SECURITY_KEY" = no ]
-	install_security_key_supported() { return 0; }
+	install_security_key_offered() { return 0; }
 	dialog_menu() { [[ " $* " == *" key "* ]] && echo key; }
 	partitioner_crypt_tui title vda
 	[ "$CRYPTROOT_ENABLE" = yes ]
 	[ "$CRYPTROOT_SECURITY_KEY" = yes ]
 	[ "$CRYPTROOT_AUTOUNLOCK" = yes ]
+}
+
+@test "crypt packages: the security key adds its missing packages" {
+	dpkg() { echo 'Status: install ok installed'; }
+	install_security_key_packages() { echo systemd-cryptsetup; }
+	CRYPTROOT_SECURITY_KEY=no
+	[ "$(install_crypt_packages)" = "" ]
+	CRYPTROOT_SECURITY_KEY=yes
+	[ "$(install_crypt_packages)" = systemd-cryptsetup ]
+}
+
+@test "security key: offered when the archive has the missing packages" {
+	install_security_key_supported() { return 1; }
+	install_security_key_packages() { echo systemd-cryptsetup; }
+	[[ -f /usr/share/initramfs-tools/hooks/armbian-fido2 ]] || skip "no armbian-fido2 hook here"
+	apt-cache() { printf 'systemd-cryptsetup:\n  Installed: (none)\n  Candidate: 259-1\n'; }
+	install_security_key_offered
+	apt-cache() { printf 'systemd-cryptsetup:\n  Installed: (none)\n  Candidate: (none)\n'; }
+	! install_security_key_offered
+}
+
+@test "security key: not offered for a non-live image that lacks the packages" {
+	install_security_key_supported() { return 1; }
+	install_security_key_packages() { echo systemd-cryptsetup; }
+	[[ -f /usr/share/initramfs-tools/hooks/armbian-fido2 ]] || skip "no armbian-fido2 hook here"
+	apt-cache() { printf 'systemd-cryptsetup:\n  Candidate: 259-1\n'; }
+	install_image_source() { echo /srv/armbian.img; }
+	install_image_is_live_root() { return 1; }
+	install_image_key_ok() { return 1; }
+	! install_security_key_offered
+}
+
+@test "security key: a non-live image decides, also when the host can unlock" {
+	install_security_key_supported() { return 0; }
+	install_image_source() { echo /srv/armbian.img; }
+	install_image_is_live_root() { return 1; }
+	install_image_key_ok() { return 1; }
+	run install_security_key_offered
+	[ "$status" -ne 0 ]
+	install_image_key_ok() { return 0; }
+	install_security_key_offered
+}
+
+@test "security key: the live root image needs no image check" {
+	install_image_is_live_root() { return 0; }
+	install_image_is_luks() { return 1; }
+	mount() { return 1; }
+	install_image_key_ok /run/live/medium/live/filesystem.btrfs
+	install_image_is_live_root() { return 1; }
+	install_image_is_luks() { return 0; }
+	cryptsetup() { return 1; }
+	! install_image_key_ok /srv/armbian.img
+}
+
+@test "security key: the target must have the FIDO2 unlock" {
+	local root="$BATS_TEST_TMPDIR/root"
+	mkdir -p "$root/usr/share/initramfs-tools/hooks" "$root/usr/lib/x86_64-linux-gnu/cryptsetup"
+	touch "$root/usr/share/initramfs-tools/hooks/armbian-fido2" "$root/usr/lib/x86_64-linux-gnu/libfido2.so.1"
+	run install_security_key_target_ok "$root"
+	[ "$status" -ne 0 ]
+	touch "$root/usr/lib/x86_64-linux-gnu/cryptsetup/libcryptsetup-token-systemd-fido2.so"
+	install_security_key_target_ok "$root"
+	CRYPTROOT_ENABLE=yes CRYPTROOT_SECURITY_KEY=yes
+	rm "$root/usr/lib/x86_64-linux-gnu/libfido2.so.1"
+	run install_crypt_configure_target "$root" /dev/null ""
+	[ "$status" -ne 0 ]
 }
 
 @test "TUI: the gauge shows each security key touch, then the install text" {

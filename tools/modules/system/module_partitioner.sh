@@ -395,7 +395,7 @@ partitioner_crypt_tui() {
 	INSTALL_IMAGE_DECRYPT=no
 	local -a umenu=(passphrase "Type the passphrase at the console"
 		ssh "Type the passphrase at the console or over SSH")
-	install_security_key_supported && umenu+=(key "Touch a FIDO2 security key, with a recovery key")
+	install_security_key_offered && umenu+=(key "Touch a FIDO2 security key, with a recovery key")
 	umenu+=(auto "Keyfile in /boot: no protection if the disk is stolen")
 	unlock=$(dialog_menu " $title " "\nHow does the root unlock at boot?" 0 76 4 -- "${umenu[@]}")
 	[[ -n "$unlock" ]] || return 1
@@ -1309,7 +1309,7 @@ partitioner_api_options() {
 	[[ " ${modes[*]} " == *" uefi-dualboot "* ]] && dualboot="$(partitioner_api_dualboot "$target")"
 
 	local security_key=false
-	install_security_key_supported && security_key=true
+	install_security_key_offered && security_key=true
 	jq -n --arg target "$target" --arg role "$role" --arg error "$error" \
 		--argjson security_key "$security_key" \
 		--argjson size "$(blockdev --getsize64 "$target" 2>/dev/null || echo 0)" \

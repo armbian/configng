@@ -1854,6 +1854,7 @@ install_crypt_packages() {
 	for p in cryptsetup cryptsetup-initramfs; do
 		dpkg -s "$p" 2>/dev/null | grep -q '^Status: install ok installed' || echo "$p"
 	done
+	install_crypt_security_key_enabled && install_security_key_packages
 	if [[ "${CRYPTROOT_SSH_UNLOCK:-no}" == yes ]]; then
 		dpkg -s dropbear-initramfs 2>/dev/null | grep -q '^Status: install ok installed' || echo dropbear-initramfs
 	fi
@@ -1955,6 +1956,67 @@ install_security_key_supported() {
 		&& command -v systemd-cryptenroll >/dev/null 2>&1 \
 		&& compgen -G '/usr/lib/*/cryptsetup/libcryptsetup-token-systemd-fido2.so' >/dev/null \
 		&& compgen -G '/usr/lib/*/libfido2.so.1' >/dev/null
+}
+
+install_security_key_packages() {
+	# Echo the packages that the security key unlock still needs. Releases
+	# before systemd 256 (bookworm, noble) have the token plugin in systemd.
+	compgen -G '/usr/lib/*/libfido2.so.1' >/dev/null || echo libfido2-1
+	if ! command -v systemd-cryptenroll >/dev/null 2>&1 \
+		|| ! compgen -G '/usr/lib/*/cryptsetup/libcryptsetup-token-systemd-fido2.so' >/dev/null; then
+		echo systemd-cryptsetup
+	fi
+	return 0
+}
+
+install_security_key_offered() {
+	# True when the security key unlock works now, or after an install of
+	# packages that the archive has. Board images lack systemd-cryptsetup.
+	# A copy of a non-live image does not get host packages: the image itself
+	# must unlock with the key. Only a live session carries them (the overlay).
+	local img p
+	if img="$(install_image_source)" && ! install_image_is_live_root "$img"; then
+		install_image_key_ok "$img" || return 1
+	fi
+	install_security_key_supported && return 0
+	[[ -f /usr/share/initramfs-tools/hooks/armbian-fido2 ]] || return 1
+	for p in $(install_security_key_packages); do
+		LC_ALL=C apt-cache policy "$p" 2>/dev/null | grep -q '^  Candidate: [^(]' || return 1
+	done
+}
+
+install_security_key_target_ok() {
+	# install_security_key_target_ok <target_root> - the target initramfs can
+	# unlock with the key. A copy of an image does not get host packages.
+	local root="$1"
+	[[ -f "$root/usr/share/initramfs-tools/hooks/armbian-fido2" ]] \
+		&& compgen -G "$root/usr/lib/*/cryptsetup/libcryptsetup-token-systemd-fido2.so" >/dev/null \
+		&& compgen -G "$root/usr/lib/*/libfido2.so.1" >/dev/null
+}
+
+install_image_key_ok() {
+	# install_image_key_ok <image> - a copy of <image> can unlock with the key.
+	# The live root gets the host packages. A LUKS image opens with
+	# INSTALL_IMAGE_KEY, as for the clone.
+	local img="$1" key="${INSTALL_IMAGE_KEY:-/etc/rootfs.key}" map="armbian-image-key"
+	local log="${INSTALL_LOG:-/dev/null}" mnt dev="$1" opened=0 busy=0 rc=1
+	install_image_is_live_root "$img" && return 0
+	mnt="$(mktemp -d)" || return 1
+	if install_image_is_luks "$img"; then
+		cryptsetup open --readonly --key-file "$key" "$img" "$map" >>"$log" 2>&1 && opened=1 && dev="/dev/mapper/$map"
+	fi
+	if mount -o ro "$dev" "$mnt" 2>>"$log"; then
+		install_security_key_target_ok "$mnt" && rc=0
+		umount "$mnt" 2>>"$log" || busy=1
+	fi
+	if [[ "$opened" == 1 && "$busy" == 0 ]]; then
+		cryptsetup close "$map" >>"$log" 2>&1 || busy=1
+	fi
+	# rmdir fails while the mount stays. A mount or a mapping that stays would
+	# keep the image in use.
+	rmdir "$mnt" 2>/dev/null
+	[[ "$busy" == 0 ]] || { install_log ERR "image: cannot release the key check of $img (mount $mnt, mapping $map)"; return 1; }
+	return "$rc"
 }
 
 install_security_key_present() {
@@ -2227,6 +2289,10 @@ install_crypt_configure_target() {
 	[[ -f "$hook" ]] && sed -i '/^KEYFILE_PATTERN=\/etc\/rootfs\.key$/d' "$hook"
 
 	install_crypt_enabled || return 0
+	if install_crypt_security_key_enabled && ! install_security_key_target_ok "$rootfs"; then
+		install_log ERR "crypt: the target has no FIDO2 unlock (armbian-fido2 hook, systemd-cryptsetup, libfido2-1)"
+		return "$INSTALL_EX_BOOTCFG"
+	fi
 	local uuid keyspec=none
 	uuid="$(blkid -s UUID -o value "$part" 2>/dev/null)"
 	[[ -n "$uuid" ]] || { install_log ERR "crypt: no UUID on $part"; return "$INSTALL_EX_BOOTCFG"; }
@@ -2698,6 +2764,11 @@ install_run_scenario() {
 		fi
 	else
 		img=""
+	fi
+	# A copy of the image does not get host packages: check it before the wipe.
+	if [[ -n "$img" ]] && install_crypt_security_key_enabled && ! install_image_key_ok "$img"; then
+		install_log ERR "crypt: image $img has no FIDO2 unlock - refusing to modify $disk"
+		return "$INSTALL_EX_TOOL"
 	fi
 	local crypt=0
 	if install_crypt_enabled; then
