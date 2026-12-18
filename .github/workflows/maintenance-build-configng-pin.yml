@@ -44,14 +44,17 @@ jobs:
           conf=build/config/sources/configng.conf
           if [[ ! -f "${conf}" ]]; then
             echo "::warning::${conf} does not exist in armbian/build; nothing to do"
+            echo "conf=false" >> "${GITHUB_OUTPUT}"
             echo "changed=false" >> "${GITHUB_OUTPUT}"
             exit 0
           fi
+          echo "conf=true" >> "${GITHUB_OUTPUT}"
           new=$(git -C configng log -1 --format=%H -- tools/modules/desktops/)
           old=$(sed -n -E 's/^declare -g CONFIGNG_PIN_SHA1="([0-9a-f]*)".*/\1/p' "${conf}")
           [[ "${new}" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::bad sha1 from configng: '${new}'"; exit 1; }
           [[ "${old}" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::no CONFIGNG_PIN_SHA1 line in ${conf}"; exit 1; }
           if [[ "${new}" == "${old}" ]]; then
+            # The next step still runs: it closes a bot PR made redundant by a pin change in armbian/build (no diff left).
             echo "Pin is current: ${old}"
             echo "changed=false" >> "${GITHUB_OUTPUT}"
             exit 0
@@ -71,7 +74,7 @@ jobs:
             if git -C configng merge-base --is-ancestor "${old}" "${new}" 2> /dev/null; then
               echo "Commits under \`tools/modules/desktops/\`:"
               echo
-              git -C configng log --reverse --format='- %h %s' "${old}..${new}" -- tools/modules/desktops/ | sed -E 's/#([0-9]+)/armbian\/configng#\1/g'
+              git -C configng log --reverse --format='- %h %s' "${old}..${new}" -- tools/modules/desktops/ | sed -E 's/(^|[^[:alnum:]_.\/-])#([0-9]+)/\1armbian\/configng#\2/g' # only bare #N: not armbian/build#N, URLs or foo#N
             else
               echo "The old pin is not an ancestor of main (history rewritten?): no commit list."
             fi
@@ -83,7 +86,8 @@ jobs:
           echo "changed=true" >> "${GITHUB_OUTPUT}"
 
       - name: "Open / update pull request in armbian/build"
-        if: ${{ steps.pin.outputs.changed == 'true' }}
+        # Also when the pin is current: with no diff, the action closes an open bot PR and deletes its branch.
+        if: ${{ steps.pin.outputs.conf == 'true' }}
         uses: peter-evans/create-pull-request@v8
         with:
           token: ${{ secrets.ACCESS_TOKEN }}
