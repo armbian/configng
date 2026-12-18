@@ -2012,9 +2012,10 @@ install_image_key_ok() {
 	if [[ "$opened" == 1 && "$busy" == 0 ]]; then
 		cryptsetup close "$map" >>"$log" 2>&1 || busy=1
 	fi
-	# A mount or a mapping that stays would keep the image in use.
+	# rmdir fails while the mount stays. A mount or a mapping that stays would
+	# keep the image in use.
+	rmdir "$mnt" 2>/dev/null
 	[[ "$busy" == 0 ]] || { install_log ERR "image: cannot release the key check of $img (mount $mnt, mapping $map)"; return 1; }
-	rmdir "$mnt"
 	return "$rc"
 }
 
