@@ -5,8 +5,16 @@
 # but burns CPU and limits resolution. AcceleratedVideoDecoder
 # turns on the v4l2-based path that uses the SBC's VPU.
 #
+# PreferV4L2VideoAcceleration is required on newer chromium builds
+# (e.g. Debian's 156): they ship both the VAAPI and the V4L2 backends
+# and default to VAAPI, for which the Rockchip/Allwinner VPUs have no
+# driver — decoding then silently falls back to software. The feature
+# name must NOT carry the k prefix of the C++ enum
+# (kPreferV4L2VideoAcceleration is silently ignored). Builds that do
+# not define the feature simply ignore it.
+#
 # Sourced by the chromium launcher alongside every other file in
 # /etc/chromium.d/. Lives in its own file (not the chromium
 # package's own /etc/chromium.d/default-flags conffile) so apt
 # upgrades of chromium can never wipe this addition.
-export CHROMIUM_FLAGS="$CHROMIUM_FLAGS --enable-features=AcceleratedVideoDecoder"
+export CHROMIUM_FLAGS="$CHROMIUM_FLAGS --enable-features=AcceleratedVideoDecoder,PreferV4L2VideoAcceleration"
