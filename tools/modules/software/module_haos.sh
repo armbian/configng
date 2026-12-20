@@ -111,12 +111,14 @@ function module_haos() {
 					# Raspberry Pi
 					grep -q 'apparmor=1 security=apparmor' /boot/firmware/cmdline.txt ||
 						sed -i '/./ s/$/ apparmor=1 security=apparmor/' /boot/firmware/cmdline.txt
-				elif [[ -f /boot/armbianEnv.txt ]] && ! grep -q 'apparmor=1 security=apparmor' /boot/armbianEnv.txt; then
-					# U-Boot uses only the last extraargs line: extend an existing one.
-					if grep -q '^extraargs=' /boot/armbianEnv.txt; then
-						sed -i '/^extraargs=/ s/$/ apparmor=1 security=apparmor/' /boot/armbianEnv.txt
-					else
+				elif [[ -f /boot/armbianEnv.txt ]]; then
+					# U-Boot uses only the last extraargs line: check and extend that one.
+					local last
+					last=$(grep -n '^extraargs=' /boot/armbianEnv.txt | tail -n 1 | cut -d: -f1)
+					if [[ -z "$last" ]]; then
 						echo "extraargs=apparmor=1 security=apparmor" >> /boot/armbianEnv.txt
+					elif ! sed -n "${last}p" /boot/armbianEnv.txt | grep -q 'apparmor=1 security=apparmor'; then
+						sed -i "${last} s/\$/ apparmor=1 security=apparmor/" /boot/armbianEnv.txt
 					fi
 				fi
 				[[ "$apparmor_enabled" != "Y" ]] && apparmor_reboot=yes
@@ -176,7 +178,7 @@ function module_haos() {
 			rm -f /usr/local/bin/supervisor_fix.sh
 			rm -f /etc/systemd/system/supervisor-fix.service
 			if [[ -f /boot/armbianEnv.txt ]]; then
-				sed -i -E 's/ ?apparmor=1 security=apparmor//g; /^extraargs=$/d' /boot/armbianEnv.txt
+				sed -i -E '/^extraargs=/ s/ ?apparmor=1 security=apparmor//g; /^extraargs=$/d' /boot/armbianEnv.txt
 			fi
 			# Raspberry Pi
 			if [[ -f /boot/firmware/cmdline.txt ]]; then
