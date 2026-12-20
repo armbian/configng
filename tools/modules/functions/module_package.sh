@@ -132,6 +132,19 @@ apt_operation_progress() {
 						((pct > percent)) && percent=$pct
 						printf 'XXX\n%s\n%s\nXXX\n' "$percent" "$text"
 						;;
+					pmerror:*)
+						# "pmerror:<pkg>:<percent>:<message>": keep the message only.
+						IFS=: read -ra fields <<< "$line"
+						text=$line
+						for ((field = 2; field < ${#fields[@]}; field++)); do
+							if [[ "${fields[field]}" =~ ^[0-9]+(\.[0-9]+)?$ ]]; then
+								text=${line#*:"${fields[field]}":}
+								break
+							fi
+						done
+						printf '%s\n' "$text" >> "$error_file"
+						printf 'XXX\n%s\n%s\nXXX\n' "$percent" "Error: $text"
+						;;
 					*)
 						printf '%s\n' "$line" >> "$error_file"
 						if [[ "$line" =~ (Err|Error|FAILED|could not|unable to) ]]; then
