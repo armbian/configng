@@ -102,9 +102,11 @@ function module_haos() {
 			SUPERVISOR_FIX_SERVICE
 
 			# Armbian kernels run AppArmor by default. Older kernels build it but
-			# run another LSM: turn AppArmor on at boot, then reboot.
-			local apparmor_reboot=""
-			if [[ "$(cat /sys/module/apparmor/parameters/enabled 2> /dev/null)" != "Y" ]]; then
+			# run another LSM: turn AppArmor on at boot, then reboot. Keep the
+			# args when this boot runs AppArmor only because of them.
+			local apparmor_enabled apparmor_reboot=""
+			apparmor_enabled=$(cat /sys/module/apparmor/parameters/enabled 2> /dev/null)
+			if [[ "$apparmor_enabled" != "Y" ]] || grep -qw 'security=apparmor' /proc/cmdline; then
 				if [[ -f /boot/firmware/cmdline.txt ]]; then
 					# Raspberry Pi
 					grep -q 'apparmor=1 security=apparmor' /boot/firmware/cmdline.txt ||
@@ -117,7 +119,7 @@ function module_haos() {
 						echo "extraargs=apparmor=1 security=apparmor" >> /boot/armbianEnv.txt
 					fi
 				fi
-				apparmor_reboot=yes
+				[[ "$apparmor_enabled" != "Y" ]] && apparmor_reboot=yes
 			fi
 			sleep 5
 
