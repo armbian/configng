@@ -88,30 +88,57 @@ apt_operation_progress() {
 			# Build apt command
 			local apt_cmd
 			if [[ "$operation" == "fix-broken" ]]; then
-				apt_cmd="DEBIAN_FRONTEND=noninteractive apt-get -y --fix-broken install ${args[*]}"
+				apt_cmd="DEBIAN_FRONTEND=noninteractive apt-get -o APT::Status-Fd=1 -y --fix-broken install ${args[*]}"
 			elif [[ "$operation" == "autopurge" ]]; then
-				apt_cmd="DEBIAN_FRONTEND=noninteractive apt-get -y autopurge ${args[*]}"
+				apt_cmd="DEBIAN_FRONTEND=noninteractive apt-get -o APT::Status-Fd=1 -y autopurge ${args[*]}"
 			else
-				apt_cmd="DEBIAN_FRONTEND=noninteractive apt-get -y $operation ${args[*]}"
+				apt_cmd="DEBIAN_FRONTEND=noninteractive apt-get -o APT::Status-Fd=1 -y $operation ${args[*]}"
 			fi
 
-			# Run apt command. tee preserves apt's output for the error dialog;
+			# Run apt command. APT::Status-Fd=1 adds status lines with the real
+			# progress: "dlstatus:<n>:<percent>:<text>" while it downloads,
+			# "pmstatus:<pkg>:<percent>:<text>" while dpkg works. Downloads take
+			# 0-40 %, dpkg 40-100 %. Without downloads, dpkg takes 0-100 %.
+			# update has no dpkg step: downloads take 0-100 %.
+			# The other lines go to the error file for the error dialog.
 			# ${PIPESTATUS[0]} preserves apt's own exit code, which the outer
 			# `... | dialog_gauge` pipeline would otherwise hide behind
 			# dialog_gauge's (always-success) status - masking a failed apt run.
-			eval "$apt_cmd" 2>&1 | tee "$error_file" | while IFS= read -r line; do
-				# Parse apt output for progress indicators
-				if [[ "$line" =~ ^(Hit|Get|Reading|Download|Fetch|Hit|Preparing|Unpacking|Setting|Selecting|Processing) ]]; then
-					echo "XXX"
-					echo "0"
-					echo "$line"
-					echo "XXX"
-				elif [[ "$line" =~ (Err|Error|FAILED|could not|unable to) ]]; then
-					echo "XXX"
-					echo "0"
-					echo "Error: $line"
-					echo "XXX"
-				fi
+			local percent=0 downloaded=0 dl_share=40 status pct text field
+			local -a fields
+			[[ "$operation" == update ]] && dl_share=100
+			eval "$apt_cmd" 2>&1 | while IFS= read -r line; do
+				case "$line" in
+					dlstatus:* | pmstatus:*)
+						# The package name can hold a colon (libc6:amd64): take the
+						# first number after the status name as the percent.
+						IFS=: read -ra fields <<< "$line"
+						status=${fields[0]} pct="" text=""
+						for ((field = 2; field < ${#fields[@]}; field++)); do
+							if [[ "${fields[field]}" =~ ^[0-9]+(\.[0-9]+)?$ ]]; then
+								pct=${fields[field]%%.*}
+								text=${line#*:"${fields[field]}":}
+								break
+							fi
+						done
+						[[ -n "$pct" ]] || continue
+						if [[ "$status" == dlstatus ]]; then
+							downloaded=1
+							pct=$((pct * dl_share / 100))
+						elif [[ $downloaded -eq 1 ]]; then
+							pct=$((dl_share + pct * (100 - dl_share) / 100))
+						fi
+						# Never go back: apt restarts the count for some steps.
+						((pct > percent)) && percent=$pct
+						printf 'XXX\n%s\n%s\nXXX\n' "$percent" "$text"
+						;;
+					*)
+						printf '%s\n' "$line" >> "$error_file"
+						if [[ "$line" =~ (Err|Error|FAILED|could not|unable to) ]]; then
+							printf 'XXX\n%s\n%s\nXXX\n' "$percent" "Error: $line"
+						fi
+						;;
+				esac
 			done
 			local apt_exit_code=${PIPESTATUS[0]}
 			echo "$apt_exit_code" > "$rc_file"
