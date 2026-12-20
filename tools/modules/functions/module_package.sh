@@ -88,26 +88,28 @@ apt_operation_progress() {
 			# Build apt command
 			local apt_cmd
 			if [[ "$operation" == "fix-broken" ]]; then
-				apt_cmd="DEBIAN_FRONTEND=noninteractive apt-get -o APT::Status-Fd=1 -y --fix-broken install ${args[*]}"
+				apt_cmd="DEBIAN_FRONTEND=noninteractive apt-get -o APT::Status-Fd=3 -y --fix-broken install ${args[*]}"
 			elif [[ "$operation" == "autopurge" ]]; then
-				apt_cmd="DEBIAN_FRONTEND=noninteractive apt-get -o APT::Status-Fd=1 -y autopurge ${args[*]}"
+				apt_cmd="DEBIAN_FRONTEND=noninteractive apt-get -o APT::Status-Fd=3 -y autopurge ${args[*]}"
 			else
-				apt_cmd="DEBIAN_FRONTEND=noninteractive apt-get -o APT::Status-Fd=1 -y $operation ${args[*]}"
+				apt_cmd="DEBIAN_FRONTEND=noninteractive apt-get -o APT::Status-Fd=3 -y $operation ${args[*]}"
 			fi
 
-			# Run apt command. APT::Status-Fd=1 adds status lines with the real
+			# Run apt command. APT::Status-Fd=3 adds status lines with the real
 			# progress: "dlstatus:<n>:<percent>:<text>" while it downloads,
 			# "pmstatus:<pkg>:<percent>:<text>" while dpkg works. Downloads take
 			# 0-40 %, dpkg 40-100 %. Without downloads, dpkg takes 0-100 %.
 			# update has no dpkg step: downloads take 0-100 %.
 			# The other lines go to the error file for the error dialog.
+			# Not fd 1: with Dpkg::Use-Pty=0, apt closes the status fd for dpkg,
+			# and maintainer scripts that write to stdout fail.
 			# ${PIPESTATUS[0]} preserves apt's own exit code, which the outer
 			# `... | dialog_gauge` pipeline would otherwise hide behind
 			# dialog_gauge's (always-success) status - masking a failed apt run.
 			local percent=0 downloaded=0 dl_share=40 status pct text field
 			local -a fields
 			[[ "$operation" == update ]] && dl_share=100
-			eval "$apt_cmd" 2>&1 | while IFS= read -r line; do
+			eval "$apt_cmd" 3>&1 2>&1 | while IFS= read -r line; do
 				case "$line" in
 					dlstatus:* | pmstatus:*)
 						# The package name can hold a colon (libc6:amd64): take the
@@ -131,6 +133,12 @@ apt_operation_progress() {
 						# Never go back: apt restarts the count for some steps.
 						((pct > percent)) && percent=$pct
 						printf 'XXX\n%s\n%s\nXXX\n' "$percent" "$text"
+						;;
+					pmconffile:*)
+						# "pmconffile:<file>:<percent>:'<current>' '<new>' ...": dpkg asks
+						# about a changed config file. Keep the file name only.
+						IFS=: read -ra fields <<< "$line"
+						printf 'Config file changed: %s\n' "${fields[1]}" >> "$error_file"
 						;;
 					pmerror:*)
 						# "pmerror:<pkg>:<percent>:<message>": keep the message only.
