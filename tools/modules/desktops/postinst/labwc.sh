@@ -1,7 +1,5 @@
 #!/bin/bash
 set +e
-# overwrite stock lightdm greeter configuration
-if [ -d /etc/armbian/lightdm ]; then cp -R /etc/armbian/lightdm /etc/; fi
 
 # Armbian session defaults: labwc reads /etc/xdg/labwc when the user has no
 # ~/.config/labwc. Panel, launcher and notification configs stay in the same
