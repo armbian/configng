@@ -107,9 +107,15 @@ function module_haos() {
 			if [[ "$(cat /sys/module/apparmor/parameters/enabled 2> /dev/null)" != "Y" ]]; then
 				if [[ -f /boot/firmware/cmdline.txt ]]; then
 					# Raspberry Pi
-					sed -i '/./ s/$/ apparmor=1 security=apparmor/' /boot/firmware/cmdline.txt
-				elif [[ -f /boot/armbianEnv.txt ]]; then
-					echo "extraargs=apparmor=1 security=apparmor" >> "/boot/armbianEnv.txt"
+					grep -q 'apparmor=1 security=apparmor' /boot/firmware/cmdline.txt ||
+						sed -i '/./ s/$/ apparmor=1 security=apparmor/' /boot/firmware/cmdline.txt
+				elif [[ -f /boot/armbianEnv.txt ]] && ! grep -q 'apparmor=1 security=apparmor' /boot/armbianEnv.txt; then
+					# U-Boot uses only the last extraargs line: extend an existing one.
+					if grep -q '^extraargs=' /boot/armbianEnv.txt; then
+						sed -i '/^extraargs=/ s/$/ apparmor=1 security=apparmor/' /boot/armbianEnv.txt
+					else
+						echo "extraargs=apparmor=1 security=apparmor" >> /boot/armbianEnv.txt
+					fi
 				fi
 				apparmor_reboot=yes
 			fi
@@ -144,7 +150,7 @@ function module_haos() {
 
 			# reboot related to apparmor install
 			if [[ -t 1 && -n "$apparmor_reboot" ]]; then
-if dialog_yesno "Reboot required" "A reboot is required to enable AppArmor. Shall we reboot now?" "Reboot" "Cancel" 7 68; then
+				if dialog_yesno "Reboot required" "A reboot is required to enable AppArmor. Shall we reboot now?" "Reboot" "Cancel" 7 68; then
 					srv_power reboot
 				fi
 			fi
@@ -167,9 +173,13 @@ if dialog_yesno "Reboot required" "A reboot is required to enable AppArmor. Shal
 			fi
 			rm -f /usr/local/bin/supervisor_fix.sh
 			rm -f /etc/systemd/system/supervisor-fix.service
-			sed -i "s/ apparmor=1 security=apparmor//" /boot/armbianEnv.txt
+			if [[ -f /boot/armbianEnv.txt ]]; then
+				sed -i -E 's/ ?apparmor=1 security=apparmor//g; /^extraargs=$/d' /boot/armbianEnv.txt
+			fi
 			# Raspberry Pi
-			sed -i "s/ apparmor=1 security=apparmor//" /boot/firmware/cmdline.txt
+			if [[ -f /boot/firmware/cmdline.txt ]]; then
+				sed -i 's/ apparmor=1 security=apparmor//g' /boot/firmware/cmdline.txt
+			fi
 			srv_daemon_reload
 		;;
 		"${commands[2]}")
