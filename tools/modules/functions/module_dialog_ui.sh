@@ -20,7 +20,8 @@ function set_colors() {
 		set_newt_colors "$color_code"
 		#echo "color code: $color_code" | show_infobox ;
 	elif [ "$DIALOG" = "dialog" ]; then
-		set_term_colors "$color_code"
+		# dialogrc sets the colors. A raw escape code stays on after exit.
+		return 0
 	elif [ "$DIALOG" = "read" ]; then
 		# Text-based interface doesn't support colors, just return success
 		return 0
@@ -49,32 +50,6 @@ function set_newt_colors() {
 		*) return ;;
 	esac
 	export NEWT_COLORS="root=,$color"
-}
-
-#
-# Function to set the colors for terminal
-#
-function set_term_colors() {
-	local color_code=$1
-	# Not a terminal: the output is data, for example an --api answer.
-	[[ -t 1 ]] || return 0
-	case $color_code in
-		0) color="\e[40m" ;; # black
-		1) color="\e[41m" ;; # red
-		2) color="\e[42m" ;; # green
-		3) color="\e[43m" ;; # yellow
-		4) color="\e[44m" ;; # blue
-		5) color="\e[45m" ;; # magenta
-		6) color="\e[46m" ;; # cyan
-		7) color="\e[47m" ;; # white
-		*)
-			echo "Invalid color code"
-			return 1
-			;;
-	esac
-	# Only to a terminal: --api output is read by programs.
-	[[ -t 1 ]] && echo -e "$color"
-	return 0
 }
 
 module_options+=(
