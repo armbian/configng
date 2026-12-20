@@ -247,7 +247,10 @@ case "$1" in
         generate_top_menu "$json_data"
         checkpoint debug "Exited TUI"
         # dialog draws on the normal screen. Remove the menu, keep the scrollback.
-        [[ -t 1 ]] && { clear -x 2> /dev/null || clear; }
+        # Best effort: a skipped or failed clear does not fail the exit.
+        if [[ -t 1 ]]; then
+            clear -x 2> /dev/null || clear || true
+        fi
     ;;
 esac
 
