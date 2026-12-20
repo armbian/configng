@@ -81,11 +81,18 @@ setup() {
 	local removed_log="$BATS_TEST_TMPDIR/removed.log"
 	cat > "$STUB/apt-get" <<-STUBEOF
 		#!/usr/bin/env bash
-		if [[ "\$1" == "-y" && "\$2" == "autopurge" ]]; then
+		# Skip the options: the operation is the first other word.
+		while [[ "\$1" == -* ]]; do
+			[[ "\$1" == -o ]] && shift
+			shift
+		done
+		op=\$1
+		shift
+		if [[ "\$op" == autopurge ]]; then
 			# Real autopurge would also remove these orphaned-looking base packages.
-			printf '%s\n' "\${@:3}" coreutils libc6 dpkg >> "$removed_log"
-		elif [[ "\$1" == "-y" && "\$2" == "purge" ]]; then
-			printf '%s\n' "\${@:3}" >> "$removed_log"
+			printf '%s\n' "\$@" coreutils libc6 dpkg >> "$removed_log"
+		elif [[ "\$op" == purge ]]; then
+			printf '%s\n' "\$@" >> "$removed_log"
 		fi
 		exit 0
 	STUBEOF
