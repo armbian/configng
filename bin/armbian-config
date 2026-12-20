@@ -246,8 +246,6 @@ case "$1" in
         checkpoint debug "Launching TUI"
         generate_top_menu "$json_data"
         checkpoint debug "Exited TUI"
-        # Show about this tool on exit
-        about_armbian_configng
     ;;
 esac
 
