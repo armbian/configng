@@ -116,7 +116,7 @@ cat >> "$keys" <<- EOF
 	num-workspaces=4
 
 	[org/gnome/settings-daemon/plugins/power]
-	sleep-inactive-ac-timeout='0'
+	sleep-inactive-ac-timeout=0
 
 	# Clickpad right-click. Modern Lenovo / Dell / HP laptops use
 	# clickpads (no separate physical buttons under the touchpad), and
