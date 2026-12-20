@@ -275,9 +275,9 @@ docker_operation_progress() {
 				return 0
 			fi
 
-			# Pull image with progress via Docker API
+			# Pull image with progress via Docker API. raw_response_file
+			# keeps the stream for the error check after the pull.
 			local raw_response_file=$(mktemp)
-			local http_code_file=$(mktemp)
 
 			# Split `repo:tag` into separate `fromImage` + `tag` query
 			# params. Modern dockerd returns HTTP 400 when fromImage
@@ -305,69 +305,64 @@ docker_operation_progress() {
 				echo "Pulling: $target"
 				echo "XXX"
 
-				unbuffer curl --silent --show-error \
+				# Stream the API answer into jq while the pull runs. Saving
+				# it first and parsing it later kept the gauge at 0 % until
+				# the pull ended. --fail-with-body: an HTTP error exits
+				# non-zero and still passes the {"message": ...} body.
+				#
+				# The gauge shows the whole image. Each layer has the same
+				# share: download 80 % and extraction 20 % of it. Layers
+				# report their size only when they start to download, so a
+				# share by size jumps when the first small layer completes.
+				# "Already exists" layers count for nothing. The value never
+				# goes back.
+				curl --silent --show-error --no-buffer --fail-with-body \
 					--unix-socket "$socket_path" \
 					-X POST "http://localhost/images/create?fromImage=${pull_image}&tag=${pull_tag}" \
-					-w "%{http_code}" \
-					-o "$raw_response_file" \
 					2> "$error_file" \
-				> "$http_code_file"
-
-				# Check HTTP response code
-				local http_code=$(<"$http_code_file")
-				if [[ "$http_code" != "200" ]]; then
-					echo "XXX"
-					echo "0"
-					echo "Error: HTTP $http_code"
-					echo "XXX"
-					echo "HTTP $http_code from Docker API" >> "$error_file"
-					echo 1 > "$rc_file"
-					exit 0
-				fi
-
-				# Check if response file has content
-				if [[ ! -s "$raw_response_file" ]]; then
-					echo "XXX"
-					echo "0"
-					echo "Error: Empty response from Docker API"
-					echo "XXX"
-					echo "empty response from Docker API" >> "$error_file"
-					echo 1 > "$rc_file"
-					exit 0
-				fi
-
-				# Parse and display progress from captured response.
-				# NB the parens: `or` must be INSIDE select(), not
-				# outside. `select(X) or Y` is a boolean expression
-				# (select filters the stream, then `or` returns a
-				# bool) which the downstream `| if .error then ...`
-				# cannot index, producing
-				#   jq: error ... Cannot index boolean with string "error"
-				# for every JSON line in the Docker API pull stream.
-				# The original select((X) or (Y)) was mis-parenthesised
-				# and only ever worked when jq happened to emit
-				# nothing (e.g. pulls that returned zero progress
-				# lines).
-				if ! jq -r --unbuffered '
-						select((.status != null) or (.error != null)) |
-						if .error then
-							"ERROR\n" + .error + "\n"
-						elif .progressDetail.current and .progressDetail.total then
-							# Calculate actual percentage
-							"XXX\n" +
-							((.progressDetail.current / .progressDetail.total) * 100 | floor | tostring) +
-							"\nLayer: " + (.id[0:12] // "Unknown") + "...  " + .status +
-							"\nXXX"
+				| tee "$raw_response_file" \
+				| jq -nr --unbuffered --arg target "$target" '
+					def layer_pct:
+						[.layers[]] as $l
+						| if ($l | length) > 0 then ($l | add) / ($l | length) * 100 | floor else 0 end;
+					foreach (inputs | objects) as $e (
+						{layers: {}, pct: 0};
+						($e.id // "") as $id
+						| ($e.status // "") as $st
+						| ($e.progressDetail.current // 0) as $cur
+						| ($e.progressDetail.total // 0) as $tot
+						| if $id == "" or ($st | test("^(Pulling from|Digest|Status)")) then .
+						elif $st == "Already exists" then del(.layers[$id])
+						elif $st == "Pulling fs layer" or $st == "Waiting" then .layers[$id] = (.layers[$id] // 0)
+						elif $st == "Downloading" and $tot > 0 then .layers[$id] = 0.8 * ([$cur / $tot, 1] | min)
+						elif $st == "Verifying Checksum" or $st == "Download complete" then .layers[$id] = 0.8
+						elif $st == "Extracting" and $tot > 0 then .layers[$id] = 0.8 + 0.2 * ([$cur / $tot, 1] | min)
+						elif $st == "Pull complete" then .layers[$id] = 1
+						else . end
+						| ([.pct, ([layer_pct, 99] | min)] | max) as $p
+						| .pct = $p;
+						if ($e.error // $e.message) then
+							"XXX\n\(.pct)\nError: \($e.error // $e.message)\nXXX"
+						elif ($e.id // "") != "" and ($e.status // "" | test("^(Pulling from|Digest|Status)") | not) then
+							"XXX\n\(.pct)\nLayer \($e.id[0:12]): \($e.status // "")\nXXX"
 						else
-							# No progress detail - show status
-							"XXX\n0\n" + (.id // "Preparing") + "...  " + .status + "\nXXX"
+							"XXX\n\(.pct)\n\($e.status // "Pulling: \($target)")\nXXX"
 						end
-					' "$raw_response_file" 2>> "$error_file"; then
+					)
+				' 2>> "$error_file"
+				local -a rc=("${PIPESTATUS[@]}")
+
+				# Errors in the stream: an HTTP error body ({"message"}) or
+				# a failed layer ({"error"}).
+				jq -r 'objects | select(.error or .message) | (.error // .message)' \
+					"$raw_response_file" >> "$error_file" 2> /dev/null
+				if [[ ${rc[0]} -ne 0 || ${rc[2]} -ne 0 ]] || grep -q . "$error_file"; then
+					[[ ${rc[0]} -ne 0 ]] && echo "curl exit code ${rc[0]}" >> "$error_file"
+					[[ ${rc[2]} -ne 0 ]] && echo "failed to parse Docker API response" >> "$error_file"
 					echo "XXX"
-					echo "0"
-					echo "Error: Failed to parse Docker API response"
+					echo "100"
+					echo "Pull failed."
 					echo "XXX"
-					echo "failed to parse Docker API response" >> "$error_file"
 					echo 1 > "$rc_file"
 					exit 0
 				fi
@@ -378,7 +373,7 @@ docker_operation_progress() {
 				echo "XXX"
 			) | dialog_gauge "$title" "Pulling: $target" 8 80
 
-			rm -f "$raw_response_file" "$http_code_file"
+			rm -f "$raw_response_file"
 
 			exit_code=$(<"$rc_file")
 
