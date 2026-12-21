@@ -110,7 +110,8 @@ apt_operation_progress() {
 			# dialog_gauge's (always-success) status - masking a failed apt run.
 			local percent=0 downloaded=0 dl_share=40 status pct text field
 			local -a fields
-			[[ "$operation" == update ]] && dl_share=100
+			# update and download-only have no dpkg step.
+			[[ "$operation" == update || " ${args[*]} " == *" --download-only "* || " ${args[*]} " == *" -d "* ]] && dl_share=100
 			eval "$apt_cmd" 3>&1 1>> "$error_file" 2>&1 | while IFS= read -r line; do
 				case "$line" in
 					dlstatus:* | pmstatus:*)
@@ -181,6 +182,10 @@ apt_operation_progress() {
 	if [[ -s "$error_file" ]]; then
 		if [[ $exit_code -ne 0 ]]; then
 			dialog_msgbox "$title Failed" "$operation failed.\n\n$(cat "$error_file" | tail -20)" 12 60
+		elif [[ "$DIALOG" != "read" ]] && grep -qE '^(Err:|E:|W: Some index files failed)' "$error_file"; then
+			# apt can exit 0 when some sources fail. The gauge does not show apt
+			# output, so show the errors here.
+			dialog_msgbox "$title Warning" "$operation completed with errors.\n\n$(grep -E '^(Err:|E:|W:)' "$error_file" | tail -20)" 12 60
 		fi
 	fi
 
