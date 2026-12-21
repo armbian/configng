@@ -1,0 +1,8 @@
+# Armbian session: wallpaper, panel, notifications, tray, polkit, screen lock.
+wallpaper=/usr/share/backgrounds/armbian/armbian03-Dre0x-Minum-dark-3840x2160.jpg
+swaybg -m fill -i "$wallpaper" >/dev/null 2>&1 &
+wf-panel -c /etc/xdg/labwc/wf-panel.ini >/dev/null 2>&1 &
+mako -c /etc/xdg/labwc/mako.conf >/dev/null 2>&1 &
+nm-applet --indicator >/dev/null 2>&1 &
+lxpolkit >/dev/null 2>&1 &
+swayidle -w timeout 600 /etc/xdg/labwc/lock before-sleep /etc/xdg/labwc/lock >/dev/null 2>&1 &

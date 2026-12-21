@@ -1,0 +1,29 @@
+/* Armbian colors: near-black panel, Armbian red accent. */
+.wf-panel {
+	background-color: rgba(22, 22, 22, 0.94);
+	color: #e6e6e6;
+}
+
+.wf-panel button {
+	color: #e6e6e6;
+}
+
+.wf-panel .menu-button,
+.wf-panel .window-button {
+	border-radius: 4px;
+	padding: 0 6px;
+}
+
+.wf-panel .menu-button:hover,
+.wf-panel .window-button:hover {
+	background: #3a1a16;
+}
+
+.wf-panel .window-button.activated {
+	background: #222222;
+	box-shadow: inset 0 -2px #f71000;
+}
+
+.wf-panel .clock {
+	padding: 0 6px;
+}
