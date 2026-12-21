@@ -62,6 +62,20 @@ setup() {
 	[ "$status" -ne 0 ]
 }
 
+@test "apt_operation_progress: an update with a failed source shows a warning" {
+	cat > "$STUB/apt-get" <<-'STUBEOF'
+		#!/usr/bin/env bash
+		echo "Err:1 http://bad.example stable InRelease"
+		printf 'dlstatus:1:100.0000:Done\n' >&3
+		exit 0
+	STUBEOF
+	dialog_msgbox() { printf '%s\n' "$1" "$2" > "$BATS_TEST_TMPDIR/msgbox"; }
+	run apt_operation_progress update
+	[ "$status" -eq 0 ]
+	grep -q "Package Update Warning" "$BATS_TEST_TMPDIR/msgbox"
+	grep -q "Err:1 http://bad.example" "$BATS_TEST_TMPDIR/msgbox"
+}
+
 # Regression test for #712: disabling automatic updates (module_armbian_upgrades.sh
 # -> `pkg_remove unattended-upgrades`) used to run `apt-get -y autopurge
 # unattended-upgrades`. autopurge cascade-removes every OTHER package apt
