@@ -56,7 +56,7 @@ armbian-config
 bin/armbian-config          Entry point script
 tools/config-assemble.sh    Assembles modules and jobs (production / testing)
 tools/config-markdown.py    Generates Markdown docs from the merged JSON
-tools/json/                 Per-section JSON (help, localisation, network, software, system, temp)
+tools/json/                 Per-section JSON (help, localisation, network, software, system, ...)
 tools/include/markdown/     Per-ID header/footer Markdown snippets
 tools/include/images/       Per-ID images and gallery albums
 share/                      .desktop entry, polkit rules, and application icons
