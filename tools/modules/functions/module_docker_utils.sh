@@ -307,8 +307,9 @@ docker_operation_progress() {
 
 				# Stream the API answer into jq while the pull runs. Saving
 				# it first and parsing it later kept the gauge at 0 % until
-				# the pull ended. --fail-with-body: an HTTP error exits
-				# non-zero and still passes the {"message": ...} body.
+				# the pull ended. An HTTP error passes its {"message": ...}
+				# body, and the check after the pull finds it. -q: ignore
+				# ~/.curlrc.
 				#
 				# The gauge shows the whole image. Each layer has the same
 				# share: download 80 % and extraction 20 % of it. Layers
@@ -316,11 +317,11 @@ docker_operation_progress() {
 				# share by size jumps when the first small layer completes.
 				# "Already exists" layers count for nothing. The value never
 				# goes back.
-				curl --silent --show-error --no-buffer --fail-with-body \
+				curl -q --silent --show-error --no-buffer \
 					--unix-socket "$socket_path" \
 					-X POST "http://localhost/images/create?fromImage=${pull_image}&tag=${pull_tag}" \
 					2> "$error_file" \
-				| tee "$raw_response_file" \
+				| tee "$raw_response_file" 2>> "$error_file" \
 				| jq -nr --unbuffered --arg target "$target" '
 					def layer_pct:
 						[.layers[]] as $l
@@ -353,12 +354,17 @@ docker_operation_progress() {
 				local -a rc=("${PIPESTATUS[@]}")
 
 				# Errors in the stream: an HTTP error body ({"message"}) or
-				# a failed layer ({"error"}).
-				jq -r 'objects | select(.error or .message) | (.error // .message)' \
-					"$raw_response_file" >> "$error_file" 2> /dev/null
-				if [[ ${rc[0]} -ne 0 || ${rc[2]} -ne 0 ]] || grep -q . "$error_file"; then
+				# a failed layer ({"error"}). Other stderr text is shown
+				# with a failure, but does not cause one.
+				local api_errors
+				api_errors=$(jq -r 'objects | select(.error or .message) | (.error // .message)' \
+					"$raw_response_file" 2> /dev/null)
+				[[ -n "$api_errors" ]] && echo "$api_errors" >> "$error_file"
+				if [[ ${rc[0]} -ne 0 || ${rc[1]} -ne 0 || ${rc[2]} -ne 0 || -n "$api_errors" || ! -s "$raw_response_file" ]]; then
 					[[ ${rc[0]} -ne 0 ]] && echo "curl exit code ${rc[0]}" >> "$error_file"
+					[[ ${rc[1]} -ne 0 ]] && echo "failed to save Docker API response" >> "$error_file"
 					[[ ${rc[2]} -ne 0 ]] && echo "failed to parse Docker API response" >> "$error_file"
+					[[ ! -s "$raw_response_file" ]] && echo "empty Docker API response" >> "$error_file"
 					echo "XXX"
 					echo "100"
 					echo "Pull failed."
