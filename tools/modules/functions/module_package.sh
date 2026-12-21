@@ -100,7 +100,9 @@ apt_operation_progress() {
 			# "pmstatus:<pkg>:<percent>:<text>" while dpkg works. Downloads take
 			# 0-40 %, dpkg 40-100 %. Without downloads, dpkg takes 0-100 %.
 			# update has no dpkg step: downloads take 0-100 %.
-			# The other lines go to the error file for the error dialog.
+			# Only fd 3 goes to the loop. stdout and stderr go to the error file
+			# for the error dialog. A line without a newline then cannot join a
+			# status record.
 			# Not fd 1: with Dpkg::Use-Pty=0, apt closes the status fd for dpkg,
 			# and maintainer scripts that write to stdout fail.
 			# ${PIPESTATUS[0]} preserves apt's own exit code, which the outer
@@ -109,7 +111,7 @@ apt_operation_progress() {
 			local percent=0 downloaded=0 dl_share=40 status pct text field
 			local -a fields
 			[[ "$operation" == update ]] && dl_share=100
-			eval "$apt_cmd" 3>&1 2>&1 | while IFS= read -r line; do
+			eval "$apt_cmd" 3>&1 1>> "$error_file" 2>&1 | while IFS= read -r line; do
 				case "$line" in
 					dlstatus:* | pmstatus:*)
 						# The package name can hold a colon (libc6:amd64): take the
@@ -152,12 +154,6 @@ apt_operation_progress() {
 						done
 						printf '%s\n' "$text" >> "$error_file"
 						printf 'XXX\n%s\n%s\nXXX\n' "$percent" "Error: $text"
-						;;
-					*)
-						printf '%s\n' "$line" >> "$error_file"
-						if [[ "$line" =~ (Err|Error|FAILED|could not|unable to) ]]; then
-							printf 'XXX\n%s\n%s\nXXX\n' "$percent" "Error: $line"
-						fi
 						;;
 				esac
 			done
