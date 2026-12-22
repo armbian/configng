@@ -2397,7 +2397,9 @@ function module_desktops() {
 # DESKTOP_TRANSLATIONS_PRELOAD: the first-login setup then downloads nothing for
 # them. The list file names each preloaded package and its language. After
 # the user picks a language, the packages of the other languages go away.
-DESKTOP_TRANSLATIONS_PRELOAD="${DESKTOP_TRANSLATIONS_PRELOAD-de_DE fr_FR es_ES it_IT pt_PT pt_BR ru_RU pl_PL nl_NL zh_CN sl_SI}"
+# Not zh_CN: on Ubuntu it adds CJK fonts and the Fcitx 5 input method, 300 to 400 MB
+# of packages. The largest images then exceed the 2 GiB limit of a GitHub release file.
+DESKTOP_TRANSLATIONS_PRELOAD="${DESKTOP_TRANSLATIONS_PRELOAD-de_DE fr_FR es_ES it_IT pt_PT pt_BR ru_RU pl_PL nl_NL sl_SI}"
 DESKTOP_TRANSLATIONS_LIST="${DESKTOP_TRANSLATIONS_LIST:-/etc/armbian/desktop/translations}"
 # Preloaded packages that the purge of the other languages keeps.
 DESKTOP_TRANSLATIONS_KEEP="fonts-noto-core fonts-noto-ui-core fonts-noto-mono"
