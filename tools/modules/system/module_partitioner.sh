@@ -312,14 +312,51 @@ partitioner_clone_fallback_mode() {
 	return 1
 }
 
-# The logical sector size of a disk, in bytes.
-partitioner_sector_size() { blockdev --getss "$1" 2>/dev/null; }
+# The logical sector size of a disk, in bytes. Empty: unknown. sysfs needs no root.
+partitioner_sector_size() {
+	local dev size
+	dev="$(readlink -f "$1" 2>/dev/null)" || dev="$1"
+	size="$(cat "/sys/class/block/${dev#/dev/}/queue/logical_block_size" 2>/dev/null)" \
+		|| size="$(blockdev --getss "$dev" 2>/dev/null)" || size=""
+	echo "$size"
+}
 
 # Is the running root on LUKS? A normal install does not copy the LUKS container.
+#   0 encrypted, 1 not encrypted, 2 unknown (the lookup failed)
 partitioner_root_encrypted() {
-	local src
-	src="$(findmnt -no SOURCE / 2>/dev/null)" || return 1
-	lsblk -nrso TYPE "${src%%[*}" 2>/dev/null | grep -qx crypt
+	local src types
+	src="$(partitioner_root_part)"
+	partitioner_is_block "$src" || return 2
+	types="$(lsblk -nrso TYPE "$src" 2>/dev/null)" || return 2
+	[[ -n "$types" ]] || return 2
+	grep -qx crypt <<<"$types"
+}
+
+# The mounts of real block devices: "<mount point><TAB><disk><TAB><filesystem device number>".
+# Fails when a lookup fails.
+partitioner_mount_records() {
+	local target src disk dev
+	while IFS=$'\t' read -r target src; do
+		[[ "$src" == /dev/* ]] || continue
+		# findmnt -r escapes a space as \\x20.
+		target="${target//\\x20/ }"
+		disk="$(lsblk -nrso NAME,TYPE "$src" 2>/dev/null)" || return 2
+		disk="$(awk '$2 == "disk" { print $1; exit }' <<<"$disk")"
+		[[ -n "$disk" ]] || continue
+		dev="$(stat -c %d "$target" 2>/dev/null)" || return 2
+		printf '%s\t%s\t%s\n' "$target" "$disk" "$dev"
+	done < <(findmnt -rn -o TARGET,SOURCE --nofsroot 2>/dev/null | sed 's/ /\t/' || true)
+}
+
+# The mounted filesystems on the system disk that a normal install does not copy: not
+# the root filesystem (also its binds and its other mount points) and not a boot mount.
+#   partitioner_clone_extra_mounts <disk> <root device number> [records]
+partitioner_clone_extra_mounts() {
+	local disk="$1" rootdev="$2" records="${3:-}"
+	[[ $# -ge 3 ]] || records="$(partitioner_mount_records)" || return 2
+	awk -F'\t' -v d="$disk" -v r="$rootdev" '
+		$2 == d && $3 != r && $1 != "/boot" && $1 != "/boot/efi" && $1 != "/boot/firmware" && $1 != "/media/boot-media" { print $1 }
+	' <<<"$records"
 }
 
 # The role of a target disk ("mmc", "nvme", ...) from install_detect_targets. Empty: not a target.
@@ -1191,8 +1228,25 @@ partitioner_cli_clone() {
 		local -a fb_modes=() fb_args=()
 		local fb_mode fb_fs
 		read -r -a fb_modes <<<"$(partitioner_modes_for "$role" "${target#/dev/}")"
-		if partitioner_root_encrypted; then
-			echo "armbian-install clone: sector size differs (source $ssec, target $tsec bytes) and the root is encrypted. Use a normal install with --encrypt" >&2
+		local enc=0 extra=""
+		partitioner_root_encrypted || enc=$?
+		case "$enc" in
+			0) echo "armbian-install clone: sector size differs (source $ssec, target $tsec bytes) and the root is encrypted. Use a normal install with --encrypt" >&2
+				return "$INSTALL_EX_USAGE" ;;
+			1) ;;
+			*) echo "armbian-install clone: sector size differs (source $ssec, target $tsec bytes) and the check for an encrypted root failed. Use a normal install: armbian-install" >&2
+				return "$INSTALL_EX_USAGE" ;;
+		esac
+		# A normal install has no compare of the copy with the source.
+		if [[ "$verify" == 1 ]]; then
+			echo "armbian-install clone: sector size differs (source $ssec, target $tsec bytes): a normal install replaces the raw copy and --verify does not apply to it. Run again without --verify" >&2
+			return "$INSTALL_EX_USAGE"
+		fi
+		# A normal install copies the root filesystem and the boot mounts only.
+		extra="$(partitioner_clone_extra_mounts "$root_disk" "$(stat -c %d / 2>/dev/null)")" \
+			|| { echo "armbian-install clone: sector size differs (source $ssec, target $tsec bytes) and the list of mounts failed. Use a normal install: armbian-install" >&2; return "$INSTALL_EX_USAGE"; }
+		if [[ -n "$extra" ]]; then
+			echo "armbian-install clone: sector size differs (source $ssec, target $tsec bytes). A normal install does not copy these filesystems of /dev/$root_disk: $(xargs <<<"$extra"). Copy them by hand after a normal install: armbian-install" >&2
 			return "$INSTALL_EX_USAGE"
 		fi
 		fb_mode="$(partitioner_clone_fallback_mode "$spi" "${fb_modes[@]}")" \
@@ -1491,7 +1545,8 @@ partitioner_help() {
 	    --spi writes ${BOOTLOADER_NAME:-u-boot} to the SPI flash after the copy, where the
 	    board needs it to start from the target (e.g. NVMe)
 	    a target with another sector size (e.g. 4Kn UFS) gets a normal install
-	    of the same system; not with an encrypted root
+	    of the same system; not with an encrypted root, --verify or other
+	    data filesystems on the source disk
 
 	Machine-readable:
 	  armbian-install --api detect

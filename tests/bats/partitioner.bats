@@ -755,6 +755,7 @@ _clone_4kn() {
 		if [[ -s "$BATS_TEST_TMPDIR/asked" ]]; then echo 4096; else echo x >"$BATS_TEST_TMPDIR/asked"; echo 512; fi
 	}
 	partitioner_root_encrypted() { return 1; }
+	partitioner_clone_extra_mounts() { :; }
 	partitioner_cli_install() { echo "install $*" >>"$BATS_TEST_TMPDIR/log"; }
 }
 
@@ -798,6 +799,97 @@ _clone_4kn() {
 	[ "$status" -eq "$INSTALL_EX_USAGE" ]
 	[[ "$output" == *"encrypted"* ]]
 	[ ! -s "$BATS_TEST_TMPDIR/log" ]
+}
+
+@test "cli: clone to another sector size is refused when the encryption check fails" {
+	local dev=""
+	_clone_setup
+	_clone_4kn
+	partitioner_root_encrypted() { return 2; }
+	partitioner_modes_for() { echo "uefi"; }
+	run partitioner_cli_clone --target "$dev" --yes
+	[ "$status" -eq "$INSTALL_EX_USAGE" ]
+	[[ "$output" == *"check for an encrypted root failed"* ]]
+	[ ! -s "$BATS_TEST_TMPDIR/log" ]
+}
+
+@test "cli: clone --verify to another sector size is refused before any write" {
+	local dev=""
+	_clone_setup
+	_clone_4kn
+	partitioner_modes_for() { echo "uefi"; }
+	run partitioner_cli_clone --target "$dev" --verify --yes
+	[ "$status" -eq "$INSTALL_EX_USAGE" ]
+	[[ "$output" == *"--verify"* ]]
+	[ ! -s "$BATS_TEST_TMPDIR/log" ]
+}
+
+@test "cli: clone to another sector size is refused with another data filesystem on the disk" {
+	local dev=""
+	_clone_setup
+	_clone_4kn
+	partitioner_clone_extra_mounts() { echo /home; }
+	partitioner_modes_for() { echo "uefi"; }
+	run partitioner_cli_clone --target "$dev" --yes
+	[ "$status" -eq "$INSTALL_EX_USAGE" ]
+	[[ "$output" == *"/home"* ]]
+	[ ! -s "$BATS_TEST_TMPDIR/log" ]
+}
+
+@test "cli: clone to another sector size is refused when the list of mounts fails" {
+	local dev=""
+	_clone_setup
+	_clone_4kn
+	partitioner_clone_extra_mounts() { return 2; }
+	partitioner_modes_for() { echo "uefi"; }
+	run partitioner_cli_clone --target "$dev" --yes
+	[ "$status" -eq "$INSTALL_EX_USAGE" ]
+	[ ! -s "$BATS_TEST_TMPDIR/log" ]
+}
+
+@test "cli: clone with an unknown sector size still copies" {
+	local dev=""
+	_clone_setup
+	partitioner_sector_size() { echo ""; }
+	partitioner_modes_for() { echo "uefi"; }
+	partitioner_cli_clone --target "$dev" --yes >/dev/null 2>&1
+	[ "$(cat "$BATS_TEST_TMPDIR/log")" = copied ]
+}
+
+@test "clone extra mounts: other filesystems of the system disk, not root binds or boot mounts" {
+	local rec
+	rec="$(printf '/\tsda\t100\n/var/log.hdd\tsda\t100\n/boot/efi\tsda\t101\n/home\tsda\t102\n/mnt/data\tsdb\t200\n/srv/my files\tsda\t103')"
+	run partitioner_clone_extra_mounts sda 100 "$rec"
+	[ "$status" -eq 0 ]
+	[ "$output" = $'/home\n/srv/my files' ]
+	run partitioner_clone_extra_mounts sda 100 "$(printf '/\tsda\t100\n/boot\tsda\t101')"
+	[ -z "$output" ]
+}
+
+@test "clone extra mounts: a failed lookup is an error" {
+	partitioner_mount_records() { return 2; }
+	run partitioner_clone_extra_mounts sda 100
+	[ "$status" -eq 2 ]
+}
+
+@test "root encrypted: crypt in the device chain, plain, and a failed lookup" {
+	partitioner_root_part() { echo /dev/null; }
+	partitioner_is_block() { return 0; }
+	lsblk() { printf 'crypt\npart\ndisk\n'; }
+	run partitioner_root_encrypted
+	[ "$status" -eq 0 ]
+	lsblk() { printf 'part\ndisk\n'; }
+	run partitioner_root_encrypted
+	[ "$status" -eq 1 ]
+	lsblk() { return 1; }
+	run partitioner_root_encrypted
+	[ "$status" -eq 2 ]
+	lsblk() { :; }
+	run partitioner_root_encrypted
+	[ "$status" -eq 2 ]
+	partitioner_is_block() { return 1; }
+	run partitioner_root_encrypted
+	[ "$status" -eq 2 ]
 }
 
 @test "cli: clone with the same sector size still copies" {
