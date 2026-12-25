@@ -808,6 +808,13 @@ install_rewrite_bootcfg() {
 	esac
 }
 
+install_fstab_swapfiles() {
+	# install_fstab_swapfiles <fstab> - print the swap file entries of <fstab>.
+	# A swap device (UUID=, LABEL=, /dev/...) is on the source disk, not on the target.
+	[[ -r "$1" ]] || return 0
+	awk '$1 !~ /^#/ && $3 == "swap" && $1 ~ /^\// && $1 !~ /^\/dev\//' "$1"
+}
+
 install_gen_fstab() {
 	# install_gen_fstab <root_uuid> <root_fs> [boot_uuid] [boot_fs] [esp_uuid] [swap_uuid]
 	# Emit a fresh fstab on stdout. root_* required; boot_* optional (separate
@@ -2915,11 +2922,9 @@ install_run_scenario() {
 		# known slots (it's not read by any bootloader the way the ESP is) -
 		# append its entry directly, same as the swap carry-over just below.
 		[[ -n "$fw_dev" ]] && printf '%s\t/boot/firmware\tvfat\tdefaults,noatime\t0\t2\n' "$(install_uuid "$fw_dev")" >>"$mp/etc/fstab"
-		# No dedicated swap partition -> carry over the host's swap entries (e.g. a
-		# /var/swap swapfile) so the target keeps swap.
-		if [[ -z "$swap_dev" ]] && grep -qE '^[^#].*[[:space:]]swap[[:space:]]' /etc/fstab 2>/dev/null; then
-			grep -E '^[^#].*[[:space:]]swap[[:space:]]' /etc/fstab >>"$mp/etc/fstab"
-		fi
+		# No dedicated swap partition -> carry over the host's swap files (e.g.
+		# /var/swap) so the target keeps swap.
+		[[ -n "$swap_dev" ]] || install_fstab_swapfiles /etc/fstab >>"$mp/etc/fstab"
 
 		# Point the board's boot env at the new root (u-boot scenarios only; GRUB
 		# modes are handled by grub-mkconfig).
