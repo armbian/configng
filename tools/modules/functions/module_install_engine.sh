@@ -1019,6 +1019,12 @@ install_write_bootloader() {
 		mtd)
 			[[ "$(type -t write_uboot_platform_mtd)" == function ]] || { install_log ERR "bootloader: write_uboot_platform_mtd missing"; return "$INSTALL_EX_BOOTLOADER"; }
 			local mtd_image; mtd_image="$(install_mtd_image "$rootfs" "$uboot_dir")" || return "$INSTALL_EX_BOOTLOADER"
+			# INSTALL_MTD_KEEP=1 (the clone fall-back): a SPI flash that holds this u-boot
+			# already is not written. The write erases the saved u-boot settings on some boards.
+			if [[ "${INSTALL_MTD_KEEP:-0}" == 1 ]] && install_mtd_holds "$uboot_dir" "$mtd_image"; then
+				install_log INFO "bootloader: the SPI flash holds this u-boot already: not written"
+				return 0
+			fi
 			write_uboot_platform_mtd "$uboot_dir" "/dev/${mtd_list%% *}" "$INSTALL_LOG" "$mtd_list" ${mtd_image:+"$mtd_image"} \
 				|| { install_log ERR "bootloader: MTD write failed"; return "$INSTALL_EX_BOOTLOADER"; } ;;
 		ufs)
