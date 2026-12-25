@@ -384,15 +384,18 @@ partitioner_clone_unmounted_parts() {
 	' <<<"$raw"
 }
 
-# The btrfs subvolumes below the root subvolume. A normal install copies with
-# rsync -x, which leaves them out, also without a mount of their own.
+# The btrfs subvolumes other than the root subvolume: below it, or next to it (for
+# example @snapshots). A normal install copies the mounted root only, with rsync -x.
 # Prints them. Fails when a lookup fails. Not btrfs: no output.
-partitioner_root_nested_subvols() {
-	local fs
+partitioner_root_other_subvols() {
+	local fs id list
 	fs="$(findmnt -no FSTYPE / 2>/dev/null)" || return 2
 	[[ -n "$fs" ]] || return 2
 	[[ "$fs" == btrfs ]] || return 0
-	btrfs subvolume list -o / 2>/dev/null || return 2
+	id="$(btrfs inspect-internal rootid / 2>/dev/null)" || return 2
+	[[ "$id" =~ ^[0-9]+$ ]] || return 2
+	list="$(btrfs subvolume list / 2>/dev/null)" || return 2
+	awk -v id="$id" '$1 == "ID" && $2 != id' <<<"$list"
 }
 
 # The mounted filesystems on the system disk that a normal install does not copy: not
@@ -1302,10 +1305,10 @@ partitioner_cli_clone() {
 			echo "armbian-install clone: sector size differs (source $ssec, target $tsec bytes). A normal install does not copy these partitions of /dev/$root_disk: $(xargs <<<"$extra"). Copy them by hand after a normal install: armbian-install" >&2
 			return "$INSTALL_EX_USAGE"
 		fi
-		extra="$(partitioner_root_nested_subvols)" \
+		extra="$(partitioner_root_other_subvols)" \
 			|| { echo "armbian-install clone: sector size differs (source $ssec, target $tsec bytes) and the list of btrfs subvolumes failed. Use a normal install: armbian-install" >&2; return "$INSTALL_EX_USAGE"; }
 		if [[ -n "$extra" ]]; then
-			echo "armbian-install clone: sector size differs (source $ssec, target $tsec bytes). A normal install does not copy the btrfs subvolumes below the root. Copy them by hand after a normal install: armbian-install" >&2
+			echo "armbian-install clone: sector size differs (source $ssec, target $tsec bytes). A normal install does not copy the other btrfs subvolumes: $(awk '{print $NF}' <<<"$extra" | xargs). Copy them by hand after a normal install: armbian-install" >&2
 			return "$INSTALL_EX_USAGE"
 		fi
 		fb_mode="$(partitioner_clone_fallback_mode "$spi" "${fb_modes[@]}")" \
@@ -1313,10 +1316,13 @@ partitioner_cli_clone() {
 		fb_fs="$(findmnt -no FSTYPE / 2>/dev/null)"
 		case "$fb_fs" in ext4|btrfs|f2fs) ;; *) fb_fs=ext4 ;; esac
 		echo "Sector size differs (source $ssec, target $tsec bytes): a raw copy does not work. Doing a normal install (--boot $fb_mode --fs $fb_fs)." >&2
+		# A raw copy freezes the source. A normal install copies the files while they change.
+		echo "Stop the services that write data before the copy starts." >&2
 		fb_args=(--target "$target" --boot "$fb_mode" --fs "$fb_fs" --yes)
 		[[ "$progress" == 1 ]] && fb_args+=(--progress)
 		# As the clone: a SPI flash that holds this u-boot already is not written.
-		INSTALL_MTD_KEEP=1 partitioner_cli_install "${fb_args[@]}"
+		# INSTALL_IMAGE_CLONE=no: copy the running system, never an image set in INSTALL_IMAGE.
+		INSTALL_IMAGE_CLONE=no INSTALL_MTD_KEEP=1 partitioner_cli_install "${fb_args[@]}"
 		return
 	fi
 	local rc=0

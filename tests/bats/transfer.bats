@@ -36,6 +36,13 @@ setup() {
 	[ "$(find "$DEST" -type f | wc -l)" -eq 32 ]
 }
 
+@test "transfer: keeps hard links" {
+	ln "$SRC/f1" "$SRC/sub/f1-link"
+	run install_transfer_rootfs "$DEST" "$EX" 1 "$SRC/"
+	[ "$status" -eq 0 ]
+	[ "$(stat -c %i "$DEST/f1")" = "$(stat -c %i "$DEST/sub/f1-link")" ]
+}
+
 @test "transfer: missing destination fails cleanly" {
 	run install_transfer_rootfs "$BATS_TEST_TMPDIR/nope" "$EX" 1 "$SRC/"
 	[ "$status" -eq 70 ]   # INSTALL_EX_TRANSFER

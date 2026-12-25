@@ -756,9 +756,9 @@ _clone_4kn() {
 	}
 	partitioner_root_encrypted() { return 1; }
 	partitioner_clone_extra_mounts() { :; }
-	partitioner_root_nested_subvols() { :; }
+	partitioner_root_other_subvols() { :; }
 	partitioner_clone_unmounted_parts() { :; }
-	partitioner_cli_install() { echo "install $* keep=${INSTALL_MTD_KEEP:-}" >>"$BATS_TEST_TMPDIR/log"; }
+	partitioner_cli_install() { echo "install $* keep=${INSTALL_MTD_KEEP:-} image=${INSTALL_IMAGE_CLONE:-}" >>"$BATS_TEST_TMPDIR/log"; }
 }
 
 @test "clone fallback mode: the first self-contained mode, mtd only with --spi" {
@@ -777,8 +777,9 @@ _clone_4kn() {
 	_clone_4kn
 	partitioner_modes_for() { echo "uefi"; }
 	partitioner_cli_clone --target "$dev" --yes >"$BATS_TEST_TMPDIR/out" 2>"$BATS_TEST_TMPDIR/err"
-	[ "$(cat "$BATS_TEST_TMPDIR/log")" = "install --target $dev --boot uefi --fs ext4 --yes keep=1" ]
+	[ "$(cat "$BATS_TEST_TMPDIR/log")" = "install --target $dev --boot uefi --fs ext4 --yes keep=1 image=no" ]
 	grep -q "Sector size differs" "$BATS_TEST_TMPDIR/err"
+	grep -q "Stop the services that write data" "$BATS_TEST_TMPDIR/err"
 	[ ! -s "$BATS_TEST_TMPDIR/out" ]
 }
 
@@ -788,7 +789,7 @@ _clone_4kn() {
 	_clone_4kn
 	partitioner_modes_for() { echo "emmc sd"; }
 	partitioner_cli_clone --target "$dev" --progress --yes >/dev/null 2>&1
-	[ "$(cat "$BATS_TEST_TMPDIR/log")" = "install --target $dev --boot emmc --fs ext4 --yes --progress keep=1" ]
+	[ "$(cat "$BATS_TEST_TMPDIR/log")" = "install --target $dev --boot emmc --fs ext4 --yes --progress keep=1 image=no" ]
 }
 
 @test "cli: clone to another sector size with an encrypted root is refused" {
@@ -869,15 +870,15 @@ _clone_4kn() {
 	[ -z "$output" ]
 }
 
-@test "cli: clone to another sector size is refused with btrfs subvolumes below the root" {
+@test "cli: clone to another sector size is refused with other btrfs subvolumes" {
 	local dev=""
 	_clone_setup
 	_clone_4kn
-	partitioner_root_nested_subvols() { echo "ID 257 gen 9 top level 256 path @/home"; }
+	partitioner_root_other_subvols() { echo "ID 257 gen 9 top level 256 path @/home"; }
 	partitioner_modes_for() { echo "uefi"; }
 	run partitioner_cli_clone --target "$dev" --yes
 	[ "$status" -eq "$INSTALL_EX_USAGE" ]
-	[[ "$output" == *"btrfs subvolumes"* ]]
+	[[ "$output" == *"btrfs subvolumes: @/home"* ]]
 	[ ! -s "$BATS_TEST_TMPDIR/log" ]
 }
 
@@ -885,36 +886,56 @@ _clone_4kn() {
 	local dev=""
 	_clone_setup
 	_clone_4kn
-	partitioner_root_nested_subvols() { return 2; }
+	partitioner_root_other_subvols() { return 2; }
 	partitioner_modes_for() { echo "uefi"; }
 	run partitioner_cli_clone --target "$dev" --yes
 	[ "$status" -eq "$INSTALL_EX_USAGE" ]
 	[ ! -s "$BATS_TEST_TMPDIR/log" ]
 }
 
-@test "nested subvols: not btrfs gives nothing, btrfs lists them, a failed list is an error" {
+@test "other subvols: not btrfs gives nothing, btrfs lists all but the root, a failed lookup is an error" {
 	findmnt() { echo ext4; }
-	run partitioner_root_nested_subvols
+	run partitioner_root_other_subvols
 	[ "$status" -eq 0 ]
 	[ -z "$output" ]
 	findmnt() { echo btrfs; }
-	btrfs() { echo "ID 257 gen 9 top level 256 path @/home"; }
-	run partitioner_root_nested_subvols
+	# Root @ (256): a subvolume below it and one next to it.
+	btrfs() {
+		case "$1 $2" in
+			"inspect-internal rootid") echo 256 ;;
+			"subvolume list") printf '%s\n' "ID 256 gen 9 top level 5 path @" "ID 257 gen 9 top level 256 path @/home" "ID 258 gen 9 top level 5 path @snapshots" ;;
+		esac
+	}
+	run partitioner_root_other_subvols
 	[ "$status" -eq 0 ]
-	[[ "$output" == *"@/home"* ]]
-	btrfs() { :; }
-	run partitioner_root_nested_subvols
+	[[ "$output" == *"path @/home"* ]]
+	[[ "$output" == *"path @snapshots"* ]]
+	[[ "$output" != *"path @"$'\n'* && "$output" != *"ID 256 "* ]]
+	# The root subvolume only.
+	btrfs() { case "$1 $2" in "inspect-internal rootid") echo 256 ;; "subvolume list") echo "ID 256 gen 9 top level 5 path @" ;; esac; }
+	run partitioner_root_other_subvols
 	[ "$status" -eq 0 ]
 	[ -z "$output" ]
-	btrfs() { return 1; }
-	run partitioner_root_nested_subvols
+	# The root is the top level: every subvolume is another one.
+	btrfs() { case "$1 $2" in "inspect-internal rootid") echo 5 ;; "subvolume list") echo "ID 258 gen 9 top level 5 path snap" ;; esac; }
+	run partitioner_root_other_subvols
+	[[ "$output" == *"path snap"* ]]
+	# A failed list, a failed or bad root id.
+	btrfs() { case "$1 $2" in "inspect-internal rootid") echo 256 ;; *) return 1 ;; esac; }
+	run partitioner_root_other_subvols
+	[ "$status" -eq 2 ]
+	btrfs() { case "$1 $2" in "inspect-internal rootid") return 1 ;; *) : ;; esac; }
+	run partitioner_root_other_subvols
+	[ "$status" -eq 2 ]
+	btrfs() { case "$1 $2" in "inspect-internal rootid") echo x ;; *) : ;; esac; }
+	run partitioner_root_other_subvols
 	[ "$status" -eq 2 ]
 	# The filesystem type lookup fails, or gives nothing.
 	findmnt() { return 1; }
-	run partitioner_root_nested_subvols
+	run partitioner_root_other_subvols
 	[ "$status" -eq 2 ]
 	findmnt() { :; }
-	run partitioner_root_nested_subvols
+	run partitioner_root_other_subvols
 	[ "$status" -eq 2 ]
 }
 
