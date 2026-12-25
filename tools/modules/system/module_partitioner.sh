@@ -297,6 +297,31 @@ partitioner_clone_boot() {
 	echo no
 }
 
+# The normal install mode that replaces a clone the engine cannot do (another sector
+# size). The first self-contained mode of the target, as partitioner_clone_boot;
+# mtd only with clone --spi.
+#   partitioner_clone_fallback_mode <spi 0|1> <mode>...
+partitioner_clone_fallback_mode() {
+	local spi="$1" m; shift
+	for m in "$@"; do
+		case "$m" in uefi|bios|emmc|spi|native) echo "$m"; return 0 ;; esac
+	done
+	for m in "$@"; do
+		[[ "$m" == mtd && "$spi" == 1 ]] && { echo mtd; return 0; }
+	done
+	return 1
+}
+
+# The logical sector size of a disk, in bytes.
+partitioner_sector_size() { blockdev --getss "$1" 2>/dev/null; }
+
+# Is the running root on LUKS? A normal install does not copy the LUKS container.
+partitioner_root_encrypted() {
+	local src
+	src="$(findmnt -no SOURCE / 2>/dev/null)" || return 1
+	lsblk -nrso TYPE "${src%%[*}" 2>/dev/null | grep -qx crypt
+}
+
 # The role of a target disk ("mmc", "nvme", ...) from install_detect_targets. Empty: not a target.
 partitioner_target_role() {
 	local records
@@ -1102,6 +1127,7 @@ partitioner_boot_elsewhere() {
 # Copies the boot media (bootloader area, partition table, partitions) up to the
 # end of the last partition. The whole target is lost. Both disks then have the
 # same IDs: remove the source before the next boot.
+# A target with another sector size gets a normal install of the same system.
 partitioner_cli_clone() {
 	local target="" verify=0 progress=0 assume_yes=0 spi=0
 	INSTALL_LOG="/var/log/armbian-install.log"
@@ -1156,6 +1182,28 @@ partitioner_cli_clone() {
 	if [[ "$assume_yes" != 1 ]]; then
 		echo "armbian-install clone: refusing to overwrite all of $target without --yes" >&2
 		return "$INSTALL_EX_USAGE"
+	fi
+	# A raw copy keeps the partition table, which counts in sectors. Another sector
+	# size (a 512-byte USB disk to 4Kn UFS) needs a normal install: it copies the files.
+	local ssec tsec
+	ssec="$(partitioner_sector_size "/dev/$root_disk")"; tsec="$(partitioner_sector_size "$target")"
+	if [[ -n "$ssec" && -n "$tsec" && "$ssec" != "$tsec" ]]; then
+		local -a fb_modes=() fb_args=()
+		local fb_mode fb_fs
+		read -r -a fb_modes <<<"$(partitioner_modes_for "$role" "${target#/dev/}")"
+		if partitioner_root_encrypted; then
+			echo "armbian-install clone: sector size differs (source $ssec, target $tsec bytes) and the root is encrypted. Use a normal install with --encrypt" >&2
+			return "$INSTALL_EX_USAGE"
+		fi
+		fb_mode="$(partitioner_clone_fallback_mode "$spi" "${fb_modes[@]}")" \
+			|| { echo "armbian-install clone: sector size differs (source $ssec, target $tsec bytes). Use a normal install: armbian-install" >&2; return "$INSTALL_EX_USAGE"; }
+		fb_fs="$(findmnt -no FSTYPE / 2>/dev/null)"
+		case "$fb_fs" in ext4|btrfs|f2fs) ;; *) fb_fs=ext4 ;; esac
+		echo "Sector size differs (source $ssec, target $tsec bytes): a raw copy does not work. Doing a normal install (--boot $fb_mode --fs $fb_fs)." >&2
+		fb_args=(--target "$target" --boot "$fb_mode" --fs "$fb_fs" --yes)
+		[[ "$progress" == 1 ]] && fb_args+=(--progress)
+		partitioner_cli_install "${fb_args[@]}"
+		return
 	fi
 	local rc=0
 	if [[ "$progress" == 1 ]]; then
@@ -1442,6 +1490,8 @@ partitioner_help() {
 	    refused when the board cannot start from the target on its own;
 	    --spi writes ${BOOTLOADER_NAME:-u-boot} to the SPI flash after the copy, where the
 	    board needs it to start from the target (e.g. NVMe)
+	    a target with another sector size (e.g. 4Kn UFS) gets a normal install
+	    of the same system; not with an encrypted root
 
 	Machine-readable:
 	  armbian-install --api detect
