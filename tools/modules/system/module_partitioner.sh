@@ -356,30 +356,31 @@ partitioner_mount_records() {
 	[[ "$seen_root" == 1 ]] || return 2
 }
 
-# The partitions of a disk that hold a filesystem and are not in use. A raw copy
-# takes them, a normal install does not. In use: the partition, or a device on top
-# of it (LVM, LUKS, RAID), is mounted or is swap. Swap partitions do not count.
+# The devices of a disk that hold a filesystem and are not in use: partitions, and
+# devices on top of them (LVM, LUKS, RAID). A raw copy takes them, a normal install
+# does not. In use: the device, or a device on top of it, is mounted or is swap.
+# Swap does not count. PKNAME gives the kernel name (/dev/dm-0), so the marks use KNAME.
 #   partitioner_clone_unmounted_parts <disk> [lsblk_pairs]
-#   pairs: lsblk -nP -p -o NAME,TYPE,FSTYPE,MOUNTPOINT,PKNAME
+#   pairs: lsblk -nP -p -o NAME,KNAME,TYPE,FSTYPE,MOUNTPOINT,PKNAME
 # Fails when lsblk fails.
 partitioner_clone_unmounted_parts() {
 	local disk="$1" raw="${2:-}"
-	[[ $# -ge 2 ]] || raw="$(lsblk -nP -p -o NAME,TYPE,FSTYPE,MOUNTPOINT,PKNAME "/dev/${disk#/dev/}" 2>/dev/null)" || return 2
+	[[ $# -ge 2 ]] || raw="$(lsblk -nP -p -o NAME,KNAME,TYPE,FSTYPE,MOUNTPOINT,PKNAME "/dev/${disk#/dev/}" 2>/dev/null)" || return 2
 	awk '
-		function val(key,    m) { return match($0, key "=\"[^\"]*\"") ? substr($0, RSTART + length(key) + 2, RLENGTH - length(key) - 3) : "" }
+		function val(key,    m) { return match($0, "(^| )" key "=\"[^\"]*\"") ? substr($0, RSTART, RLENGTH) : "" }
+		function get(key,    s) { s = val(key); sub(/^ /, "", s); return substr(s, length(key) + 3, length(s) - length(key) - 3) }
 		{
-			n = val("NAME"); name[NR] = n; type[n] = val("TYPE"); fs[n] = val("FSTYPE")
-			parent[NR] = val("PKNAME"); if (val("MOUNTPOINT") != "") used[n] = 1
+			name[NR] = get("NAME"); k = get("KNAME"); if (k == "") k = name[NR]
+			kn[NR] = k; type[NR] = get("TYPE"); fs[NR] = get("FSTYPE"); parent[NR] = get("PKNAME")
+			if (get("MOUNTPOINT") != "") used[k] = 1
 		}
 		END {
 			# A device in use marks the devices below it. One pass per level of the tree.
 			for (pass = 0; pass < NR; pass++)
 				for (i = 1; i <= NR; i++)
-					if (used[name[i]] && parent[i] != "") used[parent[i]] = 1
-			for (i = 1; i <= NR; i++) {
-				n = name[i]
-				if (type[n] == "part" && fs[n] != "" && fs[n] != "swap" && !used[n] && !seen[n]++) print n
-			}
+					if (used[kn[i]] && parent[i] != "") used[parent[i]] = 1
+			for (i = 1; i <= NR; i++)
+				if (type[i] != "disk" && type[i] != "loop" && fs[i] != "" && fs[i] != "swap" && !used[kn[i]] && !seen[kn[i]]++) print name[i]
 		}
 	' <<<"$raw"
 }
@@ -1300,9 +1301,9 @@ partitioner_cli_clone() {
 			return "$INSTALL_EX_USAGE"
 		fi
 		extra="$(partitioner_clone_unmounted_parts "$root_disk")" \
-			|| { echo "armbian-install clone: sector size differs (source $ssec, target $tsec bytes) and the list of partitions failed. Use a normal install: armbian-install" >&2; return "$INSTALL_EX_USAGE"; }
+			|| { echo "armbian-install clone: sector size differs (source $ssec, target $tsec bytes) and the list of block devices failed. Use a normal install: armbian-install" >&2; return "$INSTALL_EX_USAGE"; }
 		if [[ -n "$extra" ]]; then
-			echo "armbian-install clone: sector size differs (source $ssec, target $tsec bytes). A normal install does not copy these partitions of /dev/$root_disk: $(xargs <<<"$extra"). Copy them by hand after a normal install: armbian-install" >&2
+			echo "armbian-install clone: sector size differs (source $ssec, target $tsec bytes). A normal install does not copy these unmounted filesystems of /dev/$root_disk: $(xargs <<<"$extra"). Copy them by hand after a normal install: armbian-install" >&2
 			return "$INSTALL_EX_USAGE"
 		fi
 		extra="$(partitioner_root_other_subvols)" \

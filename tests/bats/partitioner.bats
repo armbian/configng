@@ -1015,20 +1015,46 @@ _lsblk_pair() { printf 'NAME="%s" TYPE="%s" FSTYPE="%s" MOUNTPOINT="%s" PKNAME="
 	[ -z "$output" ]
 }
 
+# As lsblk: NAME KNAME TYPE FSTYPE MOUNTPOINT PKNAME. PKNAME is the kernel name.
+_lsblk_k() { printf 'NAME="%s" KNAME="%s" TYPE="%s" FSTYPE="%s" MOUNTPOINT="%s" PKNAME="%s"\n' "$@"; }
+
 @test "clone unmounted parts: a partition under the mounted root (LVM, LUKS) does not count" {
 	local raw
-	raw="$(_lsblk_pair /dev/sda disk "" "" ""
-		_lsblk_pair /dev/sda1 part vfat /boot/efi /dev/sda
-		_lsblk_pair /dev/sda2 part LVM2_member "" /dev/sda
-		_lsblk_pair /dev/mapper/vg-root lvm ext4 / /dev/sda2
-		_lsblk_pair /dev/sda3 part crypto_LUKS "" /dev/sda
-		_lsblk_pair /dev/mapper/data crypt LVM2_member "" /dev/sda3
-		_lsblk_pair /dev/mapper/vg2-home lvm ext4 /home /dev/mapper/data
-		_lsblk_pair /dev/sda4 part LVM2_member "" /dev/sda
-		_lsblk_pair /dev/mapper/vg3-spare lvm ext4 "" /dev/sda4)"
+	raw="$(_lsblk_k /dev/sda /dev/sda disk "" "" ""
+		_lsblk_k /dev/sda1 /dev/sda1 part vfat /boot/efi /dev/sda
+		_lsblk_k /dev/sda2 /dev/sda2 part LVM2_member "" /dev/sda
+		_lsblk_k /dev/mapper/vg-root /dev/dm-0 lvm ext4 / /dev/sda2
+		_lsblk_k /dev/sda3 /dev/sda3 part crypto_LUKS "" /dev/sda
+		_lsblk_k /dev/mapper/data /dev/dm-1 crypt LVM2_member "" /dev/sda3
+		_lsblk_k /dev/mapper/vg2-home /dev/dm-2 lvm ext4 /home /dev/dm-1
+		_lsblk_k /dev/sda4 /dev/sda4 part LVM2_member "" /dev/sda
+		_lsblk_k /dev/mapper/vg3-spare /dev/dm-3 lvm ext4 "" /dev/sda4)"
 	run partitioner_clone_unmounted_parts sda "$raw"
 	[ "$status" -eq 0 ]
-	[ "$output" = /dev/sda4 ]
+	[ "$output" = $'/dev/sda4\n/dev/mapper/vg3-spare' ]
+}
+
+@test "clone unmounted parts: the root on dm over dm, the partition below does not count" {
+	local raw
+	raw="$(_lsblk_k /dev/sda /dev/sda disk "" "" ""
+		_lsblk_k /dev/sda3 /dev/sda3 part LVM2_member "" /dev/sda
+		_lsblk_k /dev/mapper/lin /dev/dm-0 dm LVM2_member "" /dev/sda3
+		_lsblk_k /dev/mapper/vg-root /dev/dm-1 lvm ext4 / /dev/dm-0)"
+	run partitioner_clone_unmounted_parts sda "$raw"
+	[ "$status" -eq 0 ]
+	[ -z "$output" ]
+}
+
+@test "clone unmounted parts: an unmounted logical volume next to the mounted root counts" {
+	local raw
+	raw="$(_lsblk_k /dev/sda /dev/sda disk "" "" ""
+		_lsblk_k /dev/sda2 /dev/sda2 part LVM2_member "" /dev/sda
+		_lsblk_k /dev/mapper/vg-root /dev/dm-0 lvm ext4 / /dev/sda2
+		_lsblk_k /dev/mapper/vg-data /dev/dm-1 lvm ext4 "" /dev/sda2
+		_lsblk_k /dev/mapper/vg-swap /dev/dm-2 lvm swap "" /dev/sda2)"
+	run partitioner_clone_unmounted_parts sda "$raw"
+	[ "$status" -eq 0 ]
+	[ "$output" = /dev/mapper/vg-data ]
 }
 
 @test "clone unmounted parts: a failed lsblk is an error" {
