@@ -333,10 +333,16 @@ partitioner_root_encrypted() {
 }
 
 # The mounts of real block devices: "<mount point><TAB><disk><TAB><filesystem device number>".
-# Fails when a lookup fails.
+# Fails when a lookup fails, or when the root mount is not in the list.
 partitioner_mount_records() {
-	local target src disk dev
-	while IFS=$'\t' read -r target src; do
+	local list target src disk dev seen_root=0
+	list="$(findmnt -rn -o TARGET,SOURCE --nofsroot 2>/dev/null)" || return 2
+	while IFS=' ' read -r target src; do
+		# The root can show as an alias (/dev/root): resolve it as partitioner_root_part.
+		if [[ "$target" == / ]] && ! partitioner_is_block "$src"; then
+			src="$(partitioner_root_part)"
+			partitioner_is_block "$src" || return 2
+		fi
 		[[ "$src" == /dev/* ]] || continue
 		# findmnt -r escapes a space as \\x20.
 		target="${target//\\x20/ }"
@@ -344,8 +350,18 @@ partitioner_mount_records() {
 		disk="$(awk '$2 == "disk" { print $1; exit }' <<<"$disk")"
 		[[ -n "$disk" ]] || continue
 		dev="$(stat -c %d "$target" 2>/dev/null)" || return 2
+		[[ "$target" == / ]] && seen_root=1
 		printf '%s\t%s\t%s\n' "$target" "$disk" "$dev"
-	done < <(findmnt -rn -o TARGET,SOURCE --nofsroot 2>/dev/null | sed 's/ /\t/' || true)
+	done <<<"$list"
+	[[ "$seen_root" == 1 ]] || return 2
+}
+
+# The btrfs subvolumes below the root subvolume. A normal install copies with
+# rsync -x, which leaves them out, also without a mount of their own.
+# Prints them. Fails when the list fails. Not btrfs: no output.
+partitioner_root_nested_subvols() {
+	[[ "$(findmnt -no FSTYPE / 2>/dev/null)" == btrfs ]] || return 0
+	btrfs subvolume list -o / 2>/dev/null || return 2
 }
 
 # The mounted filesystems on the system disk that a normal install does not copy: not
@@ -1247,6 +1263,12 @@ partitioner_cli_clone() {
 			|| { echo "armbian-install clone: sector size differs (source $ssec, target $tsec bytes) and the list of mounts failed. Use a normal install: armbian-install" >&2; return "$INSTALL_EX_USAGE"; }
 		if [[ -n "$extra" ]]; then
 			echo "armbian-install clone: sector size differs (source $ssec, target $tsec bytes). A normal install does not copy these filesystems of /dev/$root_disk: $(xargs <<<"$extra"). Copy them by hand after a normal install: armbian-install" >&2
+			return "$INSTALL_EX_USAGE"
+		fi
+		extra="$(partitioner_root_nested_subvols)" \
+			|| { echo "armbian-install clone: sector size differs (source $ssec, target $tsec bytes) and the list of btrfs subvolumes failed. Use a normal install: armbian-install" >&2; return "$INSTALL_EX_USAGE"; }
+		if [[ -n "$extra" ]]; then
+			echo "armbian-install clone: sector size differs (source $ssec, target $tsec bytes). A normal install does not copy the btrfs subvolumes below the root. Copy them by hand after a normal install: armbian-install" >&2
 			return "$INSTALL_EX_USAGE"
 		fi
 		fb_mode="$(partitioner_clone_fallback_mode "$spi" "${fb_modes[@]}")" \

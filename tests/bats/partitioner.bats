@@ -756,6 +756,7 @@ _clone_4kn() {
 	}
 	partitioner_root_encrypted() { return 1; }
 	partitioner_clone_extra_mounts() { :; }
+	partitioner_root_nested_subvols() { :; }
 	partitioner_cli_install() { echo "install $*" >>"$BATS_TEST_TMPDIR/log"; }
 }
 
@@ -863,7 +864,84 @@ _clone_4kn() {
 	[ "$status" -eq 0 ]
 	[ "$output" = $'/home\n/srv/my files' ]
 	run partitioner_clone_extra_mounts sda 100 "$(printf '/\tsda\t100\n/boot\tsda\t101')"
+	[ "$status" -eq 0 ]
 	[ -z "$output" ]
+}
+
+@test "cli: clone to another sector size is refused with btrfs subvolumes below the root" {
+	local dev=""
+	_clone_setup
+	_clone_4kn
+	partitioner_root_nested_subvols() { echo "ID 257 gen 9 top level 256 path @/home"; }
+	partitioner_modes_for() { echo "uefi"; }
+	run partitioner_cli_clone --target "$dev" --yes
+	[ "$status" -eq "$INSTALL_EX_USAGE" ]
+	[[ "$output" == *"btrfs subvolumes"* ]]
+	[ ! -s "$BATS_TEST_TMPDIR/log" ]
+}
+
+@test "cli: clone to another sector size is refused when the btrfs subvolume list fails" {
+	local dev=""
+	_clone_setup
+	_clone_4kn
+	partitioner_root_nested_subvols() { return 2; }
+	partitioner_modes_for() { echo "uefi"; }
+	run partitioner_cli_clone --target "$dev" --yes
+	[ "$status" -eq "$INSTALL_EX_USAGE" ]
+	[ ! -s "$BATS_TEST_TMPDIR/log" ]
+}
+
+@test "nested subvols: not btrfs gives nothing, btrfs lists them, a failed list is an error" {
+	findmnt() { echo ext4; }
+	run partitioner_root_nested_subvols
+	[ "$status" -eq 0 ]
+	[ -z "$output" ]
+	findmnt() { echo btrfs; }
+	btrfs() { echo "ID 257 gen 9 top level 256 path @/home"; }
+	run partitioner_root_nested_subvols
+	[ "$status" -eq 0 ]
+	[[ "$output" == *"@/home"* ]]
+	btrfs() { :; }
+	run partitioner_root_nested_subvols
+	[ "$status" -eq 0 ]
+	[ -z "$output" ]
+	btrfs() { return 1; }
+	run partitioner_root_nested_subvols
+	[ "$status" -eq 2 ]
+}
+
+@test "mount records: a failed findmnt is an error" {
+	findmnt() { return 1; }
+	run partitioner_mount_records
+	[ "$status" -eq 2 ]
+}
+
+@test "mount records: a list without the root mount is an error" {
+	findmnt() { echo "/boot/efi /dev/null"; }
+	partitioner_is_block() { return 0; }
+	lsblk() { printf 'null part\nsda disk\n'; }
+	stat() { echo 101; }
+	run partitioner_mount_records
+	[ "$status" -eq 2 ]
+}
+
+@test "mount records: the root as an alias resolves, a space in a mount point stays" {
+	findmnt() { printf '/ /dev/root\n/srv/my\\x20files /dev/sda3\n/proc proc\n'; }
+	partitioner_is_block() { [[ "$1" != /dev/root ]]; }
+	partitioner_root_part() { echo /dev/sda2; }
+	lsblk() { printf 'x part\nsda disk\n'; }
+	stat() { case "$3" in /) echo 100 ;; *) echo 103 ;; esac; }
+	run partitioner_mount_records
+	[ "$status" -eq 0 ]
+	[ "$output" = $'/\tsda\t100\n/srv/my files\tsda\t103' ]
+}
+
+@test "mount records: a root alias that does not resolve is an error" {
+	findmnt() { echo "/ /dev/root"; }
+	partitioner_is_block() { return 1; }
+	partitioner_root_part() { echo ""; }
+	run partitioner_mount_records
+	[ "$status" -eq 2 ]
 }
 
 @test "clone extra mounts: a failed lookup is an error" {
