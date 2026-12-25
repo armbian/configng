@@ -897,3 +897,15 @@ _grub_stubs() {
 	[[ "$(cat "$TMP/grub_cmd")" == *" --removable"* ]]
 	[[ "$(cat "$TMP/grub_cmd")" != *"--no-extra-removable"* ]]
 }
+
+@test "fstab swap files: swap files carry over, swap devices and comments do not" {
+	local f="$BATS_TEST_TMPDIR/fstab"
+	printf '%s\n' "UUID=1 / ext4 defaults 0 1" "/var/swap none swap sw 0 0" "UUID=2 none swap sw 0 0" \
+		"/dev/mapper/vg-swap none swap sw 0 0" "LABEL=sw none swap sw 0 0" "#/swap2 none swap sw 0 0" >"$f"
+	run install_fstab_swapfiles "$f"
+	[ "$status" -eq 0 ]
+	[ "$output" = "/var/swap none swap sw 0 0" ]
+	run install_fstab_swapfiles "$BATS_TEST_TMPDIR/none"
+	[ "$status" -eq 0 ]
+	[ -z "$output" ]
+}
