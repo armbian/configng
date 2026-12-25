@@ -757,7 +757,8 @@ _clone_4kn() {
 	partitioner_root_encrypted() { return 1; }
 	partitioner_clone_extra_mounts() { :; }
 	partitioner_root_nested_subvols() { :; }
-	partitioner_cli_install() { echo "install $*" >>"$BATS_TEST_TMPDIR/log"; }
+	partitioner_clone_unmounted_parts() { :; }
+	partitioner_cli_install() { echo "install $* keep=${INSTALL_MTD_KEEP:-}" >>"$BATS_TEST_TMPDIR/log"; }
 }
 
 @test "clone fallback mode: the first self-contained mode, mtd only with --spi" {
@@ -776,7 +777,7 @@ _clone_4kn() {
 	_clone_4kn
 	partitioner_modes_for() { echo "uefi"; }
 	partitioner_cli_clone --target "$dev" --yes >"$BATS_TEST_TMPDIR/out" 2>"$BATS_TEST_TMPDIR/err"
-	[ "$(cat "$BATS_TEST_TMPDIR/log")" = "install --target $dev --boot uefi --fs ext4 --yes" ]
+	[ "$(cat "$BATS_TEST_TMPDIR/log")" = "install --target $dev --boot uefi --fs ext4 --yes keep=1" ]
 	grep -q "Sector size differs" "$BATS_TEST_TMPDIR/err"
 	[ ! -s "$BATS_TEST_TMPDIR/out" ]
 }
@@ -787,7 +788,7 @@ _clone_4kn() {
 	_clone_4kn
 	partitioner_modes_for() { echo "emmc sd"; }
 	partitioner_cli_clone --target "$dev" --progress --yes >/dev/null 2>&1
-	[ "$(cat "$BATS_TEST_TMPDIR/log")" = "install --target $dev --boot emmc --fs ext4 --yes --progress" ]
+	[ "$(cat "$BATS_TEST_TMPDIR/log")" = "install --target $dev --boot emmc --fs ext4 --yes --progress keep=1" ]
 }
 
 @test "cli: clone to another sector size with an encrypted root is refused" {
@@ -942,6 +943,59 @@ _clone_4kn() {
 	partitioner_root_part() { echo ""; }
 	run partitioner_mount_records
 	[ "$status" -eq 2 ]
+}
+
+@test "cli: clone to another sector size is refused with an unmounted data partition on the disk" {
+	local dev=""
+	_clone_setup
+	_clone_4kn
+	partitioner_clone_unmounted_parts() { echo /dev/sda3; }
+	partitioner_modes_for() { echo "uefi"; }
+	run partitioner_cli_clone --target "$dev" --yes
+	[ "$status" -eq "$INSTALL_EX_USAGE" ]
+	[[ "$output" == *"/dev/sda3"* ]]
+	[ ! -s "$BATS_TEST_TMPDIR/log" ]
+}
+
+@test "cli: clone to another sector size is refused when the list of partitions fails" {
+	local dev=""
+	_clone_setup
+	_clone_4kn
+	partitioner_clone_unmounted_parts() { return 2; }
+	partitioner_modes_for() { echo "uefi"; }
+	run partitioner_cli_clone --target "$dev" --yes
+	[ "$status" -eq "$INSTALL_EX_USAGE" ]
+	[ ! -s "$BATS_TEST_TMPDIR/log" ]
+}
+
+@test "clone unmounted parts: a filesystem without a mount counts, swap and empty partitions do not" {
+	run partitioner_clone_unmounted_parts sda "$(printf '/dev/sda disk  \n/dev/sda1 part vfat /boot/efi\n/dev/sda2 part ext4 /\n/dev/sda3 part ext4 \n/dev/sda4 part swap \n/dev/sda5 part  \n')"
+	[ "$status" -eq 0 ]
+	[ "$output" = /dev/sda3 ]
+	run partitioner_clone_unmounted_parts sda "$(printf '/dev/sda disk  \n/dev/sda1 part vfat /boot/efi\n/dev/sda2 part ext4 /\n')"
+	[ "$status" -eq 0 ]
+	[ -z "$output" ]
+}
+
+@test "clone unmounted parts: a failed lsblk is an error" {
+	lsblk() { return 1; }
+	run partitioner_clone_unmounted_parts sda
+	[ "$status" -eq 2 ]
+}
+
+@test "bootloader: INSTALL_MTD_KEEP skips a SPI flash that holds this u-boot, else writes" {
+	write_uboot_platform_mtd() { echo written >>"$BATS_TEST_TMPDIR/log"; }
+	install_mtd_image() { echo img; }
+	: >"$BATS_TEST_TMPDIR/log"
+	install_mtd_holds() { return 0; }
+	INSTALL_MTD_KEEP=1 install_write_bootloader mtd /dev/x /mnt /usr/lib/u-boot mtd0
+	[ ! -s "$BATS_TEST_TMPDIR/log" ]
+	install_write_bootloader mtd /dev/x /mnt /usr/lib/u-boot mtd0
+	[ "$(cat "$BATS_TEST_TMPDIR/log")" = written ]
+	: >"$BATS_TEST_TMPDIR/log"
+	install_mtd_holds() { return 1; }
+	INSTALL_MTD_KEEP=1 install_write_bootloader mtd /dev/x /mnt /usr/lib/u-boot mtd0
+	[ "$(cat "$BATS_TEST_TMPDIR/log")" = written ]
 }
 
 @test "clone extra mounts: a failed lookup is an error" {

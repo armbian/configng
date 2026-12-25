@@ -356,6 +356,16 @@ partitioner_mount_records() {
 	[[ "$seen_root" == 1 ]] || return 2
 }
 
+# The partitions of a disk that hold a filesystem and are not mounted. A raw copy
+# takes them, a normal install does not. Swap does not count.
+#   partitioner_clone_unmounted_parts <disk> [lsblk_raw]   (raw: NAME TYPE FSTYPE MOUNTPOINT)
+# Fails when lsblk fails.
+partitioner_clone_unmounted_parts() {
+	local disk="$1" raw="${2:-}"
+	[[ $# -ge 2 ]] || raw="$(lsblk -nrp -o NAME,TYPE,FSTYPE,MOUNTPOINT "/dev/${disk#/dev/}" 2>/dev/null)" || return 2
+	awk '$2 == "part" && $3 != "" && $3 != "swap" && $4 == "" { print $1 }' <<<"$raw"
+}
+
 # The btrfs subvolumes below the root subvolume. A normal install copies with
 # rsync -x, which leaves them out, also without a mount of their own.
 # Prints them. Fails when the list fails. Not btrfs: no output.
@@ -1265,6 +1275,12 @@ partitioner_cli_clone() {
 			echo "armbian-install clone: sector size differs (source $ssec, target $tsec bytes). A normal install does not copy these filesystems of /dev/$root_disk: $(xargs <<<"$extra"). Copy them by hand after a normal install: armbian-install" >&2
 			return "$INSTALL_EX_USAGE"
 		fi
+		extra="$(partitioner_clone_unmounted_parts "$root_disk")" \
+			|| { echo "armbian-install clone: sector size differs (source $ssec, target $tsec bytes) and the list of partitions failed. Use a normal install: armbian-install" >&2; return "$INSTALL_EX_USAGE"; }
+		if [[ -n "$extra" ]]; then
+			echo "armbian-install clone: sector size differs (source $ssec, target $tsec bytes). A normal install does not copy these partitions of /dev/$root_disk: $(xargs <<<"$extra"). Copy them by hand after a normal install: armbian-install" >&2
+			return "$INSTALL_EX_USAGE"
+		fi
 		extra="$(partitioner_root_nested_subvols)" \
 			|| { echo "armbian-install clone: sector size differs (source $ssec, target $tsec bytes) and the list of btrfs subvolumes failed. Use a normal install: armbian-install" >&2; return "$INSTALL_EX_USAGE"; }
 		if [[ -n "$extra" ]]; then
@@ -1278,7 +1294,8 @@ partitioner_cli_clone() {
 		echo "Sector size differs (source $ssec, target $tsec bytes): a raw copy does not work. Doing a normal install (--boot $fb_mode --fs $fb_fs)." >&2
 		fb_args=(--target "$target" --boot "$fb_mode" --fs "$fb_fs" --yes)
 		[[ "$progress" == 1 ]] && fb_args+=(--progress)
-		partitioner_cli_install "${fb_args[@]}"
+		# As the clone: a SPI flash that holds this u-boot already is not written.
+		INSTALL_MTD_KEEP=1 partitioner_cli_install "${fb_args[@]}"
 		return
 	fi
 	local rc=0
@@ -1568,7 +1585,7 @@ partitioner_help() {
 	    board needs it to start from the target (e.g. NVMe)
 	    a target with another sector size (e.g. 4Kn UFS) gets a normal install
 	    of the same system; not with an encrypted root, --verify or other
-	    data filesystems on the source disk
+	    data filesystems or partitions on the source disk
 
 	Machine-readable:
 	  armbian-install --api detect
