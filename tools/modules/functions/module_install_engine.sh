@@ -991,7 +991,8 @@ install_mtd_holds() {
 	mapfile -t devs < <(_install_mtd_devs)
 	((${#files[@]} > 0 && ${#devs[@]} > 0)) || return 1
 	for f in "${files[@]}"; do
-		size="$(stat -c %s "$f" 2>/dev/null)" || return 1
+		# -L: the size of the image, not of a symlink to it.
+		size="$(stat -Lc %s "$f" 2>/dev/null)" || return 1
 		hit=0
 		for m in "${devs[@]}"; do
 			cmp -s -n "$size" "$f" "$m" 2>/dev/null && { hit=1; break; }

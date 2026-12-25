@@ -909,6 +909,13 @@ _clone_4kn() {
 	btrfs() { return 1; }
 	run partitioner_root_nested_subvols
 	[ "$status" -eq 2 ]
+	# The filesystem type lookup fails, or gives nothing.
+	findmnt() { return 1; }
+	run partitioner_root_nested_subvols
+	[ "$status" -eq 2 ]
+	findmnt() { :; }
+	run partitioner_root_nested_subvols
+	[ "$status" -eq 2 ]
 }
 
 @test "mount records: a failed findmnt is an error" {
@@ -1124,6 +1131,21 @@ _lsblk_pair() { printf 'NAME="%s" TYPE="%s" FSTYPE="%s" MOUNTPOINT="%s" PKNAME="
 	_install_mtd_devs() { :; }
 	run install_mtd_holds "$d" "$d/idbloader-spi.img"
 	[ "$status" -eq 1 ]
+}
+
+@test "mtd holds: a symlinked image compares in full, not the length of the link" {
+	local d="$BATS_TEST_TMPDIR/ub" spi="$BATS_TEST_TMPDIR/mtd"
+	mkdir -p "$d" "$spi"
+	head -c 8192 /dev/urandom >"$d/real.img"
+	ln -s real.img "$d/u-boot.itb"
+	# The flash holds the start of the image only: the rest differs.
+	{ head -c 64 "$d/real.img"; head -c 9000 /dev/zero; } >"$spi/mtd0"
+	_install_mtd_devs() { printf '%s\n' "$spi/mtd0"; }
+	run install_mtd_holds "$d" "$d/u-boot.itb"
+	[ "$status" -eq 1 ]
+	{ cat "$d/real.img"; head -c 1000 /dev/zero; } >"$spi/mtd0"
+	run install_mtd_holds "$d" "$d/u-boot.itb"
+	[ "$status" -eq 0 ]
 }
 
 @test "cli: clone --spi fails when the declared SPI image is missing" {
