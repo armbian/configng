@@ -747,6 +747,70 @@ _clone_setup() {
 	[ "$(cat "$BATS_TEST_TMPDIR/log")" = copied ]
 }
 
+# Another sector size on the target (a 512-byte USB disk to 4Kn UFS). The source and
+# the target are one device here: the first size asked is the source.
+_clone_4kn() {
+	: >"$BATS_TEST_TMPDIR/asked"
+	partitioner_sector_size() {
+		if [[ -s "$BATS_TEST_TMPDIR/asked" ]]; then echo 4096; else echo x >"$BATS_TEST_TMPDIR/asked"; echo 512; fi
+	}
+	partitioner_root_encrypted() { return 1; }
+	partitioner_cli_install() { echo "install $*" >>"$BATS_TEST_TMPDIR/log"; }
+}
+
+@test "clone fallback mode: the first self-contained mode, mtd only with --spi" {
+	[ "$(partitioner_clone_fallback_mode 0 uefi-dualboot uefi)" = uefi ]
+	[ "$(partitioner_clone_fallback_mode 0 emmc sd)" = emmc ]
+	[ "$(partitioner_clone_fallback_mode 1 mtd sd)" = mtd ]
+	run partitioner_clone_fallback_mode 0 mtd sd
+	[ "$status" -ne 0 ]
+	run partitioner_clone_fallback_mode 0 sd split-emmc
+	[ "$status" -ne 0 ]
+}
+
+@test "cli: clone to another sector size does a normal install, no raw copy" {
+	local dev=""
+	_clone_setup
+	_clone_4kn
+	partitioner_modes_for() { echo "uefi"; }
+	partitioner_cli_clone --target "$dev" --yes >"$BATS_TEST_TMPDIR/out" 2>"$BATS_TEST_TMPDIR/err"
+	[ "$(cat "$BATS_TEST_TMPDIR/log")" = "install --target $dev --boot uefi --fs ext4 --yes" ]
+	grep -q "Sector size differs" "$BATS_TEST_TMPDIR/err"
+	[ ! -s "$BATS_TEST_TMPDIR/out" ]
+}
+
+@test "cli: clone --progress to another sector size keeps --progress" {
+	local dev=""
+	_clone_setup
+	_clone_4kn
+	partitioner_modes_for() { echo "emmc sd"; }
+	partitioner_cli_clone --target "$dev" --progress --yes >/dev/null 2>&1
+	[ "$(cat "$BATS_TEST_TMPDIR/log")" = "install --target $dev --boot emmc --fs ext4 --yes --progress" ]
+}
+
+@test "cli: clone to another sector size with an encrypted root is refused" {
+	local dev=""
+	_clone_setup
+	_clone_4kn
+	partitioner_root_encrypted() { return 0; }
+	partitioner_modes_for() { echo "uefi"; }
+	run partitioner_cli_clone --target "$dev" --yes
+	[ "$status" -eq "$INSTALL_EX_USAGE" ]
+	[[ "$output" == *"encrypted"* ]]
+	[ ! -s "$BATS_TEST_TMPDIR/log" ]
+}
+
+@test "cli: clone with the same sector size still copies" {
+	local dev=""
+	_clone_setup
+	partitioner_sector_size() { echo 512; }
+	partitioner_cli_install() { echo "install $*" >>"$BATS_TEST_TMPDIR/log"; }
+	partitioner_modes_for() { echo "uefi"; }
+	run partitioner_cli_clone --target "$dev" --yes
+	[ "$status" -eq 0 ]
+	[ "$(cat "$BATS_TEST_TMPDIR/log")" = copied ]
+}
+
 @test "cli: clone to SATA writes the SPI image for SATA" {
 	local dev=""
 	_clone_setup
