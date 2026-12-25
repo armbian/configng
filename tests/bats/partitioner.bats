@@ -968,13 +968,39 @@ _clone_4kn() {
 	[ ! -s "$BATS_TEST_TMPDIR/log" ]
 }
 
+_lsblk_pair() { printf 'NAME="%s" TYPE="%s" FSTYPE="%s" MOUNTPOINT="%s" PKNAME="%s"\n' "$@"; }
+
 @test "clone unmounted parts: a filesystem without a mount counts, swap and empty partitions do not" {
-	run partitioner_clone_unmounted_parts sda "$(printf '/dev/sda disk  \n/dev/sda1 part vfat /boot/efi\n/dev/sda2 part ext4 /\n/dev/sda3 part ext4 \n/dev/sda4 part swap \n/dev/sda5 part  \n')"
+	local raw
+	raw="$(_lsblk_pair /dev/sda disk "" "" ""
+		_lsblk_pair /dev/sda1 part vfat /boot/efi /dev/sda
+		_lsblk_pair /dev/sda2 part ext4 / /dev/sda
+		_lsblk_pair /dev/sda3 part ext4 "" /dev/sda
+		_lsblk_pair /dev/sda4 part swap "[SWAP]" /dev/sda
+		_lsblk_pair /dev/sda5 part "" "" /dev/sda
+		_lsblk_pair /dev/sda6 part swap "" /dev/sda)"
+	run partitioner_clone_unmounted_parts sda "$raw"
 	[ "$status" -eq 0 ]
 	[ "$output" = /dev/sda3 ]
-	run partitioner_clone_unmounted_parts sda "$(printf '/dev/sda disk  \n/dev/sda1 part vfat /boot/efi\n/dev/sda2 part ext4 /\n')"
+	run partitioner_clone_unmounted_parts sda "$(_lsblk_pair /dev/sda disk "" "" ""; _lsblk_pair /dev/sda1 part vfat /boot/efi /dev/sda; _lsblk_pair /dev/sda2 part ext4 / /dev/sda)"
 	[ "$status" -eq 0 ]
 	[ -z "$output" ]
+}
+
+@test "clone unmounted parts: a partition under the mounted root (LVM, LUKS) does not count" {
+	local raw
+	raw="$(_lsblk_pair /dev/sda disk "" "" ""
+		_lsblk_pair /dev/sda1 part vfat /boot/efi /dev/sda
+		_lsblk_pair /dev/sda2 part LVM2_member "" /dev/sda
+		_lsblk_pair /dev/mapper/vg-root lvm ext4 / /dev/sda2
+		_lsblk_pair /dev/sda3 part crypto_LUKS "" /dev/sda
+		_lsblk_pair /dev/mapper/data crypt LVM2_member "" /dev/sda3
+		_lsblk_pair /dev/mapper/vg2-home lvm ext4 /home /dev/mapper/data
+		_lsblk_pair /dev/sda4 part LVM2_member "" /dev/sda
+		_lsblk_pair /dev/mapper/vg3-spare lvm ext4 "" /dev/sda4)"
+	run partitioner_clone_unmounted_parts sda "$raw"
+	[ "$status" -eq 0 ]
+	[ "$output" = /dev/sda4 ]
 }
 
 @test "clone unmounted parts: a failed lsblk is an error" {
