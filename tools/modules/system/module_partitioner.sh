@@ -356,14 +356,32 @@ partitioner_mount_records() {
 	[[ "$seen_root" == 1 ]] || return 2
 }
 
-# The partitions of a disk that hold a filesystem and are not mounted. A raw copy
-# takes them, a normal install does not. Swap does not count.
-#   partitioner_clone_unmounted_parts <disk> [lsblk_raw]   (raw: NAME TYPE FSTYPE MOUNTPOINT)
+# The partitions of a disk that hold a filesystem and are not in use. A raw copy
+# takes them, a normal install does not. In use: the partition, or a device on top
+# of it (LVM, LUKS, RAID), is mounted or is swap. Swap partitions do not count.
+#   partitioner_clone_unmounted_parts <disk> [lsblk_pairs]
+#   pairs: lsblk -nP -p -o NAME,TYPE,FSTYPE,MOUNTPOINT,PKNAME
 # Fails when lsblk fails.
 partitioner_clone_unmounted_parts() {
 	local disk="$1" raw="${2:-}"
-	[[ $# -ge 2 ]] || raw="$(lsblk -nrp -o NAME,TYPE,FSTYPE,MOUNTPOINT "/dev/${disk#/dev/}" 2>/dev/null)" || return 2
-	awk '$2 == "part" && $3 != "" && $3 != "swap" && $4 == "" { print $1 }' <<<"$raw"
+	[[ $# -ge 2 ]] || raw="$(lsblk -nP -p -o NAME,TYPE,FSTYPE,MOUNTPOINT,PKNAME "/dev/${disk#/dev/}" 2>/dev/null)" || return 2
+	awk '
+		function val(key,    m) { return match($0, key "=\"[^\"]*\"") ? substr($0, RSTART + length(key) + 2, RLENGTH - length(key) - 3) : "" }
+		{
+			n = val("NAME"); name[NR] = n; type[n] = val("TYPE"); fs[n] = val("FSTYPE")
+			parent[NR] = val("PKNAME"); if (val("MOUNTPOINT") != "") used[n] = 1
+		}
+		END {
+			# A device in use marks the devices below it. One pass per level of the tree.
+			for (pass = 0; pass < NR; pass++)
+				for (i = 1; i <= NR; i++)
+					if (used[name[i]] && parent[i] != "") used[parent[i]] = 1
+			for (i = 1; i <= NR; i++) {
+				n = name[i]
+				if (type[n] == "part" && fs[n] != "" && fs[n] != "swap" && !used[n] && !seen[n]++) print n
+			}
+		}
+	' <<<"$raw"
 }
 
 # The btrfs subvolumes below the root subvolume. A normal install copies with
