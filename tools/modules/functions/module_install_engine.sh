@@ -667,6 +667,7 @@ install_transfer_rootfs() {
 	[[ -d "$dest" ]] || { install_log ERR "transfer: '$dest' is not a directory"; return "$INSTALL_EX_TRANSFER"; }
 	[[ -f "$exclude" ]] || { install_log ERR "transfer: exclude file '$exclude' missing"; return "$INSTALL_EX_TRANSFER"; }
 
+	# -HAX keeps hard links, ACLs and xattrs (file capabilities, security labels).
 	# Track rsync's file-count progress (to-chk=REMAIN/TOTAL from --info=progress2)
 	# rather than its byte percentage: for a rootfs (mostly small files) the byte
 	# percentage rushes then crawls through the long small-file tail, while the
@@ -675,7 +676,7 @@ install_transfer_rootfs() {
 	local rc_file; rc_file="$(mktemp)"
 	{
 		# editorconfig-checker-disable
-		rsync -ax --delete --info=progress2 --no-inc-recursive --exclude-from="$exclude" "$src" "$dest" \
+		rsync -aHAXx --delete --info=progress2 --no-inc-recursive --exclude-from="$exclude" "$src" "$dest" \
 			| stdbuf -oL tr '\r' '\n' \
 			| stdbuf -oL sed -u -n 's/.*to-chk=\([0-9]*\)\/\([0-9]*\).*/\1 \2/p' \
 			| {
@@ -698,7 +699,7 @@ install_transfer_rootfs() {
 
 	# Second, quiet pass to catch files that changed during the first copy.
 	rc=0
-	rsync -ax --delete --exclude-from="$exclude" "$src" "$dest" >>"$INSTALL_LOG" 2>&1 || rc=$?
+	rsync -aHAXx --delete --exclude-from="$exclude" "$src" "$dest" >>"$INSTALL_LOG" 2>&1 || rc=$?
 	[[ "$rc" == "0" || "$rc" == "24" ]] || { install_log ERR "transfer: second rsync pass exit $rc"; return "$INSTALL_EX_TRANSFER"; }
 }
 
