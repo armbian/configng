@@ -386,9 +386,12 @@ partitioner_clone_unmounted_parts() {
 
 # The btrfs subvolumes below the root subvolume. A normal install copies with
 # rsync -x, which leaves them out, also without a mount of their own.
-# Prints them. Fails when the list fails. Not btrfs: no output.
+# Prints them. Fails when a lookup fails. Not btrfs: no output.
 partitioner_root_nested_subvols() {
-	[[ "$(findmnt -no FSTYPE / 2>/dev/null)" == btrfs ]] || return 0
+	local fs
+	fs="$(findmnt -no FSTYPE / 2>/dev/null)" || return 2
+	[[ -n "$fs" ]] || return 2
+	[[ "$fs" == btrfs ]] || return 0
 	btrfs subvolume list -o / 2>/dev/null || return 2
 }
 
