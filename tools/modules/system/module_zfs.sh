@@ -35,7 +35,7 @@ function _zfs_dkms_version() {
 # An empty answer is kept for 10 minutes only: the network can come back.
 #
 function _zfs_kernel_max() {
-	local version cache url max previous
+	local version cache url max previous tmp
 	version=$(_zfs_dkms_version)
 	[[ -z "$version" ]] && return 0
 	cache="/run/armbian-config/zfs-kernel-max-${version}"
@@ -51,7 +51,11 @@ function _zfs_kernel_max() {
 		previous="${previous:0:1}.${previous:1:1}.${previous:2:1}"
 		max=$(timeout 5 wget -qO- -T 5 -t 1 "${url}${previous}/META" | grep Maximum | cut -d" " -f2)
 	fi
-	mkdir -p "${cache%/*}" 2>/dev/null && echo "$max" > "$cache" 2>/dev/null
+	# Write to a temporary file, then rename: a parallel caller never reads a half-written file.
+	# printf writes no newline: a failed lookup stays a zero-byte file and expires.
+	if mkdir -p "${cache%/*}" 2>/dev/null && tmp=$(mktemp "${cache}.XXXXXX" 2>/dev/null); then
+		printf '%s' "$max" > "$tmp" && mv -f "$tmp" "$cache" || rm -f "$tmp"
+	fi
 	echo "$max"
 }
 
