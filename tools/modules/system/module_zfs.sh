@@ -19,6 +19,28 @@ module_options+=(
 	["module_zfs,help_zfs_installed_version"]="Read installed ZFS version"
 )
 #
+# Find the zfs-dkms candidate version and the newest kernel it supports.
+# Runs on first use only: it needs the network, so armbian-config start stays offline.
+#
+function _zfs_kernel_max_probe() {
+	[[ -n "${ZFS_PROBED}" ]] && return 0
+	ZFS_PROBED=1
+	# zfs-dkms can be missing from the enabled apt repos (test containers, minimal images)
+	ZFS_DKMS_VERSION=$(LC_ALL=C apt-cache policy zfs-dkms 2>/dev/null | grep Candidate | xargs | cut -d" " -f2 | cut -c-5)
+	[[ "${ZFS_DKMS_VERSION}" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { ZFS_DKMS_VERSION=""; return 0; }
+	local url="https://raw.githubusercontent.com/openzfs/zfs/refs/tags/zfs-"
+	ZFS_KERNEL_MAX=$(wget -qO- -T 5 -t 1 "${url}${ZFS_DKMS_VERSION}/META" | grep Maximum | cut -d" " -f2)
+	# Ubuntu can set a higher version than the newest tag: try the previous version
+	if [[ -z "${ZFS_KERNEL_MAX}" ]]; then
+		local previous_version
+		previous_version="$(printf "%03d" "$(( 10#${ZFS_DKMS_VERSION//./} - 1 ))")"
+		previous_version="${previous_version:0:1}.${previous_version:1:1}.${previous_version:2:1}"
+		ZFS_KERNEL_MAX=$(wget -qO- -T 5 -t 1 "${url}${previous_version}/META" | grep Maximum | cut -d" " -f2)
+	fi
+	return 0
+}
+
+#
 # Module OpenZFS
 #
 function module_zfs () {
@@ -554,9 +576,11 @@ function module_zfs () {
 			fi
 			;;
 		"${commands[6]}") # kernel_max
+			_zfs_kernel_max_probe
 			echo "${ZFS_KERNEL_MAX:-<not set>}"
 		;;
 		"${commands[7]}") # zfs_version
+			_zfs_kernel_max_probe
 			if [[ -n "${ZFS_DKMS_VERSION}" ]]; then
 				echo "v${ZFS_DKMS_VERSION}"
 			else
