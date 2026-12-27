@@ -332,6 +332,19 @@ partitioner_root_encrypted() {
 	grep -qx crypt <<<"$types"
 }
 
+# The filesystem type of the running root: "btrfs", "ext4". Empty when unknown.
+partitioner_root_fstype() {
+	findmnt -no FSTYPE / 2>/dev/null
+}
+
+# Is the source encrypted: a LUKS root, or the LUKS root image of a live ISO?
+# The install then suggests an encrypted target, so it matches the source.
+partitioner_source_encrypted() {
+	partitioner_root_encrypted && return 0
+	local img
+	img="$(install_image_source)" && install_image_is_luks "$img"
+}
+
 # The mounts of real block devices: "<mount point><TAB><disk><TAB><filesystem device number>".
 # Fails when a lookup fails, or when the root mount is not in the list.
 partitioner_mount_records() {
@@ -500,8 +513,15 @@ partitioner_ensure_crypt_tools() {
 partitioner_crypt_tui() {
 	local title="$1" disk="$2" unlock pw pw2 port
 	CRYPTROOT_ENABLE=no
+	# The default answer matches the source: Encrypt for an encrypted source, else No.
+	local -a def=(--defaultno)
+	local note=""
+	if partitioner_source_encrypted; then
+		def=()
+		note="\n\nThe running system is encrypted."
+	fi
 	# No: also no encryption from the LUKS root image of a live ISO.
-	if ! dialog_yesno " $title " "\nEncrypt the root filesystem of /dev/$disk (LUKS)?\n\n/boot stays unencrypted on its own partition." "Encrypt" "No" 10 64; then
+	if ! dialog_yesno " $title " "\nEncrypt the root filesystem of /dev/$disk (LUKS)?\n\n/boot stays unencrypted on its own partition.${note}" "Encrypt" "No" 12 64 "${def[@]}"; then
 		INSTALL_IMAGE_DECRYPT=yes
 		return 0
 	fi
@@ -664,8 +684,11 @@ partitioner_tui() {
 	local -a fsmenu=(ext4 "Default, most compatible")
 	install_fs_kernel_supported btrfs && fsmenu+=(btrfs "Copy-on-write, compression, snapshots")
 	# A live ISO clones its btrfs root image: btrfs first, the menu default.
+	# A btrfs root: btrfs first too, the target matches the running system.
 	if partitioner_clone_applies "$boot"; then
 		fsmenu=(btrfs "Fastest install: clones the ISO image" ext4 "Most compatible, copies the files")
+	elif [[ "$(partitioner_root_fstype)" == btrfs ]] && install_fs_kernel_supported btrfs; then
+		fsmenu=(btrfs "Same as the running system" ext4 "Default, most compatible")
 	fi
 	install_fs_kernel_supported f2fs  && fsmenu+=(f2fs "Flash-friendly log-structured fs")
 	fs=$(dialog_menu " $title " "\nRoot filesystem for /dev/$disk:" 0 60 6 -- "${fsmenu[@]}")
@@ -1461,7 +1484,8 @@ partitioner_api_options() {
 	install_fs_kernel_supported btrfs && fs+=(btrfs)
 	install_fs_kernel_supported f2fs && fs+=(f2fs)
 	# The first file system is the default. A live ISO clones its btrfs image.
-	if [[ " ${fs[*]} " == *" btrfs "* ]] && install_image_source >/dev/null; then
+	# A btrfs root: the target matches the running system.
+	if [[ " ${fs[*]} " == *" btrfs "* ]] && { install_image_source >/dev/null || [[ "$(partitioner_root_fstype)" == btrfs ]]; }; then
 		fs=(btrfs "${fs[@]/btrfs/}")
 		read -r -a fs <<<"${fs[*]}"
 	fi
@@ -1479,13 +1503,16 @@ partitioner_api_options() {
 
 	local security_key=false
 	install_security_key_offered && security_key=true
+	# encrypt: the default of the encryption question, as in the TUI.
+	local encrypt=false
+	partitioner_source_encrypted && encrypt=true
 	jq -n --arg target "$target" --arg role "$role" --arg error "$error" \
-		--argjson security_key "$security_key" \
+		--argjson security_key "$security_key" --argjson encrypt "$encrypt" \
 		--argjson size "$(blockdev --getsize64 "$target" 2>/dev/null || echo 0)" \
 		--argjson modes "$modes_json" --argjson bitlocker "$bitlocker" --argjson dualboot "$dualboot" \
 		'{target: $target, role: $role, size: $size, error: $error, modes: $modes,
 			fs: $ARGS.positional, bitlocker: $bitlocker, dualboot: $dualboot,
-			security_key: $security_key}' --args "${fs[@]}"
+			security_key: $security_key, encrypt: $encrypt}' --args "${fs[@]}"
 }
 
 # The dual-boot facts of a disk with Windows, as JSON. min_new_mib is the

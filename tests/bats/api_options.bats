@@ -19,6 +19,8 @@ setup() {
 	blockdev() { echo 512110190592; }
 	partitioner_modes_for() { echo "uefi"; }
 	install_image_source() { return 1; }
+	partitioner_root_fstype() { echo ext4; }
+	partitioner_root_encrypted() { return 1; }
 	# [[ -b ]] cannot be stubbed: run the function body on a fake target check.
 	eval "$(declare -f partitioner_api_options | sed 's/\[\[ -b "\$target" \]\]/true/')"
 }
@@ -47,6 +49,28 @@ setup() {
 	install_fs_kernel_supported() { return 0; }
 	run partitioner_api_options /dev/nvme0n1
 	[ "$(jq -c .fs <<<"$output")" = '["btrfs","ext4","f2fs"]' ]
+}
+
+@test "options: a btrfs root offers btrfs first, the default" {
+	partitioner_root_fstype() { echo btrfs; }
+	install_fs_kernel_supported() { return 0; }
+	run partitioner_api_options /dev/nvme0n1
+	[ "$(jq -c .fs <<<"$output")" = '["btrfs","ext4","f2fs"]' ]
+}
+
+@test "options: encrypt follows the source" {
+	run partitioner_api_options /dev/nvme0n1
+	[ "$(jq -r .encrypt <<<"$output")" = false ]
+	partitioner_root_encrypted() { return 0; }
+	run partitioner_api_options /dev/nvme0n1
+	[ "$(jq -r .encrypt <<<"$output")" = true ]
+}
+
+@test "options: a live ISO with a LUKS root image suggests encryption" {
+	install_image_source() { echo img; }
+	install_image_is_luks() { return 0; }
+	run partitioner_api_options /dev/nvme0n1
+	[ "$(jq -r .encrypt <<<"$output")" = true ]
 }
 
 @test "clone default: only where the install clones the image" {
