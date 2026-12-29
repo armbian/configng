@@ -26,7 +26,9 @@ function module_immich () {
 	local DATABASE_PASSWORD="immich"
 	local DATABASE_NAME="immich"
 	local DATABASE_HOST="postgres-immich"
-	local DATABASE_IMAGE="tensorchord/pgvecto-rs:pg14-v0.2.0"
+	# Immich needs the VectorChord extension. The PostgreSQL 19 image
+	# stores data outside the directory that module_postgres mounts, so use 14.
+	local DATABASE_IMAGE="ghcr.io/immich-app/postgres:14-vectorchord1.1.1"
 	local DATABASE_PORT="5432"
 
 	local commands
@@ -54,7 +56,7 @@ function module_immich () {
 				module_redis install
 			fi
 			if ! docker container ls -a --format '{{.Names}}' | grep "^$DATABASE_HOST$"; then
-				# Split image and tag: "tensorchord/pgvecto-rs:pg14-v0.2.0" -> image="tensorchord/pgvecto-rs" tag="pg14-v0.2.0"
+				# Split image and tag: "ghcr.io/immich-app/postgres:14-vectorchord1.1.1" -> image="ghcr.io/immich-app/postgres" tag="14-vectorchord1.1.1"
 				local pg_image="${DATABASE_IMAGE%:*}"
 				local pg_tag="${DATABASE_IMAGE##*:}"
 				module_postgres install "$DATABASE_USER" "$DATABASE_PASSWORD" "$DATABASE_NAME" "$pg_image" "$pg_tag" "$DATABASE_HOST"
