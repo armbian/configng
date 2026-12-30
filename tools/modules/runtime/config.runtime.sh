@@ -9,13 +9,6 @@ set_colors 2 # Set the color to green
 
 # Dynamically updates a JSON menu structure based on system checks.
 
-#
-# Initialize variables
-system_info="$(uname -m)"
-locale_setting="$LANG"
-installed_software="$(see_current_apt)"
-held_packages=$(apt-mark showhold)
-
 module_options+=(
 	["update_json_data,author"]="@Tearran"
 	["update_json_data,ref_link"]=""
@@ -65,6 +58,17 @@ update_sub_submenu_data() {
 		select(.id == $subkey).sub[] |
 		select(.id == $subsubkey).description) += " (" + $value + ")"')
 }
+
+# --api runs one function and shows no menu: skip the menu updates below. They run jq
+# about 60 times, most of the start time. "source" without arguments keeps "$1".
+[[ "$1" == "--api" ]] && return 0
+
+#
+# Initialize variables
+system_info="$(uname -m)"
+locale_setting="$LANG"
+installed_software="$(see_current_apt)"
+held_packages=$(apt-mark showhold)
 
 #
 # Check if network adapter is IPv6 or IPv4
