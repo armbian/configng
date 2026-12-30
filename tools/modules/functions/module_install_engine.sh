@@ -611,7 +611,9 @@ install_btrfs_make_root() {
 	# (rootflags=subvol=@) name. Impure: mounts the new fs on a temp dir.
 	local dev="$1" top rc=0
 	top="$(mktemp -d)" || return 1
-	if mount "$dev" "$top"; then
+	# -t: directly after mkfs, udev can still have the old filesystem type of the
+	# partition, and mount(8) of util-linux 2.42 takes the type from udev.
+	if mount -t btrfs "$dev" "$top"; then
 		{ btrfs subvolume create "$top/@" && btrfs subvolume set-default "$top/@"; } >>"$INSTALL_LOG" 2>&1 || rc=1
 		umount "$top" || rc=1
 	else
@@ -652,6 +654,11 @@ install_make_filesystems() {
 			*)     install_log ERR "make_filesystems: unsupported fs '$fs'"; return "$INSTALL_EX_FORMAT" ;;
 		esac || { install_log ERR "make_filesystems: mkfs.$fs on $dev failed"; return "$INSTALL_EX_FORMAT"; }
 	done <<<"$map"
+	# The callers mount the new filesystems without a type. mount(8) of
+	# util-linux 2.42 takes the type from udev, which has the old filesystem of
+	# a partition until it has read the new one: the mount then fails with
+	# "wrong fs type". Wait for udev.
+	udevadm settle >>"$INSTALL_LOG" 2>&1 || true
 }
 
 # ---- rootfs transfer --------------------------------------------------------

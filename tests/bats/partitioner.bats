@@ -515,6 +515,28 @@ setup() {
 	[ "$output" = "nvme0n1" ]
 }
 
+@test "make_filesystems: the mount of a new btrfs root names the type" {
+	# Directly after mkfs, udev can still have the old type of the partition, and
+	# mount(8) without -t takes the type from udev.
+	mkfs.btrfs() { :; }
+	btrfs() { :; }
+	umount() { :; }
+	udevadm() { :; }
+	mount() { echo "$*" >"$BATS_TEST_TMPDIR/mount"; }
+	run install_make_filesystems "root /dev/fake2 btrfs"
+	[ "$status" -eq 0 ]
+	[[ "$(cat "$BATS_TEST_TMPDIR/mount")" == "-t btrfs /dev/fake2 "* ]]
+}
+
+@test "make_filesystems: udev settles after the last mkfs, before a caller mounts" {
+	mkfs.vfat() { echo mkfs >>"$BATS_TEST_TMPDIR/calls"; }
+	mkfs.ext4() { echo mkfs >>"$BATS_TEST_TMPDIR/calls"; }
+	udevadm() { echo "udevadm $*" >>"$BATS_TEST_TMPDIR/calls"; }
+	run install_make_filesystems "$(printf 'esp /dev/fake1 vfat\nroot /dev/fake2 ext4')"
+	[ "$status" -eq 0 ]
+	[ "$(cat "$BATS_TEST_TMPDIR/calls")" = "$(printf 'mkfs\nmkfs\nudevadm settle')" ]
+}
+
 @test "fs packages: btrfs installs btrfs-progs and armbian-snapshots together, without a question" {
 	command() { [[ "$1 $2" == "-v mkfs.btrfs" ]] && [[ -e "$BATS_TEST_TMPDIR/pkg" ]] && return 0; [[ "$2" == mkfs.* ]] && return 1; builtin command "$@"; }
 	dpkg() { [[ -e "$BATS_TEST_TMPDIR/pkg" ]] && echo "Status: install ok installed"; }
