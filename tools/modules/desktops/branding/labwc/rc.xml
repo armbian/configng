@@ -1,0 +1,38 @@
+<?xml version="1.0"?>
+<!-- Armbian defaults. A user file in ~/.config/labwc/ replaces this file. -->
+<labwc_config>
+  <core>
+    <gap>4</gap>
+  </core>
+  <theme>
+    <cornerRadius>6</cornerRadius>
+    <icon>Papirus-Dark</icon>
+    <font place="ActiveWindow"><name>sans</name><size>10</size><weight>bold</weight></font>
+    <font place="InactiveWindow"><name>sans</name><size>10</size></font>
+    <font place="MenuItem"><name>sans</name><size>10</size></font>
+    <font place="OnScreenDisplay"><name>sans</name><size>10</size></font>
+  </theme>
+  <placement>
+    <policy>cascade</policy>
+  </placement>
+  <keyboard>
+    <default />
+    <keybind key="W-Return"><action name="Execute" command="terminator" /></keybind>
+    <keybind key="W-d"><action name="Execute" command="fuzzel --config /etc/xdg/labwc/fuzzel.ini" /></keybind>
+    <keybind key="W-space"><action name="Execute" command="fuzzel --config /etc/xdg/labwc/fuzzel.ini" /></keybind>
+    <keybind key="W-e"><action name="Execute" command="thunar" /></keybind>
+    <keybind key="W-l"><action name="Execute" command="/etc/xdg/labwc/lock" /></keybind>
+    <keybind key="W-q"><action name="Close" /></keybind>
+    <keybind key="W-f"><action name="ToggleFullscreen" /></keybind>
+    <keybind key="Print"><action name="Execute" command="sh -c 'mkdir -p ~/Pictures &amp;&amp; grim ~/Pictures/screenshot-$(date +%Y%m%d-%H%M%S).png'" /></keybind>
+    <keybind key="S-Print"><action name="Execute" command="sh -c 'grim -g &quot;$(slurp)&quot; - | wl-copy'" /></keybind>
+    <keybind key="XF86AudioRaiseVolume"><action name="Execute" command="wpctl set-volume -l 1.0 @DEFAULT_AUDIO_SINK@ 5%+" /></keybind>
+    <keybind key="XF86AudioLowerVolume"><action name="Execute" command="wpctl set-volume @DEFAULT_AUDIO_SINK@ 5%-" /></keybind>
+    <keybind key="XF86AudioMute"><action name="Execute" command="wpctl set-mute @DEFAULT_AUDIO_SINK@ toggle" /></keybind>
+    <keybind key="XF86MonBrightnessUp"><action name="Execute" command="brightnessctl set +5%" /></keybind>
+    <keybind key="XF86MonBrightnessDown"><action name="Execute" command="brightnessctl set 5%-" /></keybind>
+  </keyboard>
+  <mouse>
+    <default />
+  </mouse>
+</labwc_config>
