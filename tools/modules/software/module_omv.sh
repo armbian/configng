@@ -19,9 +19,9 @@ function module_omv() {
 
 	# Constants
 	local omvKey="/usr/share/keyrings/openmediavault-archive-keyring.gpg"
-	local omvKeyUrl="https://packages.openmediavault.org/public/archive.key"
+	local omvKeyUrl="https://packages.openmediavault.org/archive.key"
 	local omvSources="/etc/apt/sources.list.d/openmediavault.list"
-	local omvRepo="https://packages.openmediavault.org/public"
+	local omvRepo="https://packages.openmediavault.org"
 	local resolvTmp="/tmp/omv_resolv.conf.bak"
 	local forceIpv4="/etc/apt/apt.conf.d/99force-ipv4"
 	local noTrans="/etc/apt/apt.conf.d/99no-translations"
