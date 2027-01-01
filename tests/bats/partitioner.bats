@@ -522,6 +522,7 @@ setup() {
 	btrfs() { :; }
 	umount() { :; }
 	udevadm() { :; }
+	wipefs() { :; }
 	mount() { echo "$*" >"$BATS_TEST_TMPDIR/mount"; }
 	run install_make_filesystems "root /dev/fake2 btrfs"
 	[ "$status" -eq 0 ]
@@ -532,9 +533,20 @@ setup() {
 	mkfs.vfat() { echo mkfs >>"$BATS_TEST_TMPDIR/calls"; }
 	mkfs.ext4() { echo mkfs >>"$BATS_TEST_TMPDIR/calls"; }
 	udevadm() { echo "udevadm $*" >>"$BATS_TEST_TMPDIR/calls"; }
+	wipefs() { :; }
 	run install_make_filesystems "$(printf 'esp /dev/fake1 vfat\nroot /dev/fake2 ext4')"
 	[ "$status" -eq 0 ]
 	[ "$(cat "$BATS_TEST_TMPDIR/calls")" = "$(printf 'mkfs\nmkfs\nudevadm settle')" ]
+}
+
+@test "make_filesystems: wipefs clears each partition before its mkfs" {
+	mkfs.vfat() { echo "mkfs $*" >>"$BATS_TEST_TMPDIR/calls"; }
+	mkfs.ext4() { echo "mkfs $*" >>"$BATS_TEST_TMPDIR/calls"; }
+	wipefs() { echo "wipefs $*" >>"$BATS_TEST_TMPDIR/calls"; }
+	udevadm() { :; }
+	run install_make_filesystems "$(printf 'esp /dev/fake1 vfat\nroot /dev/fake2 ext4')"
+	[ "$status" -eq 0 ]
+	[ "$(cat "$BATS_TEST_TMPDIR/calls")" = "$(printf 'wipefs -aq /dev/fake1\nmkfs -F 32 /dev/fake1\nwipefs -aq /dev/fake2\nmkfs -qF /dev/fake2')" ]
 }
 
 @test "fs packages: btrfs installs btrfs-progs and armbian-snapshots together, without a question" {
