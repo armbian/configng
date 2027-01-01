@@ -639,6 +639,9 @@ install_make_filesystems() {
 			install_log ERR "make_filesystems: mkfs.$fs missing (install $(_install_fs_pkg "$fs"))"
 			return "$INSTALL_EX_TOOL"
 		fi
+		# An old signature can survive mkfs on a disk that accepts TRIM but keeps
+		# the data. A mount without a type then takes the old filesystem.
+		wipefs -aq "$dev" >>"$INSTALL_LOG" 2>&1 || true
 		case "$fs" in
 			ext4)
 				# ARMv7 mvebu u-boot cannot read the ext4 64bit feature.
