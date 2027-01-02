@@ -100,6 +100,9 @@ KEEP_IMAGES=(
 	# backend) was lost, killing ccache remote hits.
 	redis:alpine
 	registry:3
+	# Local AI stack (nginx proxy, reviewer). Same risk as the build caches.
+	nginx:alpine
+	python:3.13-alpine
 )
 # Like KEEP_IMAGES, but matched as a *repository prefix* (any tag), so a whole
 # family of tags is preserved without enumerating each. Protects the Armbian
@@ -115,6 +118,9 @@ KEEP_IMAGE_PREFIXES=(
 	# of the Armbian-published cache images is kept even across a container stop.
 	ghcr.io/armbian/apt-cacher-ng
 	ghcr.io/armbian/git_cdn
+	# Local AI stack: model server and gateway, any tag.
+	ollama/ollama
+	ghcr.io/berriai/litellm
 )
 KEEP_RUNNERS_WORK=(
 	actions-runner-01
